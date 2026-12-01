@@ -1,0 +1,22 @@
+artifacts/*
+.env
+.env.*
+!.env.example
+
+# Credentials & local secrets
+*.pem
+*.key
+.databrickscfg
+
+# Local Databricks & dev environment
+.databricks/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Scratch & temporary files
+scratch/
+*.local.*

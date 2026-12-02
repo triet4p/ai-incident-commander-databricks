@@ -68,3 +68,10 @@
 **Root cause:** The Serverless Spark SQL runtime returns `DESCRIBE VOLUME` metadata as one flat row (`catalog`, `database`, `name`, `volume_type`, `owner`, and `comment`), but the adapter assumed `info_name`/`info_value` rows.
 **Fix / workaround:** Parse the flat fields (`database` as schema and `name` as the Volume name) while retaining the legacy key/value shape; leave absent fields empty so the shared fixed-target, managed-type, owner, and project-comment guards still reject incomplete metadata.
 **Watch out for:** SQL metadata result schemas vary by runtime/API. Confirm the actual row shape and map every guarded field explicitly; never fill missing metadata from the requested target.
+
+## [2026-12-03] Databricks fixture directory entries reject the root
+
+**Symptom:** The staged-fixture reader rejected a root listing containing the expected `sources/` directory, then treated every entry as a directory when its `isDir` method was truthy.
+**Root cause:** The Volume adapter compared `FileInfo.name` literally and converted the callable `isDir` method object to `bool` instead of invoking it.
+**Fix / workaround:** Call `isDir()` when it is callable (while retaining boolean properties), remove exactly one trailing slash only from directory names, and require each listed path to be an immediate child of the requested directory. Require `sources` to be a directory and keep manifest/source file allowlists exact.
+**Watch out for:** Directory suffix normalization must not alter regular filenames or turn nested entries into accepted children; verify the returned file/directory flags and exact `head` paths before reading fixture contents.

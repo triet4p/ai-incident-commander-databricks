@@ -35,3 +35,5 @@
 - Fixed the evaluator validator's default rubric path so the documented command uses the local evaluator rubric and current public agent input.
 
 - Fixed corpus publication on Serverless by reading the flat metadata row returned by `DESCRIBE VOLUME` while retaining the fixed managed-Volume ownership checks.
+
+- Fixed staged-fixture reads to accept Databricks directory entries while retaining the exact manifest and source-file allowlist.

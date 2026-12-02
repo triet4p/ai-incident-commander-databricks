@@ -269,15 +269,29 @@ class VolumeStagedFiles:
         self._dbutils = dbutils
 
     def list(self, directory: str) -> Sequence[StagedFile]:
-        return tuple(
-            StagedFile(
-                name=entry.name,
-                path=entry.path,
-                size_bytes=entry.size,
-                is_directory=bool(entry.isDir),
+        staged_files = []
+        for entry in self._dbutils.fs.ls(directory):
+            is_dir_value = entry.isDir
+            is_directory = bool(
+                is_dir_value() if callable(is_dir_value) else is_dir_value
             )
-            for entry in self._dbutils.fs.ls(directory)
-        )
+            name = entry.name.removesuffix("/") if is_directory else entry.name
+            if not name or name in {".", ".."} or "/" in name or "\\" in name:
+                raise StagedFixtureError(
+                    "staged fixture listing contains a non-child entry"
+                )
+            expected_path = f"{_volume_path(directory).rstrip('/')}/{name}"
+            if _volume_path(entry.path).removesuffix("/") != expected_path:
+                raise StagedFixtureError("staged fixture listing contains a non-child path")
+            staged_files.append(
+                StagedFile(
+                    name=name,
+                    path=entry.path,
+                    size_bytes=entry.size,
+                    is_directory=is_directory,
+                )
+            )
+        return tuple(staged_files)
 
     def read_bytes(self, path: str, size_bytes: int) -> bytes:
         if size_bytes > MAX_STAGED_FILE_BYTES:
@@ -286,6 +300,11 @@ class VolumeStagedFiles:
         if not isinstance(content, str):
             raise StagedFixtureError("staged file could not be read as UTF-8 text")
         return content.encode("utf-8")
+
+
+def _volume_path(path: str) -> str:
+    """Normalize the dbutils ``dbfs:`` alias when comparing listing paths."""
+    return path.removeprefix("dbfs:")
 
 
 def _batch_literal(batch_id: str) -> str:

@@ -309,6 +309,10 @@ def _read_manifest(
         raise StagedFixtureError(
             f"staged fixture root must contain exactly {MANIFEST_FILE_NAME} and {SOURCES_DIRECTORY}"
         )
+    sources_entry = next(entry for entry in entries if entry.name == SOURCES_DIRECTORY)
+    if not sources_entry.is_directory:
+        raise StagedFixtureError("staged fixture requires sources to be a directory")
+
     manifest_entry = _file_entry(entries, MANIFEST_FILE_NAME)
     if manifest_entry.size_bytes > MAX_STAGED_FILE_BYTES:
         raise StagedFixtureError("staged manifest exceeds the supported file size")

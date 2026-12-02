@@ -55,10 +55,24 @@ class NotebookVolumeFiles:
             value = row.get("info_value", row.get("infoValue"))
             if isinstance(key, str) and isinstance(value, str):
                 details[key.strip().lower()] = value.strip()
+            for field in (
+                "catalog",
+                "database",
+                "name",
+                "volume_type",
+                "owner",
+                "comment",
+            ):
+                flat_value = row.get(field)
+                if isinstance(flat_value, str):
+                    details[field] = flat_value.strip()
         return CorpusVolumeMetadata(
             catalog=details.get("catalog_name", details.get("catalog", "")),
-            schema=details.get("schema_name", details.get("schema", "")),
-            name=details.get("volume_name", details.get("name", CORPUS_VOLUME_NAME)),
+            schema=details.get(
+                "schema_name",
+                details.get("schema", details.get("database", "")),
+            ),
+            name=details.get("volume_name", details.get("name", "")),
             volume_type=details.get("volume_type", ""),
             owner=details.get("owner", ""),
             comment=details.get("comment") or None,

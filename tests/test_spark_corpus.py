@@ -4,8 +4,19 @@ from hashlib import sha256
 
 import pytest
 
-from synthetic_incidents.corpus import CorpusConflictError, CorpusGuardError
-from synthetic_incidents.corpus_contracts import CORPUS_VOLUME_URI
+from synthetic_incidents.corpus import (
+    CorpusConflictError,
+    CorpusGuardError,
+    validate_corpus_inspection,
+)
+from synthetic_incidents.corpus_contracts import (
+    BRONZE_SCHEMA,
+    CORPUS_VOLUME_COMMENT,
+    CORPUS_VOLUME_NAME,
+    CORPUS_VOLUME_URI,
+    PROJECT_CATALOG,
+    CorpusInspection,
+)
 from synthetic_incidents.databricks_spark_corpus import NotebookVolumeFiles
 
 
@@ -104,3 +115,98 @@ def test_notebook_volume_inspection_uses_fixed_volume_metadata() -> None:
         "SHOW VOLUMES IN ai_incident_commander.bronze_layer",
         "DESCRIBE VOLUME ai_incident_commander.bronze_layer.incident_corpus",
     ]
+
+
+def test_notebook_volume_inspection_accepts_serverless_flat_describe_row() -> None:
+    executor = FixedExecutor(
+        [
+            [{"database": BRONZE_SCHEMA, "volume_name": CORPUS_VOLUME_NAME}],
+            [
+                {
+                    "catalog": PROJECT_CATALOG,
+                    "comment": CORPUS_VOLUME_COMMENT,
+                    "database": BRONZE_SCHEMA,
+                    "name": CORPUS_VOLUME_NAME,
+                    "owner": "notebook-owner",
+                    "securable_kind": "VOLUME_DB_STORAGE",
+                    "securable_type": "VOLUME",
+                    "storage_location": "redacted",
+                    "volume_type": "MANAGED",
+                }
+            ],
+        ]
+    )
+
+    volume = NotebookVolumeFiles(executor, MemoryVolumeFiles()).inspect_volume()  # type: ignore[arg-type]
+
+    assert volume is not None
+    assert (volume.catalog, volume.schema, volume.name, volume.volume_type, volume.owner) == (
+        PROJECT_CATALOG,
+        BRONZE_SCHEMA,
+        CORPUS_VOLUME_NAME,
+        "MANAGED",
+        "notebook-owner",
+    )
+    validate_corpus_inspection(CorpusInspection("notebook-owner", volume, None))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("catalog", "other_catalog", "fixed Bronze Volume"),
+        ("database", "other_schema", "fixed Bronze Volume"),
+        ("name", "other_volume", "fixed Bronze Volume"),
+        ("volume_type", "EXTERNAL", "managed Unity Catalog Volume"),
+        ("owner", "other-owner", "not owned by the active Databricks identity"),
+        ("comment", "unmarked", "ownership marker"),
+    ],
+)
+def test_notebook_volume_flat_metadata_refuses_guard_mismatches(
+    field: str,
+    value: str,
+    message: str,
+) -> None:
+    description = {
+        "catalog": PROJECT_CATALOG,
+        "comment": CORPUS_VOLUME_COMMENT,
+        "database": BRONZE_SCHEMA,
+        "name": CORPUS_VOLUME_NAME,
+        "owner": "notebook-owner",
+        "securable_kind": "VOLUME_DB_STORAGE",
+        "securable_type": "VOLUME",
+        "volume_type": "MANAGED",
+    }
+    description[field] = value
+    executor = FixedExecutor(
+        [
+            [{"volume_name": CORPUS_VOLUME_NAME}],
+            [description],
+        ]
+    )
+    volume = NotebookVolumeFiles(executor, MemoryVolumeFiles()).inspect_volume()  # type: ignore[arg-type]
+    assert volume is not None
+
+    with pytest.raises(CorpusGuardError, match=message):
+        validate_corpus_inspection(CorpusInspection("notebook-owner", volume, None))
+
+
+def test_notebook_volume_inspection_does_not_default_missing_volume_name() -> None:
+    executor = FixedExecutor(
+        [
+            [{"volume_name": CORPUS_VOLUME_NAME}],
+            [
+                {
+                    "catalog": PROJECT_CATALOG,
+                    "database": BRONZE_SCHEMA,
+                    "volume_type": "MANAGED",
+                    "owner": "notebook-owner",
+                    "comment": CORPUS_VOLUME_COMMENT,
+                }
+            ],
+        ]
+    )
+    volume = NotebookVolumeFiles(executor, MemoryVolumeFiles()).inspect_volume()  # type: ignore[arg-type]
+    assert volume is not None
+
+    with pytest.raises(CorpusGuardError, match="fixed Bronze Volume"):
+        validate_corpus_inspection(CorpusInspection("notebook-owner", volume, None))

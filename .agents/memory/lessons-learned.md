@@ -61,3 +61,10 @@
 **Root cause:** The CLI default reused an obsolete private path whose schema is `incident-agent-inputs/v1`; the actual private rubric is a separately named local file with schema `incident-evaluator-rubric/v2`.
 **Fix / workaround:** Point the evaluator default and contract examples at `data/private/s02-t09-evaluator-only.json`, while retaining `data/public/historical-agent-inputs.json` for public input separation.
 **Watch out for:** Private and public directories may hold multiple valid-schema documents; choose defaults by schema/metadata and role, not filename proximity or directory alone.
+
+## [2026-12-03] Serverless DESCRIBE VOLUME returns a flat row
+
+**Symptom:** Corpus publication rejected the verified fixed Volume because the metadata guard saw empty catalog, schema, and type values.
+**Root cause:** The Serverless Spark SQL runtime returns `DESCRIBE VOLUME` metadata as one flat row (`catalog`, `database`, `name`, `volume_type`, `owner`, and `comment`), but the adapter assumed `info_name`/`info_value` rows.
+**Fix / workaround:** Parse the flat fields (`database` as schema and `name` as the Volume name) while retaining the legacy key/value shape; leave absent fields empty so the shared fixed-target, managed-type, owner, and project-comment guards still reject incomplete metadata.
+**Watch out for:** SQL metadata result schemas vary by runtime/API. Confirm the actual row shape and map every guarded field explicitly; never fill missing metadata from the requested target.

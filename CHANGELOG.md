@@ -33,3 +33,5 @@
 - Fixed publishing a new incident snapshot to an existing Gold timeline table while preserving conflicts for changed same-cutoff evidence.
 - Fixed Gold timelines to require an incident evidence link for non-incident observations, preventing unrelated same-window data from entering a case while retaining linked cross-batch and late evidence.
 - Fixed the evaluator validator's default rubric path so the documented command uses the local evaluator rubric and current public agent input.
+
+- Fixed corpus publication on Serverless by reading the flat metadata row returned by `DESCRIBE VOLUME` while retaining the fixed managed-Volume ownership checks.

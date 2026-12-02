@@ -10,12 +10,12 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01).** Milestone kế tiếp là **S02**. Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01).** S02 đang thực hiện. Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
 | [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
-| [ ] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | S01: quyền dữ liệu và compute |
+| [~] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [ ] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và tập truy vấn tham chiếu |
 | [ ] | [S04 — Single-agent baseline](#s04) | S01: đường gọi model khả thi; S02–S03: nguồn chứng cứ |
 | [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |
@@ -41,12 +41,12 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S02
 
-**Nền dữ liệu sự cố giả lập**
+**[Nền dữ liệu sự cố giả lập — Kế hoạch Sprint 2](sprint-plans/sprint-2.md)**
 
-- **Mục tiêu:** Tạo nguồn có cấu trúc cho chẩn đoán và nguồn tài liệu cho retrieval: metrics/logs, alerts, deployments, phụ thuộc dịch vụ, lịch sử incident, runbook và postmortem liên quan.
-- **Artifact demo:** Bộ dữ liệu và corpus tái tạo được, kèm case tham chiếu với timeline, nguồn chứng cứ và đáp án kỳ vọng hoặc trạng thái chưa đủ dữ kiện.
-- **Hoàn thành khi:** Có thể nối các nguồn qua dịch vụ, incident và cửa sổ thời gian; dùng Unity Catalog trong phạm vi đã xác nhận; phân biệt dữ liệu nguồn và dữ liệu đã chuẩn hóa; giữ đáp án tham chiếu ngoài context agent có thể truy cập.
-- **Phụ thuộc/rủi ro:** S01 cho quyền và compute. Dữ liệu lệch mốc thời gian hoặc đáp án lọt vào corpus sẽ làm sai cả chẩn đoán lẫn đánh giá.
+- **Mục tiêu:** Tạo nguồn chẩn đoán tái lập được từ metrics, logs, deployments, alerts, services/dependencies, incidents/events và corpus runbook/postmortem giả lập. Có thể sinh dữ liệu local rồi đưa vào Unity Catalog Volume; mọi biến đổi chạy từ Databricks notebooks đã đồng bộ workspace, theo Bronze → Silver → Gold trong `ai_incident_commander.bronze_layer`, `ai_incident_commander.silver_layer`, `ai_incident_commander.gold_layer`.
+- **Artifact demo:** Dữ liệu có seed và provenance, corpus có phiên bản, case tham chiếu đủ chứng cứ, chưa đủ hoặc mơ hồ, bộ notebook/code rõ ràng đã đồng bộ và `requirements.txt` cài trên notebook compute. Hướng dẫn tái tạo theo các thao tác đã chạy; ground truth và evaluator chỉ ở ngoài workspace.
+- **Hoàn thành khi:** Pipeline notebook thực sự chạy và chạy lại trên workspace đích. Ưu tiên checkpoint local → push GitHub → cập nhật Databricks Git folder `main` bằng CLI; xác nhận cùng ref/SHA ở cả ba nơi trước khi chạy notebook từ Git folder. Chứng minh Gold → Silver → Bronze, không nhân bản hay thay đổi dữ liệu cũ, cô lập evaluator và qua smoke Catalog Explorer/SQL Editor của [Sprint 2](sprint-plans/sprint-2.md). Bằng chứng các lượt chạy trước vẫn giữ nguyên phạm vi, không thay gate notebook hay UI.
+- **Phụ thuộc/rủi ro:** Xác minh riêng notebook compute serverless, runtime, quota, identity, đường cài phụ thuộc, workspace và quyền Unity Catalog/Volume. SQL Warehouse phục vụ đọc kiểm chứng qua SQL Editor, không chứng minh notebook compute khả dụng. Chặn đúng nhánh nếu thiếu điều kiện; không đổi đích, sửa grants/tài nguyên cũ hay dùng kết quả local để báo hoàn thành.
 
 ### S03
 
@@ -135,7 +135,7 @@ Các mục dưới đây theo [giới hạn Free Edition chính thức](https://
 
 | Phạm vi | Tài liệu công bố | Điều cần xác minh trong workspace |
 | --- | --- | --- |
-| Compute và kết nối | Chỉ serverless; một SQL warehouse tối đa `2X-Small`; outbound giới hạn theo trusted domains. Vượt quota có thể tắt compute đến khi hạn mức đặt lại. | Quyền compute và nguồn dữ liệu, egress theo runtime, secrets, tool use và quota model/compute đủ cho demo. Model Serving cũng có giới hạn riêng; không suy từ tài liệu rằng một model hoặc đường gọi cụ thể dùng được. |
+| Compute và kết nối | Chỉ serverless; một SQL warehouse tối đa `2X-Small`; outbound giới hạn theo trusted domains. Vượt quota có thể tắt compute đến khi hạn mức đặt lại. | Kiểm notebook compute và SQL Warehouse độc lập: quyền, identity, quota và đường truy cập dữ liệu; với notebook, kiểm cả việc cài phụ thuộc trong runtime đích. Kiểm riêng egress, secrets và tool use khi cần; Model Serving có giới hạn riêng. |
 | AI Search | Một endpoint, một search unit; không hỗ trợ Direct Vector Access. | Quyền, đồng bộ index, chất lượng query và khả năng tìm kiếm/xếp hạng thực sự có trong workspace. |
 | Genie | Có tài liệu giới thiệu Genie; yêu cầu tạo/sử dụng Genie Agent khác với chỉ thấy Genie trong UI. | Quyền warehouse và Unity Catalog, partner-powered AI, tạo/chạy Genie Agent; kiểm quyền API/runtime riêng nếu tích hợp. |
 | Lakebase | Một project mỗi tài khoản với scale-to-zero. | Định danh kết nối, truy xuất xuyên phiên và độ trễ sau khi idle. |

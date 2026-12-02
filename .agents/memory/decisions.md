@@ -13,3 +13,59 @@
 **Alternatives considered:** Xây hệ multi-agent ngay từ đầu hoặc chỉ dùng single-agent.
 **Reason:** Multi-agent là một domain của Context Engineer, nhưng cần baseline để đánh giá lợi ích, chi phí và ảnh hưởng của việc truyền context thay vì mặc định kiến trúc phức tạp hơn là tốt hơn.
 **Consequences:** Phải giữ được kịch bản đánh giá có thể so sánh giữa các cấu hình; số lượng, vai trò và cơ chế orchestration của agents được quyết định sau.
+
+## [2026-12-01] Dùng catalog dự án với ba schema medallion
+
+**Decision:** Dùng catalog `ai_incident_commander` và các schema `bronze_layer`, `silver_layer`, `gold_layer` cho dữ liệu medallion của dự án.
+**Alternatives considered:** Dùng schema `default` hoặc tạo namespace khác thay cho ba lớp đã thống nhất.
+**Reason:** Người dùng đã xác định cấu trúc catalog trong workspace để học và tổ chức dữ liệu nhất quán xuyên suốt dự án.
+**Consequences:** Kế hoạch và triển khai phải tuân thủ đúng namespace; kiểm tra quyền và sự tồn tại trước khi ghi, không tự đổi catalog/schema khi gặp lỗi. Ảnh người dùng cung cấp thể hiện các schema; quyền thực tế vẫn cần xác minh khi triển khai.
+
+## [2026-12-01] Chạy pipeline dữ liệu bằng SQL tuần tự trên warehouse đã kiểm
+
+**Decision:** Dùng luồng chạy do người học khởi chạy gồm các module SQL có phiên bản, thực thi tuần tự qua SQL Warehouse được chọn rõ ràng; chưa chọn Job/Workflow, Volumes hay nơi lưu corpus thay thế.
+**Alternatives considered:** Notebook hoặc Job/Workflow/DAB; UC Volume làm kho file corpus; bảng UC làm corpus nếu Volume không dùng được.
+**Reason:** T01 đã chứng minh một identity tạo, ghi và đọc bảng Delta thử nghiệm trong cả ba schema bằng SQL Statement Execution; danh sách grants không cho biết grant provenance/least privilege, Volumes chưa được liệt kê hay probe file, và identity/compute cho notebook hoặc Job chưa được thử. SQL là đường ghi bảng duy nhất có bằng chứng hành vi hiện tại; không suy rộng quyền chưa kiểm.
+**Consequences:** Các lớp dữ liệu được triển khai thành các bước SQL tách theo trách nhiệm và người học chạy theo thứ tự, không dựa vào schema mặc định. T10 có thể bọc cùng trình tự sau khi kiểm compute/quota và quyền thực tế; phải thử SQL Editor riêng. Chỉ dùng Volume sau probe native; chỉ dùng phương án corpus dạng bảng sau phê duyệt riêng. Không tuyên bố đã triển khai hoặc chạy pipeline.
+
+## [2026-12-02] Run guarded Bronze SQL through the Databricks CLI
+
+**Decision:** Keep fixture generation offline and execute Bronze statements through the authenticated Databricks CLI's stable SQL Statements API v1 on an explicitly selected warehouse.
+**Alternatives considered:** Direct SQL Editor execution without a reusable guard; adding the Databricks SDK as a project dependency; using the preview v2 API, which does not support the selected warehouse type.
+**Reason:** The CLI is already a documented project prerequisite and owns profile authentication; the v1 endpoint already has behavioral evidence on the selected warehouse, so the code can validate exact namespace/object ownership without handling credentials.
+**Consequences:** Guarded Bronze writes require the named CLI profile and warehouse ID; both tables must carry the pipeline comment marker and match the contract schema before writes. Generated SQL remains an offline preview and does not bypass the guard.
+
+## [2026-12-02] Keep Silver rules separate from SQL persistence
+
+**Decision:** Keep contract parsing, dedupe, reference checks, and quarantine planning in a deterministic normalizer behind a store protocol; isolate Databricks object guards and persistence in the SQL adapter.
+**Alternatives considered:** Combine business rules and SQL execution in one Databricks-only module.
+**Reason:** Silver rules need local, repeatable coverage for malformed, conflicting, late, and reference-invalid data, while workspace writes must remain explicitly scoped, schema-guarded, and retry-safe.
+**Consequences:** Add Silver business behavior to the pure contracts/normalizer/reference modules and route workspace effects through the guarded adapter; retain the same tests against the in-memory store.
+
+## [2026-12-02] Chuyển transform sang Databricks notebook
+
+**Decision:** Viết các bước biến đổi dữ liệu dưới dạng Databricks notebook, đồng bộ và ưu tiên chạy notebook trên workspace; duy trì `requirements.txt` cho compute.
+**Alternatives considered:** Tiếp tục chạy pipeline SQL-first từ máy local qua SQL Statements API trên warehouse như quyết định trước.
+**Reason:** Người dùng muốn thực hành triển khai và chạy pipeline theo trải nghiệm Databricks notebook phục vụ học chứng chỉ; dữ liệu giả lập vẫn có thể sinh local trước khi đưa lên Volume.
+**Consequences:** Thay thế quyết định SQL-first làm đường chạy transform chính; cần xác minh notebook compute, quyền, phụ thuộc và thực thi thực tế riêng. SQL Warehouse và kết quả pipeline trước không chứng minh notebook chạy được; tiếp tục giữ namespace, lineage và an toàn dữ liệu.
+
+## [2026-12-02] Derive notebook pipeline progress from durable stage outputs
+
+**Decision:** The notebook entry point (`notebooks/pipeline_run.py`) decides which stages have finished by reading durable project outputs — Bronze/Silver status in `bronze_layer.ingest_batch`, the Gold incident snapshot, and the corpus manifest plus content-addressed files — instead of a local status file; the superseded `run-pipeline` CLI orchestration was removed.
+**Alternatives considered:** Wrap the old local JSON status-file resume path for the notebook; store progress in a new pipeline-run table; always rerun all four notebooks and rely on idempotence.
+**Reason:** Each stage already writes verified immutable outputs, so a rerun can tell a truly finished stage from an exit message or a lost caller without adding another table or ownership surface. A local status file cannot be the source of truth inside workspace notebooks, and blindly rerunning completed stages violates the not-rewriting-successful-stage requirement while hiding Gold snapshot conflicts.
+**Consequences:** Resume and `COMPLETE` decisions depend on read-back queries and file hashes, so the orchestrator performs extra reads; changing the batch, cutoff, window or manifest version defines a different progress scope. Do not add a second status store or reintroduce CLI pipeline orchestration without revisiting this decision; stage guards and immutable snapshots still own all writes.
+
+## [2026-12-02] Rebuild publishable snapshot from remote base
+
+**Decision:** Build the publishable project snapshot from a verified remote base in an isolated candidate, keeping the local-only branch history and all evaluator case data outside the outgoing history.
+**Alternatives considered:** Push the current local branch, delete evaluator datasets only from the final tree, or cherry-pick the local history wholesale.
+**Reason:** Local-only history contains evaluator case data, and deleting files only from the final tree would still transfer data-bearing ancestors. Keeping data and code distinct avoids leaking actual cases without discarding useful validation capability.
+**Consequences:** Preserve the original history and local edits in the private backup, reconstruct the project snapshot from a base without data-bearing ancestry, and exclude all actual case datasets from every candidate commit. Evaluator validation code, documentation, and synthetic inline tests may remain when they contain no actual case data.
+
+## [2026-12-02] Keep actual datasets outside Git history
+
+**Decision:** Store every generated dataset and all public/private case documents under the ignored project-root `data/` directory; retain evaluator validation code, CLI support, documentation, and synthetic inline tests as source.
+**Alternatives considered:** Track sanitized public case JSON, keep generated output in `.tmp/`, remove evaluator code with its data, or delete data only from the final candidate tree.
+**Reason:** Public and private case documents and generated incident/corpus outputs are actual datasets, not source examples. Ignoring only the live data directory is insufficient if its content remains in tracked files or outgoing history.
+**Consequences:** Move existing data into `data/` without changing contents, guard the path with Git ignore rules, direct generation and evaluation instructions there, and build the outgoing candidate from a verified base that predates data-bearing commits. Keep source code and deterministic synthetic test fixtures publishable; preserve the original backup locally under ignored `.tmp/`.

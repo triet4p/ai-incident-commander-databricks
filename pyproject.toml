@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "synthetic-incident-data"
+version = "0.1.0"
+description = "Deterministic synthetic incident sources and documents"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.11,<3"]
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/synthetic_incidents"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -1,0 +1,56 @@
+# Lessons learned
+
+## [2026-12-02] Unity Catalog reports BIGINT columns as LONG
+
+**Symptom:** The post-create Bronze schema guard rejected `ingest_batch` even though the declared table schema matched the contract.
+**Root cause:** `information_schema.columns.data_type` returned `LONG` for columns declared as SQL `BIGINT`.
+**Fix / workaround:** Normalize `LONG` to the contract's `BIGINT` type before comparing column metadata; keep the DDL and contract declaration as `BIGINT`.
+**Watch out for:** When validating Unity Catalog schema metadata, account for this type-name alias while retaining strict column order, nullability, and all other type checks.
+
+## [2026-12-02] Databricks VALUES relations reject decoded expressions
+
+**Symptom:** The source-key preflight failed with `INVALID_INLINE_TABLE.CANNOT_EVALUATE_EXPRESSION_IN_INLINE_TABLE` for `decode(unbase64(...))`.
+**Root cause:** This SQL Warehouse does not evaluate function expressions inside a `VALUES` inline-table relation.
+**Fix / workaround:** Render expression-bearing rows as `SELECT ... UNION ALL SELECT ...` relations; retain `VALUES` only for literal-only clauses.
+**Watch out for:** Generated SQL that decodes base64 strings must use a SELECT relation in MERGE sources and preflight joins, even when a VALUES table works for simple literals.
+
+## [2026-12-02] Unity Catalog stores decimal precision separately
+
+**Symptom:** The Silver schema guard rejected a table declared with `measurement_value DECIMAL(20,6)`.
+**Root cause:** `information_schema.columns.data_type` returned only `DECIMAL`; `numeric_precision` and `numeric_scale` held `20` and `6`.
+**Fix / workaround:** Read those metadata fields and reconstruct `DECIMAL(p,s)` before the strict schema comparison; stop if precision or scale is unavailable.
+**Watch out for:** Do not compare the base `DECIMAL` name alone; that would accept an incorrect precision or scale.
+
+## [2026-12-02] Gold validation helpers received row mappings
+
+**Symptom:** Gold publication reported `source_name is missing or invalid` even though the incident row contained its lineage.
+**Root cause:** The Gold adapter's scalar `_required_string(value, label)` and `_integer(value, label)` helpers were called with the whole `SilverRow.values` mapping instead of the field value.
+**Fix / workaround:** Read mapping fields with `.get(name)` before calling scalar validators; keep the mapping-based timestamp helper's call shape distinct.
+**Watch out for:** Adapter code mixes mapping-based timestamp validation with scalar field validators; inspect helper signatures when converting typed Silver rows or assembling source-manifest keys.
+
+## [2026-12-02] Gold adapter rejects a first publish on an existing table
+
+**Symptom:** Publishing a new incident/cutoff on a workspace where the Gold timeline table already held other incidents failed with an immutable-snapshot conflict.
+**Root cause:** Adapter preflight compared an empty query result for the requested incident/cutoff with the non-empty planned rows, without distinguishing an absent snapshot from a changed snapshot.
+**Fix / workaround:** Allow an empty matching rowset as a new snapshot; continue rejecting any non-empty rowset whose full Gold-row signature differs from the plan.
+**Watch out for:** The Gold table can exist for unrelated incidents. Table existence alone does not mean a snapshot exists for the current incident/cutoff; preserve immutable behavior whenever rows for that key are present.
+
+## [2026-12-02] Gold mixes same-window evidence across independent incidents
+
+**Symptom:** A published case snapshot included same-window observations from separate synthetic scenario batches in the shared environment.
+**Root cause:** Gold selected non-incident evidence by environment, event window, and service path without requiring a link from that evidence version to the current incident.
+**Fix / workaround:** Require an `incident_evidence_link` for each non-incident evidence row; keep the existing service-path/strong-link rules and allow links to resolve evidence from any batch.
+**Watch out for:** Independent fixtures may share service IDs and timestamps. Do not scope only by batch, because incident-linked evidence may span batches and late links must become visible only at their availability cutoff.
+## [2026-12-02] Gold trace evidence ID differs from source record ID
+
+**Symptom:** Three evaluator trace references appeared missing when compared to Gold `evidence_id`.
+**Root cause:** Gold encodes `TRACE_SPAN.evidence_id` as compact JSON `[trace_id, span_id]`; evaluator references were stable `source_record_id` values.
+**Fix / workaround:** Reconcile evaluator source references using Gold `source_record_id` (or its source-name/record/version tuple), and keep the composite timeline key distinct.
+**Watch out for:** Do not compare trace `source_record_id` directly with the composite Gold `evidence_id`; verify both IDs and cutoff timestamps.
+
+## [2026-12-02] Ignored labels still need explicit channel checks
+
+**Symptom:** An evaluator-only file was untracked, git-ignored, and absent from every sentinel scan, yet the sync/mount/export check for labels outside the runtime was still missing.
+**Root cause:** Git ignore plus retrieval sentinel scans prove absence from tracked source and readable stores, not absence from the Git-folder checkout, workspace exports, Volumes/mounts, or package exports.
+**Fix / workaround:** List each channel read-only (tracked/history state, workspace Git folder export, Volume file inventory, DBFS mounts, wheel contents) and record exact commands, counts, and sanitized outputs.
+**Watch out for:** A clean sentinel scan is evidence for retrieval surfaces only. Do not describe it as runtime sync/mount/export isolation.

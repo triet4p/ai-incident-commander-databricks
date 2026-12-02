@@ -5,7 +5,17 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Kế hoạch tổng thể: [docs/PLAN.md](docs/PLAN.md)
 - Bối cảnh và ranh giới dự án: [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md)
 - Kế hoạch Sprint 1: [docs/sprint-plans/sprint-1.md](docs/sprint-plans/sprint-1.md)
+- Đặc tả kịch bản và quan hệ nguồn dữ liệu sự cố giả lập: [docs/synthetic-incident-scenarios.md](docs/synthetic-incident-scenarios.md)
+- Hợp đồng, kiến trúc và cách chạy dữ liệu sự cố giả lập: [docs/synthetic-incident-data-contract.md](docs/synthetic-incident-data-contract.md)
+- Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
+- Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
+- Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md) (Bronze, Silver, Gold, corpus và điểm chạy nối stage đã có trong repo; runtime workspace thuộc T23).
+- Dependency cần trên notebook compute và cách cài/kiểm import trong phiên sạch: [requirements và hướng dẫn notebook](docs/notebook-pipeline.md#0-cài-dependency-trên-notebook-compute); xác nhận cài/import thực tế thuộc gate T23.
+- Tệp input case công khai thực tế chỉ lưu cục bộ trong `data/public/agent-inputs.json` đã được Git ignore.
+- Hướng dẫn validator và ranh giới dữ liệu: [dữ liệu đánh giá cục bộ](docs/evaluation-data.md).
 - Quyết định kiến trúc: [.agents/memory/decisions.md](.agents/memory/decisions.md)
+
+> **Đường vận hành mặc định:** chạy dữ liệu bằng notebook Databricks, bắt đầu từ `notebooks/pipeline_run.py` (widget batch/incident/cutoff/manifest, tự chạy tiếp từ output bền vững). Các lệnh CLI bên dưới chỉ sinh fixture local, kiểm thử adapter hoặc legacy verification; SQL Editor chỉ đọc để kiểm chứng.
 
 ## Điều kiện tiên quyết (Local)
 
@@ -33,6 +43,151 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
    ```powershell
    git status
    ```
+
+## Sinh fixture giả lập cục bộ
+
+Cài phụ thuộc bằng `uv sync --group dev`, rồi sinh fixture với seed, scenario clock UTC và output path được khai báo rõ:
+
+```powershell
+uv run python -m synthetic_incidents generate `
+  --scenario walkthrough-a `
+  --seed 42 `
+  --scenario-clock-utc 2030-04-15T14:20:00Z `
+  --output-dir data/generated/incident-fixture-a
+```
+
+Fixture generator chỉ tạo tệp local và không kết nối Databricks. Tệp SQL xuất ra là bản xem trước; dùng lệnh `ingest-bronze` bên dưới để nạp dữ liệu có guard. Xem [hướng dẫn generator và Bronze](docs/synthetic-data-generator.md) trước khi chạy trên workspace.
+
+## Nạp Bronze trên Databricks
+
+**Đường mặc định:** notebook `notebooks/bronze_ingest.py` (chạy trực tiếp hoặc qua `pipeline_run`). Lệnh `ingest-bronze` dưới đây chỉ là legacy local verification.
+
+Sinh fixture vẫn là thao tác offline. Để nạp dữ liệu giả lập vào đúng hai bảng Bronze của dự án, dùng lệnh có profile và warehouse tường minh:
+
+```powershell
+uv run python -m synthetic_incidents ingest-bronze `
+  --profile AI-Incident-Commander `
+  --warehouse-id YOUR_SQL_WAREHOUSE_ID `
+  --scenario walkthrough-a `
+  --seed 42 `
+  --scenario-clock-utc 2030-04-15T14:20:00Z
+```
+
+Lệnh kiểm tra schema, tên bảng đích, owner, marker sở hữu và schema cột trước khi tạo bảng hoặc ghi dữ liệu. Nó dùng `MERGE` theo batch, giữ payload gốc cùng SHA-256, và kiểm đọc lại trước khi đánh dấu batch hoàn tất. Xem [hướng dẫn generator và Bronze](docs/synthetic-data-generator.md) để biết điều kiện chạy, giới hạn và cách kiểm tra. Tệp `bronze.sql` chỉ là bản xem trước; không chạy trực tiếp vì sẽ bỏ qua guard ownership.
+
+### Đường notebook Bronze
+
+Code notebook nằm tại `notebooks/bronze_ingest.py` và dùng cùng contract với lệnh trên. Sinh staged fixture local rồi đưa đúng các file trong manifest lên Volume được duyệt ở `bronze_layer` (T22), sau đó chạy notebook với `batch_id`. Notebook kiểm manifest/batch/hash trước, từ chối target hoặc nội dung xung đột trước khi ghi, và replay cùng fixture không nhân bản. Lệnh tạo input local:
+
+```powershell
+uv run python -m synthetic_incidents stage-fixture `
+  --scenario walkthrough-b `
+  --seed 720713 `
+  --scenario-clock-utc 2030-04-15T14:20:00Z `
+  --output-dir data/generated/staged/YOUR_BATCH_ID
+```
+
+Đây là code đường notebook đã có test local; **chưa có bằng chứng chạy notebook trên workspace**. Điều kiện Volume, tham số, kết quả JSON và giao diện cho các stage sau nằm trong [hướng dẫn notebook](docs/notebook-pipeline.md).
+
+## Chuẩn hóa Silver trên Databricks
+
+**Đường mặc định:** notebook `notebooks/silver_normalize.py` (chạy trực tiếp hoặc qua `pipeline_run`). Lệnh `normalize-silver` dưới đây chỉ là legacy local verification.
+
+Sau khi Bronze báo batch hoàn tất, chuẩn hóa riêng batch đó bằng profile và warehouse đã chọn:
+
+```powershell
+uv run python -m synthetic_incidents normalize-silver `
+  --profile AI-Incident-Commander `
+  --warehouse-id YOUR_SQL_WAREHOUSE_ID `
+  --batch-id YOUR_BRONZE_BATCH_ID
+```
+
+Lệnh chỉ đọc batch đã chỉ định cùng các quan sát Bronze trùng source key/version cần để dedupe hoặc phát hiện xung đột. Trước khi ghi, nó kiểm tra owner, marker và schema của các bảng Silver đích; object không khớp sẽ dừng thay vì bị thay thế. Bản chuẩn hóa giữ lineage và business hash; row nghiệp vụ lỗi được giữ trong `quarantine_record` cùng rule code. Cùng batch chạy lại là idempotent. Xem [hướng dẫn dữ liệu giả lập](docs/synthetic-data-generator.md) để biết trạng thái `PARTIAL`, dữ liệu đến muộn và cách kiểm tra.
+
+### Đường notebook Silver
+
+Notebook `notebooks/silver_normalize.py` chuẩn hóa batch đã hoàn tất trong Bronze, dùng cùng contract, integrity checks, quarantine và lineage với luồng Silver hiện có. Đồng bộ notebook và package `src` lên workspace, rồi chạy với widget `batch_id`; chi tiết guard, kết quả và giới hạn nằm trong [hướng dẫn notebook](docs/notebook-pipeline.md). Notebook Silver hiện có test local nhưng **chưa có bằng chứng chạy trên workspace**.
+
+## Công bố và truy vấn Gold trên Databricks
+
+**Đường mặc định:** notebook `notebooks/gold_publish.py` (chạy trực tiếp hoặc qua `pipeline_run`). Lệnh `publish-gold` dưới đây chỉ là legacy local verification; `query-gold` chỉ đọc để kiểm chứng.
+
+Sau khi batch Silver báo `SILVER_COMPLETE`, công bố timeline cho một incident với cutoff điều tra rõ ràng:
+
+```powershell
+uv run python -m synthetic_incidents publish-gold `
+  --profile AI-Incident-Commander `
+  --warehouse-id YOUR_SQL_WAREHOUSE_ID `
+  --incident-id YOUR_INCIDENT_ID `
+  --diagnostic-cutoff-utc 2030-04-15T14:20:00Z
+```
+
+Cutoff và hai biên cửa sổ tùy chọn phải có offset ISO-8601; nếu truyền cửa sổ thì phải truyền cả hai biên, nằm trong incident window và dùng khoảng `[start,end)`. Runner chỉ xét service cùng environment và dependency có hướng đang hiệu lực; evidence phải có `source_available_at_utc <= cutoff`. Bảng Gold chỉ giữ observation cùng lineage về Bronze. Snapshot đã công bố là insert-only; nếu dữ liệu làm thay đổi cùng incident/cutoff, runner dừng để người học dùng cutoff mới thay vì viết lại lịch sử. Một incident/cutoff mới vẫn có thể được thêm vào bảng đã chứa incident khác; xung đột chỉ áp dụng khi snapshot cùng incident/cutoff đã có rows và nội dung thay đổi. Non-incident evidence phải có `incident_evidence_link` khớp incident/source key; cùng environment/service/window không đủ để trộn một case khác vào context. Link cross-batch được phép khi được gắn rõ với incident. CLI in service scope và loại telemetry không có quan sát; không tạo metric zero hay kết luận nguyên nhân.
+
+Đọc timeline và coverage gap đã công bố mà không ghi workspace:
+
+```powershell
+uv run python -m synthetic_incidents query-gold `
+  --profile AI-Incident-Commander `
+  --warehouse-id YOUR_SQL_WAREHOUSE_ID `
+  --incident-id YOUR_INCIDENT_ID `
+  --diagnostic-cutoff-utc 2030-04-15T14:20:00Z `
+  --max-rows 1000
+```
+
+Lệnh đọc yêu cầu snapshot Gold khớp context Silver hiện tại tại cutoff, có thể giới hạn thêm bằng hai biên cửa sổ và dừng nếu vượt số hàng. Câu SQL đọc trực tiếp, ví dụ liên kết alert → service/dependency → metric và truy lại payload Bronze, nằm trong [hợp đồng dữ liệu](docs/synthetic-incident-data-contract.md); quy trình đầy đủ ở [hướng dẫn dữ liệu giả lập](docs/synthetic-data-generator.md).
+
+Thêm `--alert-event-id YOUR_ALERT_EVENT_ID` vào `query-gold` để nối alert với service version và dependency edge hiệu lực, rồi đọc metric theo service/dependency ID. Deployment và incident event vẫn được trả về như evidence riêng trong timeline, tránh join chéo tạo fan-out.
+
+### Đường notebook Gold
+
+Notebook `notebooks/gold_publish.py` công bố và đọc lại timeline cho incident/cutoff rõ ràng qua Spark, giữ guard, scope, availability, lineage và replay/conflict của contract hiện có. Chạy sau khi các nguồn Silver liên quan đã hoàn tất; widget cutoff bắt buộc có UTC offset, hai biên window tùy chọn phải đi cùng nhau. Chi tiết tham số và giới hạn ở [hướng dẫn notebook](docs/notebook-pipeline.md). Notebook đã có trong repo không đồng nghĩa đã chạy trên workspace; T23 là gate runtime.
+
+## Bàn giao corpus retrieval trên Databricks
+
+**Đường mặc định:** notebook `notebooks/corpus_publish.py` (chạy trực tiếp hoặc qua `pipeline_run`). Lệnh `publish-corpus` dưới đây chỉ là legacy local verification.
+
+Sau khi `normalize-silver` báo `SILVER_COMPLETE`, lưu các tài liệu được phép đọc và xuất manifest cho đúng batch:
+
+```powershell
+uv run python -m synthetic_incidents publish-corpus `
+  --profile AI-Incident-Commander `
+  --warehouse-id YOUR_SQL_WAREHOUSE_ID `
+  --batch-id YOUR_SILVER_COMPLETE_BATCH_ID `
+  --manifest-version retrieval-v1
+```
+
+Lệnh chỉ lấy các version trong `silver_layer.document_version` khớp source của batch Bronze đã chọn; allowlist dương chỉ nhận `RUNBOOK` và `POSTMORTEM`. File UTF-8 bất biến được lưu ở managed Volume `/Volumes/ai_incident_commander/bronze_layer/incident_corpus` theo document ID, document/source version và content hash. `gold_layer.retrieval_document_manifest` ghi URI, content hash, payload hash và lineage tới Silver/Bronze; MERGE chỉ thêm version mới, không ghi đè version cũ.
+
+Chạy lại cùng batch và `--manifest-version` là idempotent. Dùng manifest version mới cho một lần công bố allowlist mới. Consumer retrieval chỉ đọc URI được tham chiếu trong Gold manifest; không quét Volume bằng glob và không tạo index trong bước này. Lệnh dừng nếu Volume không truy cập được hoặc target không vượt ownership/schema guard; không chuyển sang table-backed corpus, `default` hay cloud storage ngoài phạm vi. Dataset/rubric evaluator không thuộc luồng này.
+
+### Đường notebook corpus
+
+Notebook `notebooks/corpus_publish.py` nhận `batch_id`, `manifest_version` và tùy chọn `project_src_path`; chạy bằng Spark session notebook và `dbutils.fs`, không gọi CLI local hoặc SQL Statements API. Notebook đọc batch `SILVER_COMPLETE`, allowlist dương `RUNBOOK`/`POSTMORTEM`, ghi đúng URI content-addressed trong managed Volume với overwrite disabled, đọc lại bytes/hash rồi mới insert-only merge Gold manifest. Replay cùng batch/version giữ file và row cũ; URI ngoài Volume, content conflict, ownership/schema sai hoặc thiếu quyền làm stage dừng. Không đọc staging/evaluator, glob Volume hay tạo index. Notebook/code hiện mới có kiểm thử local; T23 vẫn sở hữu xác minh runtime Databricks.
+
+Tham số, thứ tự guard, kiểm read-back và lệnh test được mô tả trong [hướng dẫn notebook](docs/notebook-pipeline.md#6-chay-notebook-cong-bo-corpus).
+
+## Chạy hoặc tiếp tục toàn pipeline bằng notebook
+
+`notebooks/pipeline_run.py` là điểm vào mặc định cho cả bốn stage. Notebook chạy các notebook cùng thư mục theo thứ tự Bronze → Silver → Gold → corpus qua `dbutils.notebook.run`, không tạo hoặc giả định Jobs/Workflows. Một request cố định `batch_id` (Bronze/Silver/corpus), `manifest_version` (corpus) và incident/cutoff/window (Gold); mọi stage dùng target FQN cố định của dự án.
+
+| Widget | Bắt buộc | Ý nghĩa |
+| --- | --- | --- |
+| `batch_id` | Có | Batch staged fixture/Bronze đã upload ở T22. |
+| `incident_id` | Có | Incident cho snapshot Gold. |
+| `diagnostic_cutoff_utc` | Có | ISO-8601 có offset UTC. |
+| `window_start_utc`, `window_end_utc` | Không | Đi cùng nhau; cửa sổ `[start,end)` cho Gold. |
+| `manifest_version` | Có | Version allowlist retrieval của corpus. |
+| `project_src_path` | Không | Thư mục `src` đồng bộ cùng notebook. |
+
+Tiến độ được suy ra từ output bền vững: status batch Bronze/Silver trong `bronze_layer.ingest_batch`, snapshot trong `gold_layer.incident_timeline`, và manifest + file content-addressed của corpus. Stage đã hoàn tất được bỏ qua, không ghi lại; stage lỗi dừng luồng; `COMPLETE` chỉ xuất hiện sau khi cả bốn stage được đọc lại. Khi lỗi, notebook in JSON `status: FAILED`, `failed_stage`, các stage đã chạy/đã hoàn tất, rồi raise. Chạy lại cùng widget sau khi sửa nguyên nhân để tiếp tục; không có file trạng thái local và không xóa/sửa dữ liệu hợp lệ.
+
+Tham số, bảng bằng chứng tiến độ và hành vi lỗi đầy đủ ở [hướng dẫn notebook](docs/notebook-pipeline.md#7-chay-toan-luong-bang-mot-notebook).
+
+### Legacy local verification
+
+Các lệnh `ingest-bronze`, `normalize-silver`, `publish-gold`, `publish-corpus` và `query-gold` vẫn tồn tại để kiểm thử adapter hoặc đọc chẩn đoán qua SQL Warehouse; chúng **không phải** đường vận hành chính và không thay bằng chứng notebook runtime. Lệnh `run-pipeline` cũ đã được bỏ để không còn hai đường orchestration cạnh tranh.
+
 
 ## Ghi chú phạm vi
 

@@ -1,0 +1,34 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+- Added guarded Bronze ingestion for generated fixtures, with ownership preflight, immutable raw payloads, and idempotent batch replay.
+- Added guarded Silver normalization with canonical business hashes, complete source lineage, FK/integrity quarantine, and idempotent batch replay.
+- Added an offline seeded generator for coherent synthetic incident sources, runbooks, historical documents, and reproducible Bronze SQL fixtures.
+- Added a guarded Gold incident timeline with cutoff-bounded evidence reads, immutable replay, Bronze provenance, and missing-telemetry context.
+- Added guarded corpus publication for versioned synthetic runbook/postmortem files in a managed Bronze Volume, with content/source hashes and an insert-only Gold retrieval allowlist.
+- Added three neutral incident case prompts and learner guidance for keeping input context separate from retrieved evidence.
+
+- Added a Databricks notebook pipeline entry point that runs Bronze → Silver → Gold → corpus in order from durable stage state, skips already-verified stages, stops at the first failing stage, and reports `COMPLETE` only after every stage reads back.
+- Added a Vietnamese learner runbook covering the guarded Sprint 2 data workflow, reruns, lineage checks, and documented platform limits.
+- Added a Databricks notebook Bronze route that reads a deterministic staged fixture from an approved Volume, verifies manifest/batch/file/payload hashes, rejects target or conflicting content before writing, and replays without duplicating rows. Added the offline `stage-fixture` command for local staged-input generation.
+- Added a Databricks Silver notebook that reads completed Bronze batches, applies the existing guarded normalization and quarantine rules through Spark, and verifies insert-only results and lineage.
+- Added a Databricks Gold notebook that publishes and reads back incident/cutoff diagnostic snapshots through Spark, preserving scoped evidence, availability cutoffs, lineage, and immutable replay/conflict behavior.
+- Added a Databricks corpus notebook that reads a completed Silver batch, publishes only runbook/postmortem versions to exact managed Volume URIs, verifies file hashes, and insert-only merges the Gold retrieval manifest without overwriting prior files.
+- Added a notebook-compute requirements file and clean-session dependency install/import/version guidance for reproducing the notebook environment.
+
+### Changed
+
+- Changed the default data-transform path from CLI/SQL Warehouse commands to Databricks notebooks; the local CLI now generates fixtures, runs tests, and supports legacy read/verification only.
+- Retained the evaluator validator and synthetic tests while moving generated outputs and actual public/private case documents to the ignored project-root `data/` directory.
+
+### Removed
+
+- Removed the local `run-pipeline` command and its status-file resume path; the notebook entry point derives progress from durable project tables instead.
+
+### Fixed
+
+- Fixed publishing a new incident snapshot to an existing Gold timeline table while preserving conflicts for changed same-cutoff evidence.
+- Fixed Gold timelines to require an incident evidence link for non-incident observations, preventing unrelated same-window data from entering a case while retaining linked cross-batch and late evidence.

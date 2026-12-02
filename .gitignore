@@ -17,6 +17,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Local datasets and actual case documents (always untracked)
+/data/
+
 # Scratch & temporary files
+.tmp/
 scratch/
 *.local.*

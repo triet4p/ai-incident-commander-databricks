@@ -11,6 +11,7 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
 - Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md) (Bronze, Silver, Gold, corpus và điểm chạy nối stage đã có trong repo; runtime workspace thuộc T23).
 - Dependency cần trên notebook compute và cách cài/kiểm import trong phiên sạch: [requirements và hướng dẫn notebook](docs/notebook-pipeline.md#0-cài-dependency-trên-notebook-compute); xác nhận cài/import thực tế thuộc gate T23.
+- Quy trình tái tạo an toàn **local → GitHub → Databricks Git folder**, kiểm tra ref/SHA/status, lịch sử và loại trừ dữ liệu: [hướng dẫn đồng bộ Git](docs/git-sync-runbook.md).
 - Tệp input case công khai thực tế chỉ lưu cục bộ trong `data/public/historical-agent-inputs.json` đã được Git ignore.
 - Hướng dẫn validator và ranh giới dữ liệu: [dữ liệu đánh giá cục bộ](docs/evaluation-data.md).
 - Quyết định kiến trúc: [.agents/memory/decisions.md](.agents/memory/decisions.md)

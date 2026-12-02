@@ -204,17 +204,23 @@ def test_reader_rejects_payload_and_availability_tampering(tmp_path: Path) -> No
         read_staged_fixture(LocalFiles(), str(root), dataset.batch_id)
 
 
-def test_reader_rejects_noncanonical_timestamps(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        pytest.param("2030-04-15T14:20:00+00:00", id="offset-form"),
+        pytest.param("2030-04-15T14:20:00", id="unaware"),
+        pytest.param("not-a-timestamp", id="malformed"),
+    ],
+)
+def test_reader_rejects_noncanonical_timestamps(tmp_path: Path, timestamp: str) -> None:
     dataset, root = _staged(tmp_path)
     lines = (root / "sources" / "alert_event.jsonl").read_text(encoding="utf-8").splitlines()
     record = json.loads(lines[0])
-    record["source_available_at_utc"] = (
-        record["source_available_at_utc"].replace("Z", "+00:00")
-    )
+    record["source_available_at_utc"] = timestamp
     lines[0] = canonical_json(record)
     _write_source(root, "alert_event", lines)
 
-    with pytest.raises(StagedFixtureError, match="canonical UTC"):
+    with pytest.raises(StagedFixtureError, match="canonical UTC|UTC offset|ISO-8601"):
         read_staged_fixture(LocalFiles(), str(root), dataset.batch_id)
 
 

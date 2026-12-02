@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from hashlib import sha256
 
 import pytest
@@ -16,6 +16,7 @@ from synthetic_incidents.bronze import (
     ColumnMetadata,
     TableMetadata,
 )
+from synthetic_incidents.databricks_bronze import DatabricksBronzeNotebookStore
 from synthetic_incidents.bronze_notebook import ingest_bronze_notebook
 from synthetic_incidents.config import CONTRACT_VERSION, GENERATOR_VERSION, GeneratorConfig
 from synthetic_incidents.generator import generate_dataset
@@ -188,6 +189,53 @@ class FakeBronzeNotebookStore:
         self.records[
             (batch_id, record.source_name, record.source_record_id, record.source_version)
         ] = row
+
+
+class _SparkRow:
+    def __init__(self, values: Mapping[str, object]) -> None:
+        self._values = values
+
+    def asDict(self, recursive: bool = False) -> dict[str, object]:
+        return dict(self._values)
+
+
+class _SparkResult:
+    def __init__(self, rows: Sequence[Mapping[str, object]]) -> None:
+        self._rows = rows
+
+    def collect(self) -> tuple[_SparkRow, ...]:
+        return tuple(_SparkRow(row) for row in self._rows)
+
+
+class _BatchRowsSpark:
+    def __init__(
+        self, store: FakeBronzeNotebookStore, scenario_clock: object
+    ) -> None:
+        self._store = store
+        self._scenario_clock = scenario_clock
+        self.batch_id = ""
+
+    def sql(self, statement: str) -> _SparkResult:
+        if "FROM ai_incident_commander.bronze_layer.ingest_batch " not in statement:
+            raise AssertionError("unexpected Spark query")
+        rows = [
+            {**row, "scenario_clock_utc": self._scenario_clock}
+            for (row_batch, _), row in self._store.batches.items()
+            if row_batch == self.batch_id
+        ]
+        return _SparkResult(rows)
+
+
+class _SparkBatchReadStore(FakeBronzeNotebookStore):
+    def __init__(self, scenario_clock: object) -> None:
+        super().__init__()
+        self._spark_reader = _BatchRowsSpark(self, scenario_clock)
+        self._adapter = DatabricksBronzeNotebookStore(self._spark_reader)
+
+    def read_batch_rows(self, batch_id: str) -> Sequence[Mapping[str, object]]:
+        self.operations.append("read_batches")
+        self._spark_reader.batch_id = batch_id
+        return self._adapter.read_batch_rows(batch_id)
 
 
 def _record_row(record: SourceRecord) -> dict[str, object]:
@@ -420,3 +468,111 @@ def test_failed_batch_status_stops_before_any_write() -> None:
         _ingest(dataset, store)
 
     assert not WRITE_OPERATIONS.intersection(store.operations)
+
+
+@pytest.mark.parametrize(
+    ("spark_clock", "expected_clock"),
+    [
+        pytest.param(
+            datetime(2030, 4, 15, 14, 20),
+            datetime(2030, 4, 15, 14, 20, tzinfo=UTC),
+            id="naive-utc-spark-timestamp",
+        ),
+        pytest.param(
+            datetime(2030, 4, 15, 16, 20, tzinfo=timezone(timedelta(hours=2))),
+            datetime(2030, 4, 15, 14, 20, tzinfo=UTC),
+            id="offset-aware-spark-timestamp",
+        ),
+    ],
+)
+def test_spark_readback_replays_ten_started_manifests_and_211_records(
+    spark_clock: datetime, expected_clock: datetime
+) -> None:
+    dataset = _dataset()
+    store = _SparkBatchReadStore(spark_clock)
+    store.seed_tables()
+    store.seed_batch_rows(dataset)
+    for record in dataset.records:
+        store.seed_record(record, batch_id=dataset.batch_id)
+
+    target_manifest = [
+        row
+        for (batch_id, _), row in store.batches.items()
+        if batch_id == dataset.batch_id
+    ]
+    target_records = {
+        key: dict(row)
+        for key, row in store.records.items()
+        if key[0] == dataset.batch_id
+    }
+    assert len(target_manifest) == 10
+    assert all(row["status"] == "STARTED" for row in target_manifest)
+    assert len(target_records) == 211
+
+    prior_batch_id = "prior-batch"
+    prior_record = dataset.records[0]
+    prior_manifest = dict(store.batches[(dataset.batch_id, prior_record.source_name)])
+    prior_manifest["batch_id"] = prior_batch_id
+    prior_manifest["status"] = "SILVER_COMPLETE"
+    store.batches[(prior_batch_id, prior_record.source_name)] = prior_manifest
+    store.seed_record(prior_record, batch_id=prior_batch_id)
+    records_before = {key: dict(row) for key, row in store.records.items()}
+    prior_manifest_before = dict(prior_manifest)
+    prior_record_key = (
+        prior_batch_id,
+        prior_record.source_name,
+        prior_record.source_record_id,
+        prior_record.source_version,
+    )
+    prior_record_before = dict(store.records[prior_record_key])
+
+    result = _ingest(dataset, store)
+
+    assert result.status == "BRONZE_COMPLETE"
+    assert result.inserted_manifest_rows == 0
+    assert result.inserted_record_rows == 0
+    assert result.reused_record_rows == 211
+    assert store.records == records_before
+    assert store.batches[(prior_batch_id, prior_record.source_name)] == prior_manifest_before
+    assert store.records[prior_record_key] == prior_record_before
+    assert not {"merge_batch", "merge_records"}.intersection(store.operations)
+
+    readback_rows = store.read_batch_rows(dataset.batch_id)
+    assert len(readback_rows) == 10
+    assert all(row["scenario_clock_utc"] == expected_clock for row in readback_rows)
+    if spark_clock.tzinfo is None:
+        assert all(row["scenario_clock_utc"].tzinfo is UTC for row in readback_rows)
+    else:
+        assert all(
+            row["scenario_clock_utc"].tzinfo is spark_clock.tzinfo
+            for row in readback_rows
+        )
+    assert {row["status"] for row in readback_rows} == {"BRONZE_COMPLETE"}
+
+
+@pytest.mark.parametrize(
+    "invalid_clock",
+    [
+        pytest.param(datetime(2030, 4, 15, 14, 20), id="naive-datetime"),
+        pytest.param("2030-04-15T14:20:00", id="naive-string"),
+        pytest.param("not-a-timestamp", id="malformed-string"),
+        pytest.param(
+            datetime(2030, 4, 15, 16, 21, tzinfo=timezone(timedelta(hours=2))),
+            id="offset-aware-conflict",
+        ),
+    ],
+)
+def test_untrusted_batch_clock_is_rejected_before_any_write(invalid_clock: object) -> None:
+    dataset = _dataset()
+    store = FakeBronzeNotebookStore()
+    store.seed_tables()
+    store.seed_batch_rows(dataset)
+    first_source = next(iter(store.batches))
+    store.batches[first_source]["scenario_clock_utc"] = invalid_clock
+    batches_before = {key: dict(row) for key, row in store.batches.items()}
+
+    with pytest.raises(BronzeConflictError, match="different input metadata"):
+        _ingest(dataset, store)
+
+    assert not WRITE_OPERATIONS.intersection(store.operations)
+    assert store.batches == batches_before

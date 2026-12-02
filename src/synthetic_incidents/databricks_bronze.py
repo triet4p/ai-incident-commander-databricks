@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 
 from .bronze import (
     BRONZE_TABLE_SPECS,
@@ -99,12 +100,18 @@ class DatabricksBronzeNotebookStore:
 
     def read_batch_rows(self, batch_id: str) -> Sequence[Mapping[str, object]]:
         literal = _batch_literal(batch_id)
-        return self._collect(
+        rows = self._collect(
             "SELECT batch_id, source_name, contract_version, generator_version, seed, "
             "scenario_clock_utc, config_sha256, received_count, status "
             "FROM ai_incident_commander.bronze_layer.ingest_batch "
             f"WHERE batch_id = {literal}"
         )
+        # Spark returns TIMESTAMP as a naive datetime in the UTC notebook session.
+        for row in rows:
+            timestamp = row.get("scenario_clock_utc")
+            if isinstance(timestamp, datetime) and timestamp.tzinfo is None:
+                row["scenario_clock_utc"] = timestamp.replace(tzinfo=UTC)
+        return rows
 
     def read_source_rows(self, batch_id: str) -> Sequence[Mapping[str, object]]:
         literal = _batch_literal(batch_id)

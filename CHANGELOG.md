@@ -37,3 +37,5 @@
 - Fixed corpus publication on Serverless by reading the flat metadata row returned by `DESCRIBE VOLUME` while retaining the fixed managed-Volume ownership checks.
 
 - Fixed staged-fixture reads to accept Databricks directory entries while retaining the exact manifest and source-file allowlist.
+
+- Fixed Serverless Bronze replay after partial writes by matching Spark's UTC timestamp readback to the original batch clock.

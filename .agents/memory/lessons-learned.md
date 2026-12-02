@@ -75,3 +75,10 @@
 **Root cause:** The Volume adapter compared `FileInfo.name` literally and converted the callable `isDir` method object to `bool` instead of invoking it.
 **Fix / workaround:** Call `isDir()` when it is callable (while retaining boolean properties), remove exactly one trailing slash only from directory names, and require each listed path to be an immediate child of the requested directory. Require `sources` to be a directory and keep manifest/source file allowlists exact.
 **Watch out for:** Directory suffix normalization must not alter regular filenames or turn nested entries into accepted children; verify the returned file/directory flags and exact `head` paths before reading fixture contents.
+
+## [2026-12-03] Serverless Spark returns UTC TIMESTAMP values as naive Python datetimes
+
+**Symptom:** Bronze replay rejected persisted `STARTED` manifest rows after source records had been written, reporting that the existing batch metadata differed.
+**Root cause:** Spark returned `scenario_clock_utc` as a naive Python `datetime` despite the notebook session timezone being UTC; the shared timestamp validator correctly rejects naive values.
+**Fix / workaround:** Attach UTC only to naive `datetime` values read from `scenario_clock_utc` in `DatabricksBronzeNotebookStore.read_batch_rows`; leave the shared validator and staged-source validation strict.
+**Watch out for:** Do not normalize naive timestamps globally. Only this Spark TIMESTAMP read boundary has a UTC guarantee; preserve offset-aware instants and continue rejecting naive or malformed source input.

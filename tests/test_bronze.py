@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from hashlib import sha256
 
 import pytest
@@ -17,7 +18,7 @@ from synthetic_incidents.bronze import (
     ColumnMetadata,
     TableMetadata,
 )
-from synthetic_incidents.bronze_records import validate_persisted_batches
+from synthetic_incidents.bronze_records import timestamp_value, validate_persisted_batches
 from synthetic_incidents.config import (
     CONTRACT_VERSION,
     GENERATOR_VERSION,
@@ -238,6 +239,39 @@ def test_manifest_validation_counts_one_row_per_source_and_rejects_missing_rows(
 
     with pytest.raises(BronzeConflictError, match="missing one or more expected source rows"):
         validate_persisted_batches(dataset, rows[:-1], allow_missing=False)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(
+            datetime(2030, 4, 15, 16, 20, tzinfo=timezone(timedelta(hours=2))),
+            datetime(2030, 4, 15, 14, 20, tzinfo=UTC),
+            id="offset-aware-datetime",
+        ),
+        pytest.param(
+            "2030-04-15T16:20:00+02:00",
+            datetime(2030, 4, 15, 14, 20, tzinfo=UTC),
+            id="offset-aware-string",
+        ),
+    ],
+)
+def test_timestamp_value_converts_offset_aware_values_to_utc(
+    value: object, expected: datetime
+) -> None:
+    assert timestamp_value(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(datetime(2030, 4, 15, 14, 20), id="naive-datetime"),
+        pytest.param("2030-04-15T14:20:00", id="naive-string"),
+        pytest.param("not-a-timestamp", id="malformed-string"),
+    ],
+)
+def test_timestamp_value_rejects_unaware_or_malformed_values(value: object) -> None:
+    assert timestamp_value(value) is None
 
 
 def test_wrong_target_is_rejected_before_workspace_inspection() -> None:

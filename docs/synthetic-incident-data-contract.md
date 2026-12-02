@@ -331,7 +331,7 @@ Khóa nguồn/batch/hash trên Gold/Silver phải khớp đúng một Bronze row
 
 Pipeline công khai chỉ chứa quan sát giả lập cần cho walkthrough; retrieval dùng nguồn được allowlist và không chứa nhãn hay kết luận nhân quả. Câu hỏi/context nêu phạm vi sự cố và cutoff. Không đưa dữ liệu riêng, secrets hoặc ground truth vào prompt, bảng, Volume, corpus, log hay export.
 
-Tài liệu input-only cục bộ trong `data/public/agent-inputs.json` cung cấp `case_id` và `agent_input` trung tính. File này là dữ liệu local đã được ignore, không thuộc snapshot mã nguồn; không dùng thông tin ngoài `agent_input` làm bằng chứng truy vấn workspace.
+Tài liệu input-only cục bộ trong `data/public/historical-agent-inputs.json` cung cấp `case_id` và `agent_input` trung tính. File này là dữ liệu local đã được ignore, không thuộc snapshot mã nguồn; không dùng thông tin ngoài `agent_input` làm bằng chứng truy vấn workspace.
 
 ## Giới hạn và bước xác nhận sau
 

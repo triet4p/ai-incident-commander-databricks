@@ -145,7 +145,7 @@ T11 evidence: integration test trên shared in-memory adapter kiểm replay, lat
 
 Corpus là nguồn retrieval được allowlist từ Silver documents; chỉ manifest Gold xác định URI/version/hash được đọc. Chỉ công bố nội dung giả lập đã được duyệt; không đưa secrets hoặc dữ liệu riêng tư vào prompt, bảng, Volume, corpus, log hay export.
 
-Input case công khai thực tế chỉ lưu trong `data/public/agent-inputs.json` đã được Git ignore. Chỉ gửi object `agent_input` khi tái tạo yêu cầu; file này là dữ liệu cục bộ, không thuộc repository hoặc workspace sync.
+Input case công khai thực tế chỉ lưu trong `data/public/historical-agent-inputs.json` đã được Git ignore. Chỉ gửi object `agent_input` khi tái tạo yêu cầu; file này là dữ liệu cục bộ, không thuộc repository hoặc workspace sync.
 
 ## 8. Kiểm thử và truy vấn bàn giao/lineage
 
@@ -159,7 +159,7 @@ Các test cục bộ không thay thế workspace smoke. Trong SQL Editor của w
 
 ### Query smoke trên workspace cho T13
 
-Các truy vấn chỉ đọc dưới đây cần incident ID/cutoff từ file input công khai cục bộ `data/public/agent-inputs.json`. Dùng identity/quyền chỉ đọc đã được duyệt; không sao chép rubric hoặc nhãn riêng vào SQL hay retrieval:
+Các truy vấn chỉ đọc dưới đây cần incident ID/cutoff từ file input công khai cục bộ `data/public/historical-agent-inputs.json`. Dùng identity/quyền chỉ đọc đã được duyệt; không sao chép rubric hoặc nhãn riêng vào SQL hay retrieval:
 
 ```sql
 

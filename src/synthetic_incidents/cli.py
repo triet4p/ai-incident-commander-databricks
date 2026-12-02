@@ -176,13 +176,13 @@ def _parser() -> argparse.ArgumentParser:
     validate_cases.add_argument(
         "--evaluator-file",
         type=Path,
-        default=Path("data/private/evaluation-agent-inputs.json"),
+        default=Path("data/private/s02-t09-evaluator-only.json"),
         help="private evaluator rubric under the ignored project data directory",
     )
     validate_cases.add_argument(
         "--public-inputs",
         type=Path,
-        default=Path("data/public/agent-inputs.json"),
+        default=Path("data/public/historical-agent-inputs.json"),
         help="agent-visible input file to check for separation",
     )
     validate_cases.add_argument(

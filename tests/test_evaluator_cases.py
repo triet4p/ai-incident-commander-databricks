@@ -156,8 +156,8 @@ def test_cli_uses_ignored_data_defaults_and_excludes_data_from_scan(
     private_dir.mkdir(parents=True)
     public_dir.mkdir()
     evaluator_path, public_path, _ = _write_documents(data_dir)
-    evaluator_path.replace(private_dir / "evaluation-agent-inputs.json")
-    public_path.replace(public_dir / "agent-inputs.json")
+    evaluator_path.replace(private_dir / "s02-t09-evaluator-only.json")
+    public_path.replace(public_dir / "historical-agent-inputs.json")
 
     monkeypatch.chdir(tmp_path)
     exit_code = main(["validate-eval-cases"])

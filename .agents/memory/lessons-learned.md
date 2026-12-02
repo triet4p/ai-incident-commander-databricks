@@ -54,3 +54,10 @@
 **Root cause:** Git ignore plus retrieval sentinel scans prove absence from tracked source and readable stores, not absence from the Git-folder checkout, workspace exports, Volumes/mounts, or package exports.
 **Fix / workaround:** List each channel read-only (tracked/history state, workspace Git folder export, Volume file inventory, DBFS mounts, wheel contents) and record exact commands, counts, and sanitized outputs.
 **Watch out for:** A clean sentinel scan is evidence for retrieval surfaces only. Do not describe it as runtime sync/mount/export isolation.
+
+## [2026-12-03] Evaluator CLI default pointed at input-only data
+
+**Symptom:** The documented no-argument evaluator validation failed schema validation against a local document that was an agent-input set rather than a rubric.
+**Root cause:** The CLI default reused an obsolete private path whose schema is `incident-agent-inputs/v1`; the actual private rubric is a separately named local file with schema `incident-evaluator-rubric/v2`.
+**Fix / workaround:** Point the evaluator default and contract examples at `data/private/s02-t09-evaluator-only.json`, while retaining `data/public/historical-agent-inputs.json` for public input separation.
+**Watch out for:** Private and public directories may hold multiple valid-schema documents; choose defaults by schema/metadata and role, not filename proximity or directory alone.

@@ -29,3 +29,4 @@
 
 - Dữ liệu giả lập có thể được sinh cục bộ trước và đưa vào Unity Catalog Volume; các bước biến đổi dữ liệu phải được viết dưới dạng Databricks notebook, bảo toàn luồng Bronze → Silver → Gold và lineage.
 - Duy trì `requirements.txt` cho các phụ thuộc cần cài trên compute Databricks. Ưu tiên đồng bộ notebook lên workspace rồi chạy notebook tại Databricks; không coi chạy local hoặc SQL Warehouse thuần là bằng chứng notebook đã chạy.
+- Ưu tiên đồng bộ cùng phiên bản theo thứ tự local → GitHub → Databricks Git folder trước khi chạy notebook; sau checkpoint, push và cập nhật Git folder an toàn, rồi đối chiếu branch, SHA và trạng thái Git ở cả ba nơi. Không force, không ghi đè thay đổi chưa bảo toàn và không đưa dữ liệu, evaluator riêng hoặc secrets vào Git.

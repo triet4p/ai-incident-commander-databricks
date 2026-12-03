@@ -10,12 +10,12 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01).** S02 đang thực hiện. Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01) và S02.** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
 | [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
-| [~] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
+| [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [ ] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và tập truy vấn tham chiếu |
 | [ ] | [S04 — Single-agent baseline](#s04) | S01: đường gọi model khả thi; S02–S03: nguồn chứng cứ |
 | [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |

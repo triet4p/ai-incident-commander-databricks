@@ -1,6 +1,6 @@
 # Sprint 2 — Nền dữ liệu sự cố giả lập
 
-**Trạng thái: Đang thực hiện.** [S02 trong kế hoạch tổng thể](../PLAN.md#s02) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Kết quả và điều chỉnh phạm vi S01](sprint-1.md#quyết-định-và-điểm-chặn).
+**Trạng thái: Hoàn thành.** [S02 trong kế hoạch tổng thể](../PLAN.md#s02) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Kết quả và điều chỉnh phạm vi S01](sprint-1.md#quyết-định-và-điểm-chặn).
 
 ## Mục tiêu và ranh giới
 
@@ -125,7 +125,7 @@ T14–T23 bổ sung bằng chứng cho runtime mới, không mở lại hay thay
 
 ### Smoke UI cuối sprint (giữ nguyên T13)
 
-- [~] **S02-T13 — Smoke và xác nhận hướng dẫn trên workspace.** Phụ thuộc: T12, T23, phiên UI xác thực và quyền/quota cho Catalog Explorer/SQL Editor. **Light + review** (A1–A5). **Chặn:** trình duyệt công cụ chuyển tới trang đăng nhập; chưa có phiên UI xác thực để kiểm Catalog Explorer và SQL Editor. [Bằng chứng truy cập](../../artifacts/sprint-2/s02-t13/final-ui.md) · [Review vòng 1](../../artifacts/sprint-2/s02-t13/review.md).
+- [x] **S02-T13 — Smoke và xác nhận hướng dẫn trên workspace.** Phụ thuộc: T12, T23, phiên UI xác thực và quyền/quota cho Catalog Explorer/SQL Editor. **Light + review** (A1–A5). [Bằng chứng UI](../../artifacts/sprint-2/s02-t13/final-ui.md) · [Review PASS](../../artifacts/sprint-2/s02-t13/review-round-2.md).
     - Trợ lý thực hiện các bước UI có thể làm hợp lệ trên kết quả T23: Catalog Explorer xác nhận đúng catalog, ba schema, đối tượng dự án và Volume; SQL Editor xác nhận SQL Warehouse và identity, đọc từng lớp, truy vấn timeline UTC cho case đủ, thiếu và mơ hồ, truy Gold → Silver → Bronze. Đối chiếu với cùng batch/rerun T23 và ranh giới evaluator T09/T21/T22. Chỉ yêu cầu người dùng cung cấp phiên/bằng chứng cho phần trợ lý thực sự không thể làm; ghi rõ ai xác nhận phần nào. CLI đã xác thực có thể hỗ trợ đối chiếu nhưng không thay Catalog Explorer/SQL Editor, cũng như local run hay notebook output không thay UI. Nếu warehouse vẫn dừng và không có đường SQL Editor được phép, giữ T13 chặn riêng, không quy thành lỗi notebook.
 
 ## Quyết định, điểm chặn và đóng sprint

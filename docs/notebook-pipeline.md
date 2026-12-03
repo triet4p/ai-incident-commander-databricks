@@ -1,18 +1,86 @@
 # Chạy pipeline dữ liệu bằng notebook Databricks
 
-Tài liệu này mô tả đường notebook mặc định cho toàn bộ luồng Bronze → Silver → Gold → corpus. Bốn notebook stage và notebook điều phối đã có trong repo; SQL Editor chỉ dùng để đọc/kiểm chứng, còn CLI local chỉ sinh input và kiểm thử. Chưa có lần chạy notebook nào trên workspace được ghi nhận ở tài liệu này; T23 là gate chạy/rerun thật.
+T23 giữ nguyên fixture thất bại trước đó cùng các row `PARTIAL`/quarantine; không sửa hay replay fixture này. Một fixture riêng dùng cùng topology clock, natural keys và `source_version` hiện có đã chạy đủ Bronze → Silver → Gold → corpus trên Serverless. Một thử nghiệm riêng tạo lỗi có thể đảo ngược tại URI corpus mới chưa tồn tại: Bronze, Silver và Gold đã bền vững trước khi Corpus dừng; sau khi chỉ bỏ marker do thử nghiệm tạo, replay chính xác cùng code SHA, input, manifest và widgets đạt `COMPLETE`. Rerun sau hoàn tất không chạy stage nào.
 
 ## Trạng thái các stage
 
 | Stage | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| Bronze | Có notebook trong repo | Đọc staged fixture, verify manifest/hash, ghi có guard, replay idempotent. Chưa chạy runtime. |
-| Silver | Có notebook trong repo | Đọc batch Bronze đã hoàn tất, dùng guard Silver, chuẩn hóa/khử trùng lặp/cách ly lỗi và đọc lại kết quả. Chưa chạy runtime. |
-| Gold | Có notebook trong repo | Công bố và đọc lại timeline incident/cutoff theo contract; insert-only, kiểm conflict, giữ lineage. Chưa chạy runtime. |
-| Corpus | Có notebook trong repo | Đọc document Silver theo batch hoàn tất, chỉ publish `RUNBOOK`/`POSTMORTEM`, ghi/read-back Volume và Gold manifest theo version/hash; chưa chạy runtime. |
-| Luồng nối stage | Có notebook trong repo | `pipeline_run` chạy bốn stage theo thứ tự, dùng chung batch/target/manifest và suy ra tiến độ từ output bền vững; chưa chạy runtime. |
+| Bronze | Fixture an toàn mới: 10 manifest `BRONZE_COMPLETE`, 211 source record; cả 211 payload/hash khớp fixture. Fixture lỗi cũ vẫn giữ trạng thái một phần riêng. |
+| Silver | Fixture mới `SILVER_COMPLETE`, 0 quarantine; gồm 1 alert, 5 document, 1 incident, 3 incident event, 105 evidence link, 1 log, 81 metric và 4 trace. Sáu service và bốn dependency dùng lại đúng topology hiện có, không tạo row topology trùng. |
+| Gold | Snapshot ban đầu 62 row; cutoff muộn có 66 row. Snapshot 62 row vẫn nguyên vẹn sau incremental. |
+| Corpus | Manifest mới có 5 tài liệu; cả 5 file được đọc lại và hash khớp. 25 file corpus có trước đó cũng giữ hash khớp. |
+| Luồng nối stage | Lần đầu chạy cả bốn stage và trả `COMPLETE`; rerun cùng widgets trả `COMPLETE`, mọi stage `ALREADY_COMPLETE`, `executed_stages=[]`. |
 
-Không dùng kết quả test local thay cho bằng chứng notebook chạy trên Databricks. Các task T15 (requirements), T21 (đồng bộ), T22 (stage input) và T23 (chạy/rerun thật) vẫn là các gate riêng.
+Incremental ở đây giữ nguyên batch và corpus manifest, chỉ nâng cutoff Gold từ 14:20 UTC lên 14:32:01 UTC: bốn trace span có thời gian khả dụng 14:32 UTC xuất hiện trong snapshot muộn, còn snapshot 14:20 vẫn 62 row. Đây là kiểm chứng late-availability của cùng batch, không phải một batch Bronze đến sau. Kiểm chứng resume dùng fixture và URI corpus riêng, được xác nhận vắng trước khi tạo marker; chỉ marker do phép thử tạo mới bị gỡ, không sửa hay xóa dữ liệu đã có. Recovery fixture lỗi cũ qua SHA khác không thay thế bằng chứng same-code này.
+
+Runtime dùng notebook `pipeline_run` trực tiếp từ Git folder trên `main`, Serverless environment v3 và dependency `-r <workspace-repo>/requirements.txt`. Trước khi chạy, local `HEAD`, local `refs/heads/main`, GitHub `refs/heads/main` và Git folder đã duyệt được xác nhận cùng ref; read-only notebook probe xác nhận workspace code không có thay đổi, identity đúng với chủ Volume được duyệt và adapter Bronze/fixture-reader khớp snapshot đã review.
+
+Để tái tạo trong workspace được ủy quyền, sinh fixture vào thư mục trống bị Git ignore bằng lệnh ở §2; lấy `batch_id` từ manifest. Sau khi ba ref khớp, kiểm tra Volume cố định và liệt kê parent `fixtures/`; nếu batch prefix đã tồn tại hoặc không thể xác nhận vắng mặt thì dừng. Chỉ tạo prefix batch mới, upload đúng manifest cùng các file allowlist với overwrite tắt, rồi dùng notebook Serverless dưới identity đã duyệt để đọc lại hash. Template staging và Jobs dưới đây dùng placeholder; thay toàn bộ giá trị `YOUR_*`, và không dùng fixture này làm bằng chứng runtime nếu chưa có readback khớp:
+
+```powershell
+$profile = "YOUR_APPROVED_PROFILE"
+$localRoot = "data/generated/staged/YOUR_LOCAL_FIXTURE_DIR"
+$manifestPath = Join-Path $localRoot "manifest.json"
+$manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
+$batchId = $manifest.batch_id
+$volumeParent = "dbfs:/Volumes/ai_incident_commander/bronze_layer/incident_corpus/fixtures"
+$volumePrefix = "$volumeParent/$batchId"
+
+databricks fs ls $volumeParent --profile $profile
+# Inspect the listing and stop if it already contains this batch prefix.
+databricks fs mkdir "$volumePrefix/sources" --profile $profile
+if ($LASTEXITCODE -ne 0) { throw "Could not create the new fixture prefix" }
+databricks fs cp $manifestPath "$volumePrefix/manifest.json" --overwrite false --profile $profile
+if ($LASTEXITCODE -ne 0) { throw "Manifest copy failed; do not overwrite" }
+foreach ($entry in $manifest.files) {
+  if ($entry.name -notmatch '^sources/[A-Za-z0-9_.-]+\.jsonl$') {
+    throw "Manifest contains a non-allowlisted source path"
+  }
+  databricks fs cp (Join-Path $localRoot $entry.name) "$volumePrefix/$($entry.name)" --overwrite false --profile $profile
+  if ($LASTEXITCODE -ne 0) { throw "Source copy failed; do not overwrite" }
+}
+```
+
+The `fs ls` result is a manual absence guard: an existing prefix or listing/permission error is a stop, not permission to reuse or overwrite. Compare the Serverless readback with the local manifest before running the pipeline.
+
+Fixture thất bại trước đó từng để 10 Bronze manifest `STARTED` và 211 source record do một lỗi readback timezone; T16 đã sửa lỗi này. Fixture đó sau đó nhận Silver partial/quarantine và Gold dừng; các row cùng quarantine vẫn được bảo toàn, không được replay để ép hoàn tất. Kết quả fixture an toàn mới ở các phần dưới là một batch độc lập, không xóa, sửa hoặc “chữa” batch lỗi cũ.
+$workspaceUser = "YOUR_WORKSPACE_USER"
+$repoFolder = "YOUR_GIT_FOLDER"
+$payload = @{
+  environments = @(@{
+    environment_key = "serverless"
+    spec = @{
+      environment_version = "3"
+      dependencies = @("-r /Workspace/Users/$workspaceUser/$repoFolder/requirements.txt")
+    }
+  })
+  tasks = @(@{
+    task_key = "pipeline"
+    environment_key = "serverless"
+    notebook_task = @{
+      notebook_path = "/Users/$workspaceUser/$repoFolder/notebooks/pipeline_run"
+      source = "WORKSPACE"
+      base_parameters = @{
+        batch_id = "YOUR_BATCH_ID"
+        incident_id = "YOUR_INCIDENT_ID"
+        diagnostic_cutoff_utc = "2030-04-15T14:20:00Z"
+        manifest_version = "YOUR_NEW_MANIFEST_VERSION"
+        project_src_path = "/Workspace/Users/$workspaceUser/$repoFolder/src"
+      }
+    }
+  })
+} | ConvertTo-Json -Depth 10 -Compress
+
+databricks jobs submit `
+  --profile YOUR_APPROVED_PROFILE `
+  --run-name YOUR_UNIQUE_RUN_NAME `
+  --json $payload
+```
+
+Thay cutoff mẫu bằng UTC cố định trong incident. Với late-arrival, trước tiên chạy cutoff ban đầu, sau đó dùng cùng batch/manifest với cutoff muộn hơn availability; chỉ Gold được thêm snapshot, còn Bronze/Silver/corpus phải `ALREADY_COMPLETE`. Đọc lại cả cutoff cũ và mới. Trước mọi replay, so rowset theo khóa/count/hash; nếu stage lỗi thì dừng và audit trạng thái bền vững. Chỉ replay sau khi đã xác minh và gỡ nguyên nhân riêng trong fixture do chính phép thử tạo; không retry mù và không thay widget, manifest hay code ref.
+
+Fixture lỗi ở lần thử trước vẫn có 3 nguồn Silver `PARTIAL` và 20 quarantine (10 `MISSING_FOREIGN_REFERENCE`, 4 `OVERLAPPING_DEPENDENCY_INTERVAL`, 6 `OVERLAPPING_SERVICE_INTERVAL`), không có Gold/corpus; parent báo `PipelineStageError: gold stage failed`, không lấy được child traceback. Audit read-only xác nhận Gold guard yêu cầu nguồn liên quan `SILVER_COMPLETE`. Fixture đó không được retry. Fixture an toàn mới dùng đúng sáu service và bốn dependency hiện có, cùng `valid_from_utc`/`source_version`; Silver chấp nhận topology đã chia sẻ và toàn bộ foreign refs, còn các row nghiệp vụ mới hoàn tất không quarantine.
 
 ## 0. Cài dependency trên notebook compute
 
@@ -63,15 +131,18 @@ Lệnh này chỉ sinh input local; không kết nối Databricks và không upl
 ```powershell
 uv run python -m synthetic_incidents stage-fixture `
   --scenario walkthrough-b `
-  --seed 720713 `
+  --seed 720716 `
   --scenario-clock-utc 2030-04-15T14:20:00Z `
-  --traffic-scale 1.0 `
-  --output-dir data/generated/staged/YOUR_BATCH_ID
+  --traffic-scale 1.05 `
+  --output-dir data/generated/staged/YOUR_LOCAL_FIXTURE_DIR
 ```
 
 - Thư mục đích phải trống; lệnh không trộn fixture mới vào fixture cũ.
 - Thư mục local có thể đặt tên tùy ý; khi upload, prefix Volume phải dùng đúng `batch_id` trong manifest. Tạo lại cùng scenario/seed/clock/scale cho cùng batch và cùng byte.
 - Lệnh in batch ID, `logical_sha256` và đường dẫn manifest.
+
+Lệnh minh họa dùng cùng scenario clock với topology Silver hiện có, seed mới và `traffic_scale` khác mặc định. Generator giữ nguyên environment/service/edge keys và `valid_from_utc`; config mới làm batch/source IDs khác, còn service/dependency content vẫn khớp hash hiện có. Chỉ dùng cách này khi preflight runtime xác nhận natural key, `source_version`, interval và endpoint cùng khớp. Vì interval cũ mở đến vô hạn, đổi clock lên trước sẽ gây overlap; nếu kiểm tra không khớp thì dừng, không chỉnh dữ liệu hay lách contract.
+
 
 Cấu trúc đầu ra:
 

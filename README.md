@@ -9,8 +9,8 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Hợp đồng, kiến trúc và cách chạy dữ liệu sự cố giả lập: [docs/synthetic-incident-data-contract.md](docs/synthetic-incident-data-contract.md)
 - Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
-- Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md) (Bronze, Silver, Gold, corpus và điểm chạy nối stage đã có trong repo; runtime workspace thuộc T23).
-- Dependency cần trên notebook compute và cách cài/kiểm import trong phiên sạch: [requirements và hướng dẫn notebook](docs/notebook-pipeline.md#0-cài-dependency-trên-notebook-compute); xác nhận cài/import thực tế thuộc gate T23.
+- Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md). T23 đã xác minh fixture mới chạy đủ Bronze → Silver → Gold → corpus và một lần resume sau lỗi corpus bằng chính code SHA/input/widgets ban đầu; fixture lỗi cũ vẫn được giữ nguyên ở trạng thái một phần.
+- Dependency trên phiên Serverless sạch được xác nhận bằng lần đọc fixture và chạy pipeline. Fixture mới chia sẻ topology Silver hiện có tại cùng mốc hiệu lực; rerun không ghi thêm, còn cutoff muộn tạo snapshot Gold mới mà vẫn giữ snapshot cũ.
 - Quy trình tái tạo an toàn **local → GitHub → Databricks Git folder**, kiểm tra ref/SHA/status, lịch sử và loại trừ dữ liệu: [hướng dẫn đồng bộ Git](docs/git-sync-runbook.md).
 - Tệp input case công khai thực tế chỉ lưu cục bộ trong `data/public/historical-agent-inputs.json` đã được Git ignore.
 - Hướng dẫn validator và ranh giới dữ liệu: [dữ liệu đánh giá cục bộ](docs/evaluation-data.md).
@@ -83,12 +83,13 @@ Code notebook nằm tại `notebooks/bronze_ingest.py` và dùng cùng contract 
 ```powershell
 uv run python -m synthetic_incidents stage-fixture `
   --scenario walkthrough-b `
-  --seed 720713 `
+  --seed 720716 `
   --scenario-clock-utc 2030-04-15T14:20:00Z `
-  --output-dir data/generated/staged/YOUR_BATCH_ID
+  --traffic-scale 1.05 `
+  --output-dir data/generated/staged/YOUR_LOCAL_FIXTURE_DIR
 ```
 
-Đây là code đường notebook đã có test local; **chưa có bằng chứng chạy notebook trên workspace**. Điều kiện Volume, tham số, kết quả JSON và giao diện cho các stage sau nằm trong [hướng dẫn notebook](docs/notebook-pipeline.md).
+Preflight đã xác nhận clock này tạo đúng service/dependency natural key và `source_version` đang có trong Silver; thay seed và traffic scale tạo batch/ID khác mà vẫn giữ topology dùng chung. Ví dụ runtime hoàn tất cả bốn stage, rerun chính xác là no-op và cutoff muộn giữ snapshot cũ. Không tái sử dụng fixture khác đang `PARTIAL`; xem [hướng dẫn notebook](docs/notebook-pipeline.md) để kiểm tra collision, hash và staging không ghi đè.
 
 ## Chuẩn hóa Silver trên Databricks
 
@@ -107,7 +108,7 @@ Lệnh chỉ đọc batch đã chỉ định cùng các quan sát Bronze trùng 
 
 ### Đường notebook Silver
 
-Notebook `notebooks/silver_normalize.py` chuẩn hóa batch đã hoàn tất trong Bronze, dùng cùng contract, integrity checks, quarantine và lineage với luồng Silver hiện có. Đồng bộ notebook và package `src` lên workspace, rồi chạy với widget `batch_id`; chi tiết guard, kết quả và giới hạn nằm trong [hướng dẫn notebook](docs/notebook-pipeline.md). Notebook Silver hiện có test local nhưng **chưa có bằng chứng chạy trên workspace**.
+Notebook Silver đã hoàn tất cho fixture mới với `SILVER_COMPLETE`, không quarantine; service/dependency được dùng lại từ topology hiện có nên không tạo bản sao. Một fixture cũ khác vẫn có nguồn `PARTIAL`; xem [hướng dẫn notebook](docs/notebook-pipeline.md) trước khi tiếp tục batch đó.
 
 ## Công bố và truy vấn Gold trên Databricks
 
@@ -142,7 +143,7 @@ Thêm `--alert-event-id YOUR_ALERT_EVENT_ID` vào `query-gold` để nối alert
 
 ### Đường notebook Gold
 
-Notebook `notebooks/gold_publish.py` công bố và đọc lại timeline cho incident/cutoff rõ ràng qua Spark, giữ guard, scope, availability, lineage và replay/conflict của contract hiện có. Chạy sau khi các nguồn Silver liên quan đã hoàn tất; widget cutoff bắt buộc có UTC offset, hai biên window tùy chọn phải đi cùng nhau. Chi tiết tham số và giới hạn ở [hướng dẫn notebook](docs/notebook-pipeline.md). Notebook đã có trong repo không đồng nghĩa đã chạy trên workspace; T23 là gate runtime.
+Pipeline Gold đã tạo snapshot ban đầu và snapshot cutoff muộn cho fixture mới; snapshot cũ được giữ nguyên và rerun toàn luồng nhận diện mọi stage `ALREADY_COMPLETE`. Corpus mới có năm tài liệu đọc lại đúng hash. Fixture lỗi trước đó vẫn không có Gold/corpus; chi tiết và giới hạn ở [hướng dẫn notebook](docs/notebook-pipeline.md).
 
 ## Bàn giao corpus retrieval trên Databricks
 
@@ -181,7 +182,7 @@ Tham số, thứ tự guard, kiểm read-back và lệnh test được mô tả 
 | `manifest_version` | Có | Version allowlist retrieval của corpus. |
 | `project_src_path` | Không | Thư mục `src` đồng bộ cùng notebook. |
 
-Tiến độ được suy ra từ output bền vững: status batch Bronze/Silver trong `bronze_layer.ingest_batch`, snapshot trong `gold_layer.incident_timeline`, và manifest + file content-addressed của corpus. Stage đã hoàn tất được bỏ qua, không ghi lại; stage lỗi dừng luồng; `COMPLETE` chỉ xuất hiện sau khi cả bốn stage được đọc lại. Khi lỗi, notebook in JSON `status: FAILED`, `failed_stage`, các stage đã chạy/đã hoàn tất, rồi raise. Chạy lại cùng widget sau khi sửa nguyên nhân để tiếp tục; không có file trạng thái local và không xóa/sửa dữ liệu hợp lệ.
+Tiến độ được suy ra từ output bền vững: status batch Bronze/Silver trong `bronze_layer.ingest_batch`, snapshot trong `gold_layer.incident_timeline`, và manifest + file content-addressed của corpus. Stage đã hoàn tất được bỏ qua, không ghi lại; stage lỗi dừng luồng; `COMPLETE` chỉ xuất hiện sau khi cả bốn stage được đọc lại. Khi lỗi, notebook in JSON `status: FAILED`, `failed_stage`, các stage đã chạy/đã hoàn tất, rồi raise. Chỉ chạy lại cùng widget sau khi nguyên nhân đã sửa và các row bền vững đã được kiểm tra. Một lần chạy batch mới đã ghi Bronze manifest/source nhưng dừng trước `BRONZE_COMPLETE`: đọc lại các row cho thấy `scenario_clock_utc` đến từ Spark dưới dạng `datetime` không có timezone, trong khi validator yêu cầu timestamp có offset. Chưa có resume, Silver, Gold, corpus hoặc `COMPLETE` cho batch này.
 
 Tham số, bảng bằng chứng tiến độ và hành vi lỗi đầy đủ ở [hướng dẫn notebook](docs/notebook-pipeline.md#7-chay-toan-luong-bang-mot-notebook).
 

@@ -1,6 +1,4 @@
 # Databricks notebook source
-# dbutils and spark are injected by the Databricks notebook runtime, not imported.
-# ruff: noqa: F821
 # MAGIC %md
 # MAGIC # Prepare a project-owned Delta chunk source (conditional native path)
 # MAGIC
@@ -22,6 +20,9 @@
 # MAGIC permission: the planner stays blocked until an authorization reference is given.
 
 # COMMAND ----------
+
+# dbutils and spark are injected by the Databricks notebook runtime, not imported.
+# ruff: noqa: F821
 
 dbutils.widgets.text("batch_id", "", "Gold retrieval manifest batch ID")
 dbutils.widgets.text("manifest_version", "", "Gold retrieval manifest version")

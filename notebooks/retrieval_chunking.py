@@ -1,6 +1,4 @@
 # Databricks notebook source
-# dbutils and spark are injected by the Databricks notebook runtime, not imported.
-# ruff: noqa: F821
 # MAGIC %md
 # MAGIC # Byte-exact chunking over one verified snapshot
 # MAGIC
@@ -21,6 +19,9 @@
 # MAGIC prove the domain contract.
 
 # COMMAND ----------
+
+# dbutils and spark are injected by the Databricks notebook runtime, not imported.
+# ruff: noqa: F821
 
 dbutils.widgets.text("batch_id", "", "Gold retrieval manifest batch ID")
 dbutils.widgets.text("manifest_version", "", "Gold retrieval manifest version")

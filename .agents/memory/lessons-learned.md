@@ -82,3 +82,10 @@
 **Root cause:** Spark returned `scenario_clock_utc` as a naive Python `datetime` despite the notebook session timezone being UTC; the shared timestamp validator correctly rejects naive values.
 **Fix / workaround:** Attach UTC only to naive `datetime` values read from `scenario_clock_utc` in `DatabricksBronzeNotebookStore.read_batch_rows`; leave the shared validator and staged-source validation strict.
 **Watch out for:** Do not normalize naive timestamps globally. Only this Spark TIMESTAMP read boundary has a UTC guarantee; preserve offset-aware instants and continue rejecting naive or malformed source input.
+
+## [2026-12-05] Databricks header comments demote the first cell to Python
+
+**Symptom:** Six synced retrieval notebooks failed before any retrieval code ran with `SyntaxError: unterminated string literal` on the markdown body; a workspace JUPYTER export showed cell 0 as `code` containing a literal `%md` line instead of a `markdown` cell.
+**Root cause:** In the `# Databricks notebook source` format, a plain `#` comment between the source header and `# MAGIC %md` makes the first cell a code cell. The `# MAGIC` prefix is stripped, `%md` remains in the Python source, and the markdown body is then parsed as Python.
+**Fix / workaround:** Make `# MAGIC %md` the first line after `# Databricks notebook source`, and move ordinary header comments such as `# ruff: noqa: F821` below the first `# COMMAND ----------` separator at the top of the first code cell. `py_compile` and a first-cell check (all lines `# MAGIC`, first line `# MAGIC %md`) pass locally; a runtime rerun to confirm the exported cell type is still pending.
+**Watch out for:** Any non-`# MAGIC` line between `# Databricks notebook source` and the first `# COMMAND ----------` changes the exported first-cell type. Check the JUPYTER export or the first-cell line prefix, not only `workspace get-status` language `PYTHON`.

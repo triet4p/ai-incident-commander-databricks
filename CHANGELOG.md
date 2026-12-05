@@ -48,3 +48,5 @@
 - Fixed staged-fixture reads to accept Databricks directory entries while retaining the exact manifest and source-file allowlist.
 
 - Fixed Serverless Bronze replay after partial writes by matching Spark's UTC timestamp readback to the original batch clock.
+
+- Fixed the six retrieval notebooks so their first cell exports as Databricks markdown instead of Python; the shared `dbutils`/`ruff` header comments now sit at the top of the first code cell.

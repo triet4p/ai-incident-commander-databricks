@@ -1,6 +1,4 @@
 # Databricks notebook source
-# dbutils and spark are injected by the Databricks notebook runtime, not imported.
-# ruff: noqa: F821
 # MAGIC %md
 # MAGIC # Tách thay đổi xếp hạng khỏi lọc ứng viên
 # MAGIC
@@ -13,6 +11,9 @@
 # MAGIC Output chỉ là khóa, span, số đếm và bảng đối chiếu, không có body hay nhãn.
 
 # COMMAND ----------
+
+# dbutils and spark are injected by the Databricks notebook runtime, not imported.
+# ruff: noqa: F821
 
 dbutils.widgets.text("batch_id", "", "Gold retrieval manifest batch ID")
 dbutils.widgets.text("manifest_version", "", "Gold retrieval manifest version")

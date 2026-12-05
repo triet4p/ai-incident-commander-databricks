@@ -10,6 +10,7 @@
 - Không mặc định dừng task để yêu cầu người dùng thao tác: trợ lý chủ động thực hiện các bước được phép và có thể thực hiện. Chỉ chuyển bước thủ công khi thực sự cần phiên đăng nhập, MFA, quyền hoặc quyết định của người dùng.
 - Với mỗi luồng người học cần tái tạo, tài liệu phải ghi đúng điều kiện, thao tác, lệnh và cách xác minh; code và notebook phải có comment/docstring thực chất giải thích ý đồ, thứ tự, invariant, trade-off và bước Databricks không hiển nhiên, giúp người học tự làm lại. Không viết comment hình thức hoặc nhắc lại cú pháp.
 - Không ghi secrets, token hay credentials vào mã, tài liệu, ví dụ, log hoặc Git. Hướng dẫn người dùng tự cấp qua cơ chế phù hợp.
+- Từ Sprint 3, khi thao tác UI để thực hiện hoặc kiểm chứng task, ghi hình hoặc chụp màn hình theo đúng thứ tự thao tác và liên kết bằng chứng trong tài liệu tương ứng để người học có thể tái hiện. Chỉ lưu nội dung được phép chia sẻ; không ghi secrets, credentials, dữ liệu riêng tư hay ground truth vào ảnh, video hoặc tài liệu.
 
 ## Cấu trúc theo hướng sản phẩm
 

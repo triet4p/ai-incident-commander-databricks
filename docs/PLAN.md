@@ -16,7 +16,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 | --- | --- | --- |
 | [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
 | [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
-| [ ] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và tập truy vấn tham chiếu |
+| [ ] | [S03 — Retrieval và chất lượng chứng cứ](#s03) *(đã lập kế hoạch, chưa triển khai)* | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
 | [ ] | [S04 — Single-agent baseline](#s04) | S01: đường gọi model khả thi; S02–S03: nguồn chứng cứ |
 | [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |
 | [ ] | [S06 — Memory với Lakebase](#s06) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
@@ -50,12 +50,12 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S03
 
-**Retrieval và chất lượng chứng cứ**
+**[Retrieval và chất lượng chứng cứ — Kế hoạch Sprint 3](sprint-plans/sprint-3.md)**
 
 - **Mục tiêu:** Tìm đúng đoạn runbook/postmortem, truy ngược được nguồn; làm rõ lợi ích và giới hạn của cách chia đoạn, lọc và xếp hạng kết quả.
-- **Artifact demo:** Demo truy vấn retrieval với các cấu hình đối chiếu, hiển thị đoạn nguồn, metadata và ví dụ lấy thiếu, sai hoặc lẫn tài liệu cũ.
-- **Hoàn thành khi:** Có thể tái hiện các khác biệt trên cùng corpus và câu hỏi tham chiếu, giải thích vì sao kết quả phù hợp hoặc không, và không coi nội dung lấy được là chỉ dẫn có quyền cao hơn system prompt. Thực hành AI Search nếu đã xác nhận khả dụng và ghi rõ khả năng nào thực sự được thử.
-- **Phụ thuộc/rủi ro:** S02; đồng bộ index, quota và tính năng tìm kiếm có thể giới hạn cấu hình; không lấy Direct Vector Access làm điều kiện.
+- **Artifact demo:** Notebook truy hồi trên corpus S02, đối chiếu baseline nguyên tài liệu với chunking, filters và ranking; truy ngược đoạn qua metadata tới đúng nguồn/version, kèm đánh giá retrieval cục bộ và ví dụ thiếu, sai hoặc lỗi thời. Hướng dẫn chạy lại liên kết bằng chứng UI theo thứ tự.
+- **Hoàn thành khi:** So sánh và chạy lại trên cùng corpus, câu hỏi và cutoff; giữ scope, provenance và ranh giới evaluator. Đồng bộ cùng snapshot local → GitHub → Databricks Git folder trước khi chạy notebook. AI Search chỉ được xác nhận bằng sync/query thực tế; nếu bị chặn, giữ rõ gap native và chỉ điều chỉnh tiêu chí khi người dùng duyệt.
+- **Phụ thuộc/rủi ro:** S02; kiểm quyền/identity, quota, notebook compute và đồng bộ index/embedding, không giả định khả dụng hay dùng Direct Vector Access. S04 nhận contract chứng cứ để tích hợp agent; S10 nhận kết quả so sánh retrieval, không thay đánh giá end-to-end.
 
 ### S04
 

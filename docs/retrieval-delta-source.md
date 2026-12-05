@@ -2,7 +2,7 @@
 
 Notebook `notebooks/retrieval_delta_source.py` dựng một bảng Delta **do dự án sở hữu**, chứa đúng các đoạn đã được allowlist và xác minh từ snapshot retrieval S02. Bảng này là nguồn cho một Delta Sync index tiềm năng; notebook không tạo endpoint, không tạo index, không sync, không gọi embedding và không truy vấn AI Search. Nó cũng không đọc Volume thay cho index và không sửa manifest, file corpus hay bảng S02.
 
-> **Trạng thái bằng chứng:** mã, notebook và **11 test mới** đã chạy local; **74 test retrieval liên quan** đạt trong lần kiểm cuối. Notebook **chưa được chạy trên Databricks** trong bước này. Không có bảng, index, endpoint, sync, embedding hay query nào được tạo hoặc gọi; CDF, quyền, quota, runtime identity và khả năng native chưa được xác minh. Đây là bước chuẩn bị offline có guard, không phải nghiệm thu runtime hay bằng chứng native.
+> **Trạng thái bằng chứng:** mã, notebook và **11 test mới** đã chạy local; **74 test retrieval liên quan** đạt trong lần kiểm cuối. Notebook **chưa được chạy trên Databricks** trong bước chốt thiết kế này; phần runtime sau đó được ghi riêng trong [T12 gap-closure](../artifacts/sprint-3/s03-t12/gap-closure.md) (đã [review PASS](../artifacts/sprint-3/s03-t12/gap-review.md)). Bảng/index/endpoint và bốn dry-run guard đã được quan sát ở T12, nhưng bước thiết kế này không thực hiện ghi; CDF, quyền, quota, runtime identity và khả năng native khi ấy chưa được xác minh.
 
 ## Ranh giới và điều kiện tiên quyết
 
@@ -59,12 +59,27 @@ Row được sắp theo `unit_id`, nội dung tái tạo từ bytes đã xác mi
 Index chỉ được query khi mọi điều kiện sau khớp với `IndexExpectation`:
 
 - `index_name` và `source_table` đúng tài nguyên dự án.
-- Trạng thái index là `ONLINE` hoặc `READY`.
+- Trạng thái index là `ONLINE` hoặc `READY`; với raw REST, map `status.ready=true` → `READY` (`detailed_state=ONLINE_NO_PENDING_UPDATE` không được chấp nhận verbatim).
 - `source_table_version` của index bằng version Delta đã khóa tại lúc sync; version cũ hơn **hoặc** bảng đã tiến thêm đều là `INDEX_STALE`.
 - `snapshot_sha256`, `unit_config_sha256` và `indexed_row_count` khớp plan.
 - Thiếu marker quan sát được là `SYNC_MARKER_MISSING`; trạng thái chưa sẵn sàng là `INDEX_NOT_READY`; sai tài nguyên là `INDEX_MISMATCH`.
 
 Không có query "best effort": khi guard dừng, phải sync/observe lại hoặc khai báo `INDEX_STALE`/`PARTIAL`. Notebook không tự gọi API index; các giá trị quan sát được truyền vào bằng widget từ một bước đọc read-only đã được phép, nên guard kiểm được mà không cần quyền ghi.
+
+### Bằng chứng guard dry-run đã quan sát (T12 gap-closure)
+
+Chỉ xác nhận các run/read đã ghi trong [gap-closure](../artifacts/sprint-3/s03-t12/gap-closure.md) và [review PASS](../artifacts/sprint-3/s03-t12/gap-review.md):
+
+| Marker | Nguồn quan sát |
+| --- | --- |
+| `index_fqn`, `source_table` | tên từ index GET và `delta_sync_index_spec.source_table`; live GET xác nhận khớp cấu hình. |
+| `state` | `status.ready=true` → `READY`; `detailed_state=ONLINE_NO_PENDING_UPDATE` không thay thế được mapping này. |
+| `source_table_version` | raw REST `status.triggered_update_status.last_processed_commit_version=1` của index **TRIGGERED**; typed CLI cùng thời điểm không trả block này. |
+| `indexed_row_count` | `status.indexed_row_count=5`. |
+| `snapshot_sha256`, `unit_config_sha256` | các **hàng index** được trả về (5/5 khớp; filter đúng trả 5, sai trả 0), **không phải metadata index**. |
+| `synced_at_utc` | timestamp trong `triggered_update_status`; guard không so sánh giá trị này. |
+
+Bốn dry-run tại SHA đã duyệt cho `READY` khi quan sát đầy đủ, `SYNC_MARKER_MISSING` khi thiếu version, `INDEX_STALE` khi dùng version `0`, và `INDEX_NOT_READY` khi truyền nguyên `detailed_state`. Các chạy đó có `dry_run=true` và không ghi resource. `READY` là tín hiệu version/readiness cho **run này**, không phải as-of và không hứa đồng bộ nguyên tử; chưa có quan sát CONTINUOUS để khái quát sang chế độ đó.
 
 ## Cấu hình native tùy chọn
 

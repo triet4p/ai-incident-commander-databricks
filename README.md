@@ -7,11 +7,12 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Kế hoạch Sprint 1: [docs/sprint-plans/sprint-1.md](docs/sprint-plans/sprint-1.md)
 - Đặc tả kịch bản và quan hệ nguồn dữ liệu sự cố giả lập: [docs/synthetic-incident-scenarios.md](docs/synthetic-incident-scenarios.md)
 - Hợp đồng, kiến trúc và cách chạy dữ liệu sự cố giả lập: [docs/synthetic-incident-data-contract.md](docs/synthetic-incident-data-contract.md)
-- Hợp đồng chứng cứ truy hồi, khóa đoạn/span, bất biến as-of và cách chấm điểm: [hợp đồng chứng cứ](docs/retrieval-evidence-contract.md) (**chưa có lượt chạy truy hồi hay native AI Search nào được xác minh**).
-- Lọc ứng viên theo scope/cutoff và bảng đối chiếu filter-only: [hướng dẫn lọc](docs/retrieval-filters.md) (mô phỏng lọc sau xếp hạng; **chưa xác minh native**).
-- [Tách thay đổi ranking khỏi filter trên cùng tập ứng viên](docs/retrieval-ranking.md) — pass thứ hai có giải thích, tie-break cố định và không tính overlap thành chứng cứ mới (**chưa xác minh native hay runtime**).
-- [Chấm retrieval-only bằng kỳ vọng riêng tư](docs/retrieval-scoring.md) — scorer local-only tách miss, overlap trùng, sai revision và câu không có đáp án; nhãn/raw result chỉ ở `data/` ignored, export theo allowlist body-free (**chưa có nhãn hay export thật**).
-- [Chuẩn bị nguồn Delta cho đường AI Search có điều kiện](docs/retrieval-delta-source.md) — bảng đoạn Delta do dự án sở hữu, cột đồng bộ tối thiểu, CDF, khóa duy nhất, guard trộn snapshot và version index chưa sync; mặc định dry run (**chưa tạo bảng/index, chưa sync/query; native chưa xác minh**).
+- Hợp đồng chứng cứ truy hồi, khóa đoạn/span, bất biến as-of và cách chấm điểm: [hợp đồng chứng cứ](docs/retrieval-evidence-contract.md) (**thiết kế; có hồ sơ chạy/native có điều kiện tại Sprint 3 — xem [hướng dẫn tái tạo](docs/retrieval-reproduction.md)**).
+- Lọc ứng viên theo scope/cutoff và bảng đối chiếu filter-only: [hướng dẫn lọc](docs/retrieval-filters.md) (mô phỏng lọc trước ranking; **native chỉ đối chiếu scope/version, không tự áp as-of**).
+- [Tách thay đổi ranking khỏi filter trên cùng tập ứng viên](docs/retrieval-ranking.md) — pass thứ hai có giải thích, tie-break cố định và không tính overlap thành chứng cứ mới (**runtime đã chạy; chưa có bằng chứng rerank native**).
+- [Chấm retrieval-only bằng kỳ vọng riêng tư](docs/retrieval-scoring.md) — scorer local-only tách miss, overlap trùng, sai revision và câu không có đáp án; nhãn/raw result chỉ ở `data/` ignored, export theo allowlist body-free (**tổng hợp đã rà chỉ trong artifact riêng**).
+- [Chuẩn bị nguồn Delta cho đường AI Search có điều kiện](docs/retrieval-delta-source.md) — bảng đoạn Delta do dự án sở hữu, cột đồng bộ tối thiểu, CDF, khóa duy nhất, guard trộn snapshot và version index chưa sync; mặc định dry run (**đã có một lần ghi/sync/query có điều kiện; version từ raw REST TRIGGERED, snapshot/config từ hàng index**).
+- **Quy trình tự tái tạo retrieval/native theo thứ tự an toàn** (quyền/quota, snapshot, đồng bộ, dependency, notebook, index/query, truy nguồn, chấm local, giới hạn và privacy): [hướng dẫn tái tạo](docs/retrieval-reproduction.md). Evidence UI T14 đã PASS; media chỉ local/ignored, không nhúng ảnh hay đồng bộ Git.
 - Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
 - Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md). T23 đã xác minh fixture mới chạy đủ Bronze → Silver → Gold → corpus và một lần resume sau lỗi corpus bằng chính code SHA/input/widgets ban đầu; fixture lỗi cũ vẫn được giữ nguyên ở trạng thái một phần.
@@ -172,7 +173,7 @@ Chạy lại cùng batch và `--manifest-version` là idempotent. Dùng manifest
 
 Notebook `notebooks/corpus_publish.py` nhận `batch_id`, `manifest_version` và tùy chọn `project_src_path`; chạy bằng Spark session notebook và `dbutils.fs`, không gọi CLI local hoặc SQL Statements API. Notebook đọc batch `SILVER_COMPLETE`, allowlist dương `RUNBOOK`/`POSTMORTEM`, ghi đúng URI content-addressed trong managed Volume với overwrite disabled, đọc lại bytes/hash rồi mới insert-only merge Gold manifest. Replay cùng batch/version giữ file và row cũ; URI ngoài Volume, content conflict, ownership/schema sai hoặc thiếu quyền làm stage dừng. Không đọc staging/evaluator, glob Volume hay tạo index. Notebook/code hiện mới có kiểm thử local; T23 vẫn sở hữu xác minh runtime Databricks.
 
-Tham số, thứ tự guard, kiểm read-back và lệnh test được mô tả trong [hướng dẫn notebook](docs/notebook-pipeline.md#6-chay-notebook-cong-bo-corpus).
+Tham số, thứ tự guard, kiểm read-back và lệnh test được mô tả trong [hướng dẫn notebook](docs/notebook-pipeline.md#6-chạy-notebook-công-bố-corpus).
 
 ## Đọc snapshot allowlist cho retrieval
 
@@ -211,7 +212,7 @@ Notebook `notebooks/retrieval_delta_source.py` dựng bảng Delta đoạn **do 
 
 Tiến độ được suy ra từ output bền vững: status batch Bronze/Silver trong `bronze_layer.ingest_batch`, snapshot trong `gold_layer.incident_timeline`, và manifest + file content-addressed của corpus. Stage đã hoàn tất được bỏ qua, không ghi lại; stage lỗi dừng luồng; `COMPLETE` chỉ xuất hiện sau khi cả bốn stage được đọc lại. Khi lỗi, notebook in JSON `status: FAILED`, `failed_stage`, các stage đã chạy/đã hoàn tất, rồi raise. Chỉ chạy lại cùng widget sau khi nguyên nhân đã sửa và các row bền vững đã được kiểm tra. Một lần chạy batch mới đã ghi Bronze manifest/source nhưng dừng trước `BRONZE_COMPLETE`: đọc lại các row cho thấy `scenario_clock_utc` đến từ Spark dưới dạng `datetime` không có timezone, trong khi validator yêu cầu timestamp có offset. Chưa có resume, Silver, Gold, corpus hoặc `COMPLETE` cho batch này.
 
-Tham số, bảng bằng chứng tiến độ và hành vi lỗi đầy đủ ở [hướng dẫn notebook](docs/notebook-pipeline.md#7-chay-toan-luong-bang-mot-notebook).
+Tham số, bảng bằng chứng tiến độ và hành vi lỗi đầy đủ ở [hướng dẫn notebook](docs/notebook-pipeline.md#7-chạy-toàn-luồng-bằng-một-notebook).
 
 ### Legacy local verification
 

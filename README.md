@@ -7,6 +7,7 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Kế hoạch Sprint 1: [docs/sprint-plans/sprint-1.md](docs/sprint-plans/sprint-1.md)
 - Đặc tả kịch bản và quan hệ nguồn dữ liệu sự cố giả lập: [docs/synthetic-incident-scenarios.md](docs/synthetic-incident-scenarios.md)
 - Hợp đồng, kiến trúc và cách chạy dữ liệu sự cố giả lập: [docs/synthetic-incident-data-contract.md](docs/synthetic-incident-data-contract.md)
+- Hợp đồng chứng cứ truy hồi, khóa đoạn/span, bất biến as-of và cách chấm điểm: [hợp đồng chứng cứ](docs/retrieval-evidence-contract.md) (**chưa có lượt chạy truy hồi hay native AI Search nào được xác minh**).
 - Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
 - Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md). T23 đã xác minh fixture mới chạy đủ Bronze → Silver → Gold → corpus và một lần resume sau lỗi corpus bằng chính code SHA/input/widgets ban đầu; fixture lỗi cũ vẫn được giữ nguyên ở trạng thái một phần.

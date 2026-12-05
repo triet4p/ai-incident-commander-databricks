@@ -69,3 +69,17 @@
 **Alternatives considered:** Track sanitized public case JSON, keep generated output in `.tmp/`, remove evaluator code with its data, or delete data only from the final candidate tree.
 **Reason:** Public and private case documents and generated incident/corpus outputs are actual datasets, not source examples. Ignoring only the live data directory is insufficient if its content remains in tracked files or outgoing history.
 **Consequences:** Move existing data into `data/` without changing contents, guard the path with Git ignore rules, direct generation and evaluation instructions there, and build the outgoing candidate from a verified base that predates data-bearing commits. Keep source code and deterministic synthetic test fixtures publishable; preserve the original backup locally under ignored `.tmp/`.
+
+## [2026-12-05] Pin the retrieval snapshot and evidence keys before tuning
+
+**Decision:** Retrieval runs pin an explicit `(batch_id, manifest_version)` snapshot plus a `snapshot_sha256` over canonical manifest rows, and identify evidence with content-addressed document/chunk/span keys defined before any baseline, chunking, filter, or ranking experiment; the comparison manifest and metric definitions are frozen first.
+**Alternatives considered:** Treat "the current Volume/table contents" as the corpus; derive evidence identity from hit order or chunk row insertion; tune chunking and metrics together and reconstruct the reference later.
+**Reason:** The lab must show whether a change in granularity, filter, or ranking caused a difference, and whether a hit really maps to the permitted bytes at a cutoff. Without a pinned snapshot and content-addressed keys, reruns and engine comparisons silently mix revisions, duplicate overlap, or mistake a corpus change for a retrieval improvement.
+**Consequences:** Snapshot drift is an error, each run records its fingerprint and config hashes, and overlapping/conflicting revisions are surfaced as partial or unscorable instead of being resolved by recency. Any new tuning needs a new comparison record; old snapshots and old comparison records are never edited.
+
+## [2026-12-05] Keep the neutral retrieval comparison independent of native AI Search
+
+**Decision:** Baseline, chunking, filtering, local ranking, and retrieval-only scoring proceed on the S02 allowlisted corpus without requiring an AI Search endpoint or index; a native adapter is conditional and may only be claimed after an authorized version-locked sync and query.
+**Alternatives considered:** Block the sprint on native availability; treat an observed online endpoint/index from another project as reusable; choose a fallback backend or create an index without an explicit resource authorization.
+**Reason:** Preflight showed no project-owned AI Search index and left quota, runtime identity, and native create/sync/query unverified. The neutral comparison still teaches provenance, as-of selection, and evaluation without crossing an unapproved write or claiming platform capability.
+**Consequences:** Local results never verify AI Search, and a blocked native branch is reported as a gap with the required permissions/resources. Index creation or sync needs separate authorization and must follow the same snapshot/provenance contract; foreign indexes stay untouched.

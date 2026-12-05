@@ -326,7 +326,7 @@ Không dùng notebook này để đọc evaluator/rubric; nó chỉ đọc các 
 
 - **Batch và manifest:** `pipeline_run` truyền cùng `batch_id` cho Bronze, Silver và corpus, cùng `manifest_version` cho corpus; không stage nào tự chọn batch khác. Staged fixture manifest vẫn là nguồn khóa/hash của Bronze.
 - **Target:** mỗi stage dùng FQN cố định `ai_incident_commander.<schema>.<object>` và tự kiểm owner/marker/schema; không có tham số đổi catalog, schema hay Volume. Đích sai là lỗi dừng, không fallback.
-- **Corpus:** chỉ đọc document Silver được allowlist và ghi manifest retrieval. Không quét `incident_corpus/fixtures`, không glob toàn bộ Volume, không dùng staged fixture làm corpus.
+- **Corpus:** chỉ đọc document Silver được allowlist và ghi manifest retrieval. Không quét `incident_corpus/fixtures`, không glob toàn bộ Volume, không dùng staged fixture làm corpus. Consumer retrieval đọc đúng snapshot `(batch_id, manifest_version)` và tuân theo [hợp đồng chứng cứ](retrieval-evidence-contract.md); notebook pipeline không chạy retrieval/index.
 - **Trạng thái:** exit JSON của notebook con là tín hiệu để báo cho người đọc, nhưng quyết định tiếp tục/hoàn tất dựa trên đọc lại bảng, manifest và file.
 - **Evaluator:** không đưa evaluator, rubric hay nhãn vào notebook, staged fixture, Volume, log hay export.
 

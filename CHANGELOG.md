@@ -10,6 +10,7 @@
 - Added a guarded Gold incident timeline with cutoff-bounded evidence reads, immutable replay, Bronze provenance, and missing-telemetry context.
 - Added guarded corpus publication for versioned synthetic runbook/postmortem files in a managed Bronze Volume, with content/source hashes and an insert-only Gold retrieval allowlist.
 - Added three neutral incident case prompts and learner guidance for keeping input context separate from retrieved evidence.
+- Added the retrieval evidence contract for explicit corpus snapshots, stable document/chunk/span keys, provenance verification, as-of revision handling, distinct empty/partial/error outcomes, trust boundaries, and a comparison/scoring protocol frozen before tuning.
 
 - Added a Databricks notebook pipeline entry point that runs Bronze → Silver → Gold → corpus in order from durable stage state, skips already-verified stages, stops at the first failing stage, and reports `COMPLETE` only after every stage reads back.
 - Added a Vietnamese learner runbook covering the guarded Sprint 2 data workflow, reruns, lineage checks, and documented platform limits.

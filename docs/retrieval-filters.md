@@ -47,7 +47,7 @@ Không có đường nào trả đoạn ngoài allowlist/scope để "đủ `k`"
 | --- | --- | --- |
 | `batch_id`, `manifest_version` | Có | Đúng cặp selector của Gold manifest. |
 | `expected_snapshot_sha256` | Không | Pin fingerprint; lệch là `SNAPSHOT_DRIFT` trước khi đọc. |
-| `project_src_path` | Không | Thư mục `src` đã đồng bộ cùng notebook. |
+| `project_src_path` | Không | Thư mục `src` (hoặc gốc repo) đã đồng bộ cùng notebook; nếu trống, notebook tìm package từ thư mục làm việc và các thư mục cha. |
 | `as_of_utc` | Có | Cutoff UTC có offset, dùng chung cho mọi case. |
 | `k`, `validity_policy` | Có | Số kết quả tối đa; `CURRENT_AT_AS_OF` hoặc `INCLUDE_HISTORICAL`. |
 | `strategy`, `max_bytes`, `overlap_bytes` | Có | Phải khớp cấu hình chunk đã dùng ở bước trước. |

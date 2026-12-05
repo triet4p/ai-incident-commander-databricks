@@ -53,10 +53,20 @@ from pathlib import Path
 
 def project_source_root() -> Path:
     """Find the synced package without relying on a user-specific workspace path."""
-    from pathlib import Path as PathType
-
-    candidate = PathType.cwd() / "src"
-    return candidate if (candidate / "synthetic_incidents").is_dir() else PathType.cwd()
+    candidates: list[Path] = []
+    override = dbutils.widgets.get("project_src_path").strip()
+    if override:
+        candidates.append(Path(override))
+    working = Path.cwd()
+    candidates.extend([working, *working.parents])
+    for candidate in candidates:
+        if (candidate / "synthetic_incidents" / "__init__.py").is_file():
+            return candidate
+        if (candidate / "src" / "synthetic_incidents" / "__init__.py").is_file():
+            return candidate / "src"
+    raise RuntimeError(
+        "Cannot find synthetic_incidents; sync the repository and set project_src_path"
+    )
 
 
 source_root = project_source_root()

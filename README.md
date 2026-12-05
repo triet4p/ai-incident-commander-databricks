@@ -8,6 +8,9 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Đặc tả kịch bản và quan hệ nguồn dữ liệu sự cố giả lập: [docs/synthetic-incident-scenarios.md](docs/synthetic-incident-scenarios.md)
 - Hợp đồng, kiến trúc và cách chạy dữ liệu sự cố giả lập: [docs/synthetic-incident-data-contract.md](docs/synthetic-incident-data-contract.md)
 - Hợp đồng chứng cứ truy hồi, khóa đoạn/span, bất biến as-of và cách chấm điểm: [hợp đồng chứng cứ](docs/retrieval-evidence-contract.md) (**chưa có lượt chạy truy hồi hay native AI Search nào được xác minh**).
+- Lọc ứng viên theo scope/cutoff và bảng đối chiếu filter-only: [hướng dẫn lọc](docs/retrieval-filters.md) (mô phỏng lọc sau xếp hạng; **chưa xác minh native**).
+- [Tách thay đổi ranking khỏi filter trên cùng tập ứng viên](docs/retrieval-ranking.md) — pass thứ hai có giải thích, tie-break cố định và không tính overlap thành chứng cứ mới (**chưa xác minh native hay runtime**).
+- [Chấm retrieval-only bằng kỳ vọng riêng tư](docs/retrieval-scoring.md) — scorer local-only tách miss, overlap trùng, sai revision và câu không có đáp án; nhãn/raw result chỉ ở `data/` ignored, export theo allowlist body-free (**chưa có nhãn hay export thật**).
 - Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
 - Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md). T23 đã xác minh fixture mới chạy đủ Bronze → Silver → Gold → corpus và một lần resume sau lỗi corpus bằng chính code SHA/input/widgets ban đầu; fixture lỗi cũ vẫn được giữ nguyên ở trạng thái một phần.
@@ -169,6 +172,24 @@ Chạy lại cùng batch và `--manifest-version` là idempotent. Dùng manifest
 Notebook `notebooks/corpus_publish.py` nhận `batch_id`, `manifest_version` và tùy chọn `project_src_path`; chạy bằng Spark session notebook và `dbutils.fs`, không gọi CLI local hoặc SQL Statements API. Notebook đọc batch `SILVER_COMPLETE`, allowlist dương `RUNBOOK`/`POSTMORTEM`, ghi đúng URI content-addressed trong managed Volume với overwrite disabled, đọc lại bytes/hash rồi mới insert-only merge Gold manifest. Replay cùng batch/version giữ file và row cũ; URI ngoài Volume, content conflict, ownership/schema sai hoặc thiếu quyền làm stage dừng. Không đọc staging/evaluator, glob Volume hay tạo index. Notebook/code hiện mới có kiểm thử local; T23 vẫn sở hữu xác minh runtime Databricks.
 
 Tham số, thứ tự guard, kiểm read-back và lệnh test được mô tả trong [hướng dẫn notebook](docs/notebook-pipeline.md#6-chay-notebook-cong-bo-corpus).
+
+## Đọc snapshot allowlist cho retrieval
+
+Notebook `notebooks/retrieval_snapshot.py` nhận `batch_id`, `manifest_version`, fingerprint tùy chọn và `project_src_path`; chỉ đọc đúng cặp khóa đó từ Gold manifest rồi mới đọc từng URI đã allowlist trong managed Volume. Trước khi dùng bytes, notebook kiểm provenance/kind, URI content-addressed, khóa trùng, fingerprint 19 trường, hash và UTF-8; không glob, không đọc Silver làm nội dung thay thế, không ghi nguồn cũ và không in body. Output chỉ là metadata/`document_key` kèm status `VERIFIED`/`PARTIAL` và lý do lỗi.
+
+Chạy và giải thích các guard, mã lý do, replay với `expected_snapshot_sha256` và lệnh test tại [hướng dẫn đọc snapshot](docs/retrieval-snapshot.md). Đây là bước chuẩn bị snapshot cho retrieval, không phải bằng chứng đã chạy notebook trên workspace.
+
+## Baseline lexical retrieval ở mức tài liệu
+
+Notebook `notebooks/retrieval_baseline.py` dùng lại bộ đọc snapshot rồi xếp hạng tài liệu theo số term truy vấn có mặt trong body; metadata không cộng điểm và không có term nào khớp thì trả rỗng. Cấu hình baseline, tie-break, `k`, as-of/filter và ba ca minh họa (literal, rỗng, tài liệu trông đúng nhưng thiếu chứng cứ cụ thể) nằm tại [hướng dẫn baseline](docs/retrieval-baseline.md). Notebook chưa được chạy trên workspace trong bước này; không có kết luận native hay dữ liệu evaluator trong Git.
+
+## Chia tài liệu thành đoạn chứng cứ
+
+Notebook `notebooks/retrieval_chunking.py` dùng lại bộ đọc snapshot rồi chia mỗi tài liệu thành các đoạn theo section hoặc theo ngân sách byte với overlap khai báo. Mỗi đoạn là span byte nửa mở trên đúng bytes đã xác minh; text hash và `unit_id` được tính lại từ span + cấu hình, nên rerun cùng cấu hình giữ nguyên ID/hash. Notebook so baseline tài liệu với chunk trên cùng snapshot, query, cutoff, `k`, filter và ranking, ghi rõ chỉ đơn vị chứng cứ thay đổi và không tính metric chất lượng. Cấu hình, widget, điều kiện rerun và các ca test nằm tại [hướng dẫn chunking](docs/retrieval-chunking.md). Notebook chưa được chạy trên workspace trong bước này.
+
+## Chiếu metadata lên đoạn chứng cứ
+
+Notebook `notebooks/retrieval_metadata.py` chiếu có chủ đích service/topic/kind, mốc khả dụng/hiệu lực, version và provenance từ manifest đã allowlist lên từng chunk. `service_id` nullable giữ nghĩa "không gắn service" (`service_binding = UNASSIGNED`), hai revision cùng `document_id` không trộn lineage và bước chiếu không đổi rank/điểm của chunk search. Cấu hình trường, guard và các ca kiểm nằm tại [hướng dẫn chiếu metadata](docs/retrieval-metadata.md). Notebook chưa được chạy trên workspace trong bước này.
 
 ## Chạy hoặc tiếp tục toàn pipeline bằng notebook
 

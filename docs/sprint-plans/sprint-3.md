@@ -59,13 +59,13 @@ Nếu thiếu quyền/slot/quota, dịch vụ không hỗ trợ, hoặc sync/que
     - Notebook chọn đúng batch/manifest, kiểm kind, quyền/path, hash và provenance trước khi dùng bytes. Thử nguồn ngoài Volume/kind cấm, lệch hash, revision không khớp và manifest rỗng/không xác định; không glob, không lấy nội dung thay từ Silver, không ghi nguồn cũ. Metadata và lỗi chỉ đủ chẩn đoán, không xuất body khi không cần.
 - [x] **S03-T04 — Dựng baseline ở mức tài liệu.** Phụ thuộc: T03. **Light** (A2). [Hướng dẫn](../retrieval-baseline.md); 21 kiểm thử baseline và snapshot đạt.
     - Chạy cùng bộ câu hỏi giới hạn với scoring lexical minh bạch, tie-break ổn định và `k` cấu hình. Chứng minh literal match, trường hợp không match và một trường hợp tài liệu nhìn có vẻ đúng nhưng không cung cấp đoạn chứng cứ đủ cụ thể; lưu cấu hình baseline để đối chiếu lại.
-- [ ] **S03-T05 — Chia tài liệu thành đoạn.** Phụ thuộc: T03, T04. **Light** (A1, A2).
+- [x] **S03-T05 — Chia tài liệu thành đoạn.** Phụ thuộc: T03, T04. **Light** (A1, A2). [Hướng dẫn](../retrieval-chunking.md); 31 kiểm thử chunking, baseline và snapshot đạt.
     - Biến đổi bằng notebook trên cùng snapshot, ghi cấu hình granularity/overlap và ID đoạn ổn định. Kiểm đoạn ngắn, biên section, overlap và back-map đúng bytes/span của hai revision; rerun cùng cấu hình không đổi ID/hash. So document với chunk bằng cùng scoring/filter scope; không quy mọi thay đổi cho chunking nếu còn yếu tố khác.
-- [ ] **S03-T06 — Chiếu metadata phục vụ truy hồi.** Phụ thuộc: T05. **Light** (A1, A2).
+- [x] **S03-T06 — Chiếu metadata phục vụ truy hồi.** Phụ thuộc: T05. **Light** (A1, A2). [Bằng chứng](../../artifacts/sprint-3/s03-t06/summary.md) · [Hướng dẫn](../retrieval-metadata.md).
     - Ánh xạ service/topic/kind, khả dụng/hiệu lực, version và provenance từ manifest vào từng đoạn. Kiểm hai revision cùng document ID không trộn lineage, service nullable có nghĩa rõ và metadata không tự đổi thứ tự. Chỉ chiếu trường dùng cho tìm kiếm, lọc hoặc truy nguồn; không nối nhãn chấm hay bảng ngoài allowlist.
-- [ ] **S03-T07 — Lọc ứng viên theo scope và thời điểm.** Phụ thuộc: T06. **Light + review** (A1, A2, A5).
+- [x] **S03-T07 — Lọc ứng viên theo scope và thời điểm.** Phụ thuộc: T06. **Light + review** (A1, A2, A5). [Bằng chứng](../../artifacts/sprint-3/s03-t07/summary.md) · [Hướng dẫn](../retrieval-filters.md) · [Review PASS](../../artifacts/sprint-3/s03-t07/review-round-2.md).
     - Kiểm service/kind và cutoff/hiệu lực (bao gồm đúng biên và version khả dụng mới hơn sau cutoff), null/không match và over-filter. Chứng minh case hỏi về quá khứ nhận được bản đúng thời điểm, bất kể bản mới có điểm cao; không nới scope tự động. Nếu đường native chỉ lọc được sau retrieval hoặc trả thiếu `k`, ghi tác động lên recall, vẫn không trả đoạn ngoài phạm vi.
-- [ ] **S03-T08 — Tách thay đổi ranking khỏi filters.** Phụ thuộc: T04, T07. **Light** (A2).
+- [x] **S03-T08 — Tách thay đổi ranking khỏi filters.** Phụ thuộc: T04, T07. **Light** (A2). [Hướng dẫn](../retrieval-ranking.md); 63 kiểm thử retrieval liên quan đạt.
     - So thứ tự trên cùng tập ứng viên đã lọc, dùng một phương án thay đổi ranking giải thích được và tie-break công bố. Có case thay đổi thứ tự, case không cải thiện hoặc giới hạn quan sát, và overlap không tăng số chứng cứ tính điểm. Chỉ gọi là rerank khi thực sự có pass thứ hai; nếu đối chiếu ANN/hybrid làm đổi candidate generation thì báo đó là so pipeline, không gán riêng cho rerank. Không đòi reranker native.
 
 ### M3 — Tích hợp, đồng bộ và kiểm thực tế

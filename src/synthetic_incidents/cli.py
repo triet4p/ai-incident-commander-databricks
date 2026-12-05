@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -21,9 +21,16 @@ from .databricks_sql import (
 from .databricks_corpus import DatabricksCorpusStore
 from .databricks_gold import DatabricksGoldStore
 from .databricks_silver import DatabricksSilverStore
-from .evaluator_cases import EvaluatorCaseError, validate_evaluation_cases
+from .evaluator_cases import (
+    EvaluatorCaseError,
+    load_evaluator_set,
+    validate_evaluation_cases,
+)
 from .generator import generate_dataset
 from .gold import GoldDiagnosticReader, GoldError, GoldPublisher
+from .retrieval_expected import load_expected_set, validate_evaluator_mapping
+from .retrieval_scoring import score_retrieval
+from .retrieval_scoring_contract import ScoringError
 from .silver import SilverError, SilverNormalizer
 from .sql import write_fixture
 from .staged_fixture import StagedFixtureError, write_staged_fixture
@@ -202,7 +209,59 @@ def _parser() -> argparse.ArgumentParser:
         help="optional SQL warehouse ID for read-only Gold reconciliation",
     )
 
+    score_retrieval_parser = commands.add_parser(
+        "score-retrieval",
+        help="score local body-free retrieval exports against private expected evidence",
+    )
+    score_retrieval_parser.add_argument(
+        "--expected-set",
+        type=Path,
+        default=Path("data/private/retrieval-expected-evidence.json"),
+        help="private expected-evidence document under the ignored data directory",
+    )
+    score_retrieval_parser.add_argument(
+        "--results",
+        type=Path,
+        action="append",
+        required=True,
+        help=(
+            "body-free retrieval export; repeat for multiple files. One call must "
+            "contain one comparison configuration"
+        ),
+    )
+    score_retrieval_parser.add_argument(
+        "--evaluator",
+        dest="evaluator",
+        type=Path,
+        help="optional private evaluator set used to check mapping references",
+    )
+    score_retrieval_parser.add_argument(
+        "--summary-out",
+        type=Path,
+        help="optional path for a leak-safe JSON summary with no labels or spans",
+    )
+
     return parser
+
+
+def _load_scoring_envelopes(paths: Sequence[Path]) -> tuple[dict[str, object], ...]:
+    """Read one envelope, a list of envelopes, or a ``{"results": [...]}`` file."""
+    envelopes: list[dict[str, object]] = []
+    for path in paths:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, Mapping) and "results" in payload:
+            values = payload["results"]
+        elif isinstance(payload, list):
+            values = payload
+        else:
+            values = [payload]
+        if not isinstance(values, list) or not values:
+            raise ScoringError("EXPORT_INVALID", "EXPORT", "A results file has no envelopes")
+        for value in values:
+            if not isinstance(value, dict):
+                raise ScoringError("EXPORT_INVALID", "EXPORT", "A result envelope must be an object")
+            envelopes.append(value)
+    return tuple(envelopes)
 
 
 def _config(arguments: argparse.Namespace, parser: argparse.ArgumentParser) -> GeneratorConfig:
@@ -233,6 +292,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 warehouse_id=arguments.warehouse_id,
             )
         except (EvaluatorCaseError, OSError, ValueError) as error:
+            parser.error(str(error))
+        print(report.render())
+        return 0
+
+    if arguments.command == "score-retrieval":
+        try:
+            expected_set = load_expected_set(arguments.expected_set)
+            if arguments.evaluator is not None:
+                validate_evaluator_mapping(
+                    expected_set, load_evaluator_set(arguments.evaluator)
+                )
+            envelopes = _load_scoring_envelopes(arguments.results)
+            report = score_retrieval(expected_set, envelopes)
+            if arguments.summary_out is not None:
+                arguments.summary_out.write_text(
+                    json.dumps(report.summary(), ensure_ascii=False, indent=2, sort_keys=True)
+                    + "\n",
+                    encoding="utf-8",
+                )
+        except (EvaluatorCaseError, ScoringError, OSError, ValueError) as error:
             parser.error(str(error))
         print(report.render())
         return 0

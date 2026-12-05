@@ -11,6 +11,7 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Lọc ứng viên theo scope/cutoff và bảng đối chiếu filter-only: [hướng dẫn lọc](docs/retrieval-filters.md) (mô phỏng lọc sau xếp hạng; **chưa xác minh native**).
 - [Tách thay đổi ranking khỏi filter trên cùng tập ứng viên](docs/retrieval-ranking.md) — pass thứ hai có giải thích, tie-break cố định và không tính overlap thành chứng cứ mới (**chưa xác minh native hay runtime**).
 - [Chấm retrieval-only bằng kỳ vọng riêng tư](docs/retrieval-scoring.md) — scorer local-only tách miss, overlap trùng, sai revision và câu không có đáp án; nhãn/raw result chỉ ở `data/` ignored, export theo allowlist body-free (**chưa có nhãn hay export thật**).
+- [Chuẩn bị nguồn Delta cho đường AI Search có điều kiện](docs/retrieval-delta-source.md) — bảng đoạn Delta do dự án sở hữu, cột đồng bộ tối thiểu, CDF, khóa duy nhất, guard trộn snapshot và version index chưa sync; mặc định dry run (**chưa tạo bảng/index, chưa sync/query; native chưa xác minh**).
 - Hướng dẫn sinh fixture giả lập nguồn và tài liệu cục bộ: [docs/synthetic-data-generator.md](docs/synthetic-data-generator.md)
 - Lộ trình tự học, dựng, chạy, rerun và kiểm tra dữ liệu Sprint 2: [hướng dẫn người học](docs/sprint-2-data-runbook.md) (đường notebook mặc định; smoke UI thủ công thuộc T13).
 - Đường notebook Databricks (mặc định cho mọi transform): [hướng dẫn notebook](docs/notebook-pipeline.md). T23 đã xác minh fixture mới chạy đủ Bronze → Silver → Gold → corpus và một lần resume sau lỗi corpus bằng chính code SHA/input/widgets ban đầu; fixture lỗi cũ vẫn được giữ nguyên ở trạng thái một phần.
@@ -190,6 +191,10 @@ Notebook `notebooks/retrieval_chunking.py` dùng lại bộ đọc snapshot rồ
 ## Chiếu metadata lên đoạn chứng cứ
 
 Notebook `notebooks/retrieval_metadata.py` chiếu có chủ đích service/topic/kind, mốc khả dụng/hiệu lực, version và provenance từ manifest đã allowlist lên từng chunk. `service_id` nullable giữ nghĩa "không gắn service" (`service_binding = UNASSIGNED`), hai revision cùng `document_id` không trộn lineage và bước chiếu không đổi rank/điểm của chunk search. Cấu hình trường, guard và các ca kiểm nằm tại [hướng dẫn chiếu metadata](docs/retrieval-metadata.md). Notebook chưa được chạy trên workspace trong bước này.
+
+## Chuẩn bị nguồn Delta cho đường AI Search có điều kiện
+
+Notebook `notebooks/retrieval_delta_source.py` dựng bảng Delta đoạn **do dự án sở hữu** từ đúng snapshot/chunk/metadata đã xác minh, với khóa `unit_id` duy nhất, cột đồng bộ tối thiểu, yêu cầu CDF theo loại endpoint và guard chặn trộn snapshot/cấu hình hoặc query khi index chưa sync đúng version. Mặc định là dry run; notebook không tạo endpoint/index, không sync, không gọi embedding hay query, và không sửa nguồn S02. Quy trình, widget, mã lỗi và giới hạn nằm tại [hướng dẫn nguồn Delta](docs/retrieval-delta-source.md). Chưa có bảng/index hay runtime native nào được tạo hoặc xác minh trong bước này.
 
 ## Chạy hoặc tiếp tục toàn pipeline bằng notebook
 

@@ -26,6 +26,7 @@
 - Added a scope-and-as-of filter notebook that resolves availability, half-open validity and declared service/kind/topic filters before ranking, distinguishes empty, no-match and over-filter outcomes, never broadens scope, and records the fewer-than-k recall impact of a post-ranking filter simulation without claiming native support.
 - Added a ranking-isolation notebook that re-orders the exact filtered chunk candidates with an explained second pass and published tie-break, records observed rank changes and unchanged orders, guards candidate-generation changes as a pipeline comparison, and counts overlapping chunks once per evidence revision without claiming native reranking or quality improvement.
 - Added a local-only retrieval scorer that consumes body-free exports and private, author-declared document/span expectations, deduplicates overlapping evidence, separates misses, wrong revisions, expected-empty cases and partial/error runs, and writes only leak-safe aggregate summaries; known evaluator references are checked as mapping provenance rather than inferred chunk labels.
+- Added an offline, guarded Delta chunk source for a conditional AI Search Delta Sync index, with a minimal allowlisted column set, unique chunk key, CDF requirements, snapshot/config conflict guards, idempotent merge SQL, and a version-locked index readiness check that stays blocked without explicit native authorization. No endpoint, index, sync, embedding, query or workspace write was executed.
 
 ### Changed
 

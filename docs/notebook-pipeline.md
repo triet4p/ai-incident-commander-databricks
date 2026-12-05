@@ -333,6 +333,7 @@ Không dùng notebook này để đọc evaluator/rubric; nó chỉ đọc các 
 - **Chiếu metadata:** [notebook chiếu metadata](retrieval-metadata.md) dùng chung snapshot và chỉ số đoạn, sao chép có chọn lọc trường manifest phục vụ tìm/lọc/truy nguồn, không lọc, không cộng điểm và không đổi thứ tự; không nằm trong luồng ghi của `pipeline_run`.
 - **Lọc ứng viên:** [notebook lọc](retrieval-filters.md) áp availability/hiệu lực và filter scope trước xếp hạng trên cùng snapshot, so filter-only với scope rộng và mô phỏng lọc sau xếp hạng; không trả đoạn ngoài scope, không tạo index hay bảng.
 - **Xếp hạng:** [notebook ranking](retrieval-ranking.md) chạy pass thứ hai trên đúng tập ứng viên đã lọc, đổi mỗi lần một chiến lược giải thích được với tie-break cố định; không sinh ứng viên, không cộng chứng cứ overlap, không gọi native reranker hay tính metric chất lượng.
+- **Nguồn Delta có điều kiện:** [notebook chuẩn bị nguồn](retrieval-delta-source.md) dựng bảng đoạn Delta do dự án sở hữu từ cùng snapshot/chunk/metadata, kiểm CDF, khóa `unit_id` duy nhất, cột đồng bộ tối thiểu và chặn trộn snapshot hoặc query khi index chưa sync đúng version; mặc định dry run, không tạo endpoint/index hay gọi sync/query.
 - **Trạng thái:** exit JSON của notebook con là tín hiệu để báo cho người đọc, nhưng quyết định tiếp tục/hoàn tất dựa trên đọc lại bảng, manifest và file.
 - **Evaluator:** không đưa evaluator, rubric hay nhãn vào notebook, staged fixture, Volume, log hay export.
 

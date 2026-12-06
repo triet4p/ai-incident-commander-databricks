@@ -30,6 +30,8 @@ Mỗi `ContextDelivery` ghi: `session_id`, `turn_index`, `strategy`, `scope_sha2
 
 `ContextCaps` gồm `max_rounds`, `max_tool_calls` và `max_payload_bytes`, tạo từ `RunBudget` và dùng chung cho hai chiến lược. Hạn mức của riêng từng call (ví dụ `page_size`, `max_rows_per_call`) vẫn nằm nguyên trong `limits_applied` của envelope; ledger không tự nới hay thay thế hạn mức. Một envelope vượt trần payload được ghi lại để trace nhưng `delivered = False`, không tạo citation grant và không vào tập tái dùng.
 
+Trần `page_size` do runtime sở hữu cũng xuất hiện trong `limits_applied`; dispatcher từ chối trước I/O nếu proposal vượt trần, nên ledger không ghi nhận một phần trang bị cắt ngầm. Một envelope bị từ chối vì trần byte không được giao và không tạo citation grant.
+
 `citable` chỉ đúng khi result thực sự được giao cho model, có `status = HIT`, có evidence key và envelope hash hợp lệ. `DeliveryLedger.for_citation()` trả bản ghi chỉ khi các điều kiện đó đạt; citation lạ, sai scope hoặc từ envelope chưa verify đều không resolve.
 
 ## Vòng đời phiên và follow-up

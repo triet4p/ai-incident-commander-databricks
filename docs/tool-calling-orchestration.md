@@ -40,6 +40,8 @@ Một `call_id` chỉ gắn một đề nghị và một result. Lần thử l�
 
 `detail` là nhãn vận hành cố định của vòng lặp, không phải enum lý do của envelope. Các hạn mức là hàng rào vận hành, không phải điểm chất lượng: hết ngân sách không được biến thành kết luận chắc chắn.
 
+Với `read_incident_timeline`, dispatcher có thêm một trần byte cố định ngay trước khi trả tool result: một trang quá lớn bị đổi thành `ERROR`/`READ_FAILED` (`PAGE_RESULT_TOO_LARGE`) thay vì bị cắt, rồi vòng lặp vẫn áp `max_payload_bytes` như cũ. Trang bị từ chối không có evidence hay citation; model có thể đề nghị trang nhỏ hơn bằng `cursor` do envelope trước phát hành. Lần lặp cùng một đề nghị sai dừng ở `REPEATED_INVALID_CALL`.
+
 ## Citation gate
 
 Tập grant được xây từ những paired result **đã giao** cho model, có `status = HIT`, cùng `scope_sha256`, cùng contract version và có `result_envelope_sha256` hợp lệ. Một evidence key ở envelope `PARTIAL`/`ERROR` hoặc ở call bị chặn payload không tạo grant.

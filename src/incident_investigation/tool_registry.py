@@ -15,6 +15,24 @@ from typing import Literal
 
 from .evidence import EvidenceType
 
+# The payload fence is a fixed run-level ceiling.  A page cap at the current
+# default keeps a delivered timeline result well below it for the reviewed
+# synthetic rows; the dispatcher also rejects an unusually large body instead
+# of truncating rows or widening the fence.  Neither a model nor a scope can
+# raise either value: they are runtime code, not tool arguments.
+TIMELINE_PAGE_SIZE_CAP = 50
+TIMELINE_RESULT_BYTE_CAP = 65_536
+
+
+def timeline_page_hint() -> dict[str, int]:
+    """Closed, actionable feedback for a rejected timeline page request."""
+    return {
+        "page_size_min": 1,
+        "page_size_max": TIMELINE_PAGE_SIZE_CAP,
+        "max_payload_bytes": TIMELINE_RESULT_BYTE_CAP,
+    }
+
+
 ArgumentKind = Literal[
     "string", "string_or_null", "integer", "enum_array", "string_array"
 ]
@@ -128,7 +146,9 @@ class ToolRegistry:
                     "service_ids": ArgumentRule(
                         "string_array", maximum=64, scope_bound=True
                     ),
-                    "page_size": ArgumentRule("integer", minimum=1, maximum=100),
+                    "page_size": ArgumentRule(
+                        "integer", minimum=1, maximum=TIMELINE_PAGE_SIZE_CAP
+                    ),
                     "cursor": ArgumentRule("string", maximum=512),
                 },
             ),

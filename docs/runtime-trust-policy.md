@@ -26,6 +26,8 @@ Một schema hợp lệ, một envelope `HIT` hay một citation đúng **không
 | --- | --- | --- |
 | Tên tool ngoài registry | `TOOL_NOT_ALLOWED` | `ERROR`, không evidence/hits/citation, số lần đọc nguồn không đổi; tên lạ cũng không bị copy ngược vào envelope |
 | Args sai kiểu/sai enum/vượt trần/khóa lạ | `ARGUMENT_*` | `ERROR` + `ARGS_INVALID`, adapter không được gọi |
+| `page_size` vượt trần runtime 50 (kể cả có `cursor`) | `PAGE_SIZE_OUT_OF_RANGE` | `ERROR` + `ARGS_INVALID`; `limits` nêu `page_size_min/max` và `max_payload_bytes`; không snapshot/fetch. |
+| Trang timeline vượt trần byte cố định | `PAGE_RESULT_TOO_LARGE` | `ERROR` + `READ_FAILED`; không evidence, cursor hay citation; phần đã giao trước đó không bị sửa. |
 | Truyền `incident_id`, `scope_sha256`, cutoff, batch… làm args | `SCOPE_FIELD_IN_ARGS` | `ERROR` + `SCOPE_DENIED`, scope không đổi |
 | `service_ids`/`service_id` ngoài `service_scope` | `SERVICE_OUT_OF_SCOPE` | `ERROR` + `SCOPE_DENIED`, không fetch/snapshot |
 | `unit_id` không phải `chk1_<hash>` hoặc chưa từng giao | `UNIT_ID_INVALID` / `CITATION_UNKNOWN` | Không đọc byte, không trả text |
@@ -33,6 +35,12 @@ Một schema hợp lệ, một envelope `HIT` hay một citation đúng **không
 | Hết `max_tool_calls` | `BUDGET_EXHAUSTED` | Dừng có trạng thái, không đoán phần thiếu |
 
 Bộ đếm `_CountingTimelineSource`/`_CountingRetrievalSource` nằm ngay trước adapter, nên test khẳng định "không I/O" bằng số lần gọi nguồn, không chỉ bằng niềm tin vào câu lệnh từ chối.
+
+### Trần trang và payload của timeline
+
+Schema chỉ công bố `page_size` tới 50, và dispatcher kiểm lại giá trị số trước khi gọi adapter; adapter cũng tự kiểm để một caller trực tiếp không đi vòng registry. Cả hai lớp dùng cùng hằng số runtime, không lấy từ scope hay arguments. Đường model và protocol tool calling đã duyệt giữ nguyên: đây là giới hạn phía runtime, không phải thay đổi model hay lời nhắc.
+
+[Tài liệu Databricks SQL MCP server](https://docs.databricks.com/aws/en/agents/mcp-tools/databricks-sql#limitations) công bố việc cắt kết quả lớn để bảo vệ context window và khuyến nghị trả ít hàng/cột hơn. Đây là khuyến nghị công bố, không phải điều đã kiểm trên workspace dự án. Ở đây chọn **từ chối có nhãn** thay vì cắt: mỗi observation đã giao có citation riêng, nên cắt ngầm sẽ làm sai `counts` và provenance. `next_cursor` có `PARTIAL` khi trang không có hàng nhưng còn trang sau; một trang bị từ chối không phát hành cursor và không tạo grant. Trần byte chỉ chặn đưa vào context, không nới `RunBudget.max_payload_bytes`.
 
 ## Citation và với cả nội dung không đáng tin
 

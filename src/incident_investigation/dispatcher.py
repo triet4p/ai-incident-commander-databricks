@@ -36,7 +36,15 @@ from .retrieval_tool import SearchEvidenceAdapter, SearchReadConfig
 from .runtime_policy import Message, TrustedPolicy, build_conversation
 from .scope import InvestigationScope, require_utc
 from .timeline_tool import TimelineObservationAdapter, TimelineReadConfig
-from .tool_registry import SchemaRejected, ToolRegistry, ToolSpec, validate_arguments
+from .tool_registry import (
+    TIMELINE_PAGE_SIZE_CAP,
+    TIMELINE_RESULT_BYTE_CAP,
+    SchemaRejected,
+    ToolRegistry,
+    ToolSpec,
+    timeline_page_hint,
+    validate_arguments,
+)
 from .unit_reader import UnitReader
 
 _UNIT_ID = re.compile(r"chk1_[0-9a-f]{64}\Z")
@@ -179,6 +187,7 @@ def _error_envelope(
     reason: ReasonCode,
     error_class: str,
     created: datetime,
+    limits: Mapping[str, int] | None = None,
 ) -> dict[str, object]:
     """A denial result: stable envelope shape, no evidence and no authority."""
     counts = {
@@ -211,7 +220,7 @@ def _error_envelope(
         "counts": counts,
         "evidence": [],
         "hits": [],
-        "limits": {},
+        "limits": dict(limits) if limits is not None else {},
         "error_class": error_class,
         "result_envelope_sha256": "env1_"
         + hashlib.sha256(canonical_json(projection).encode("utf-8")).hexdigest(),
@@ -345,6 +354,26 @@ class ToolDispatcher:
                 ReasonCode.TOOL_NOT_ALLOWED,
                 "TOOL_NOT_ALLOWED",
             )
+        # A proposal above the runtime cap is denied with closed, safe feedback
+        # before the adapter or any source is touched.  The schema advertises
+        # the same ceiling, so a custom registry cannot silently raise it.
+        if spec.name == "read_incident_timeline":
+            proposed = proposal.arguments.get("page_size")
+            if (
+                isinstance(proposed, int)
+                and not isinstance(proposed, bool)
+                and proposed > TIMELINE_PAGE_SIZE_CAP
+            ):
+                return self._deny(
+                    call_id,
+                    proposal,
+                    created,
+                    before,
+                    ReasonCode.ARGS_INVALID,
+                    "PAGE_SIZE_OUT_OF_RANGE",
+                    spec=spec,
+                    limits=timeline_page_hint(),
+                )
         try:
             arguments = validate_arguments(spec, proposal.arguments)
         except SchemaRejected as error:
@@ -376,6 +405,27 @@ class ToolDispatcher:
                 created_at_utc=created,
             )
             payload, evidence_keys, citations = self._deliver_timeline(envelope)
+            payload_bytes = len(canonical_json(payload).encode("utf-8"))
+            if payload_bytes > TIMELINE_RESULT_BYTE_CAP:
+                # A body too large for the fixed fence is rejected whole: no
+                # rows, no cursor and no citation are granted.  Nothing is
+                # truncated and the fence is never widened; a smaller explicit
+                # page can be proposed instead.
+                payload = _error_envelope(
+                    scope=self._scope,
+                    call_id=call_id,
+                    tool_name=spec.name,
+                    tool_version=spec.version,
+                    reason=ReasonCode.READ_FAILED,
+                    error_class="PAGE_RESULT_TOO_LARGE",
+                    created=created,
+                    limits={
+                        "page_size": envelope.limits.page_size,
+                        **timeline_page_hint(),
+                        "payload_bytes_observed": payload_bytes,
+                    },
+                )
+                evidence_keys, citations = (), {}
         elif spec.name == "search_evidence":
             envelope = self._search_adapter.search_from_mapping(
                 scope=self._scope,
@@ -398,8 +448,10 @@ class ToolDispatcher:
             proposal_id=proposal.proposal_id,
             tool_name=spec.name,
             tool_version=spec.version,
-            status=ToolStatus(envelope.status.value),
-            reason_codes=tuple(code.value for code in envelope.reason_codes),
+            status=ToolStatus(str(payload["status"])),
+            reason_codes=tuple(
+                str(code) for code in cast(Sequence[str], payload["reason_codes"])
+            ),
             envelope=payload,
             evidence_keys=evidence_keys,
             citations=citations,
@@ -440,6 +492,7 @@ class ToolDispatcher:
         error_class: str,
         *,
         spec: ToolSpec | None = None,
+        limits: Mapping[str, int] | None = None,
     ) -> DispatchResult:
         envelope = _error_envelope(
             scope=self._scope,
@@ -449,6 +502,7 @@ class ToolDispatcher:
             reason=reason,
             error_class=error_class,
             created=created,
+            limits=limits,
         )
         result = DispatchResult(
             call_id=call_id,

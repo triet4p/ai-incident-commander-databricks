@@ -48,6 +48,7 @@ from .gold_source import (
     TimelineSourceError,
 )
 from .scope import InvestigationScope, require_utc
+from .tool_registry import TIMELINE_PAGE_SIZE_CAP
 
 MAX_PAGE_SIZE = 100
 
@@ -125,7 +126,9 @@ class TimelineQueryArgs(BaseModel):
             raise ArgsRejected(
                 ReasonCode.ARGS_INVALID, "timeline arguments are invalid"
             ) from error
-        if args.page_size > min(MAX_PAGE_SIZE, max_rows_per_call):
+        if args.page_size > min(
+            MAX_PAGE_SIZE, TIMELINE_PAGE_SIZE_CAP, max_rows_per_call
+        ):
             raise ArgsRejected(
                 ReasonCode.ARGS_INVALID, "page_size exceeds the applied cap"
             )
@@ -227,7 +230,9 @@ class TimelineObservationAdapter:
             scope.service_scope
         ):
             return fail(ReasonCode.SCOPE_DENIED, "SERVICE_OUT_OF_SCOPE")
-        if args.page_size > min(MAX_PAGE_SIZE, self._config.max_rows_per_call):
+        if args.page_size > min(
+            MAX_PAGE_SIZE, TIMELINE_PAGE_SIZE_CAP, self._config.max_rows_per_call
+        ):
             return fail(ReasonCode.ARGS_INVALID, "PAGE_SIZE_OUT_OF_RANGE")
         try:
             cursor_key = (

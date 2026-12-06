@@ -199,7 +199,7 @@ Quan sát Gold theo đúng scope.
 | --- | --- | --- |
 | `evidence_types` | mảng enum, tùy chọn | Tập con của `INCIDENT_EVENT`, `DEPLOYMENT`, `METRIC`, `LOG`, `TRACE_SPAN`, `ALERT_EVENT`; vắng = toàn bộ; mảng rỗng là args sai. |
 | `service_ids` | mảng chuỗi, tùy chọn | Tập con của `scope.service_scope`; vắng = toàn bộ; không được thêm service. |
-| `page_size` | int, tùy chọn | `1..min(100, max_rows_per_call)`; mặc định 50. |
+| `page_size` | int, tùy chọn | `1..min(50, max_rows_per_call)`; mặc định 50. Trần 50 do runtime sở hữu, proposal/user/evidence không nới được. |
 | `cursor` | chuỗi opaque, tùy chọn | Chỉ nhận giá trị do kết quả trước trả; không phải offset tự do. |
 
 Không có tham số incident, environment, cửa sổ, cutoff, batch hay `LIMIT` tự do.
@@ -261,6 +261,7 @@ Envelope **không** có trường nhãn, rubric, expected evidence, điểm, k�
 ### 4.6 Giới hạn và phân trang
 
 - Mọi tool áp trần hàng/byte/thời gian trước khi đọc; trần thuộc run config và được ghi vào envelope.
+- `read_incident_timeline` có trần trang runtime 50 (bằng mặc định, nhỏ hơn trần S02 là 100), áp ở registry, dispatcher và adapter **trước** mọi lần đọc, kể cả call có `cursor`. Proposal vượt trần nhận `ERROR`/`ARGS_INVALID`, `error_class=PAGE_SIZE_OUT_OF_RANGE` và `limits` nêu trần; không cắt bớt hàng. Nếu nội dung một trang vẫn vượt trần byte cố định, dispatcher trả `ERROR`/`READ_FAILED` + `PAGE_RESULT_TOO_LARGE`, không evidence, cursor hay citation. Các trang đã giao trước đó giữ nguyên và `next_cursor` vẫn là cách duy nhất để đọc tiếp.
 - Phân trang chỉ qua `cursor` opaque do runtime ký/ghi registry; model không tự dựng cursor.
 - Hết ngân sách giữa chừng → `ERROR`/`BUDGET_EXHAUSTED`; phần đã trả trước đó vẫn giữ citation nhưng không được coi là đủ coverage.
 - Retry là call mới với `call_id` mới; không sửa envelope cũ, không "thử lại ngầm".

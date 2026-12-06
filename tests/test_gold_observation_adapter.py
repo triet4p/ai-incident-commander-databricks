@@ -42,6 +42,7 @@ from incident_investigation.timeline_tool import (
     TimelineQueryArgs,
     TimelineReadConfig,
 )
+from incident_investigation.tool_registry import TIMELINE_PAGE_SIZE_CAP
 
 CUTOFF = "2030-04-15T14:20:00Z"
 LATER_CUTOFF = "2030-04-15T14:32:00Z"
@@ -545,3 +546,27 @@ def test_tool_result_has_no_sql_citation_or_label_fields() -> None:
     first_observation = cast(list[dict[str, object]], envelope["evidence"])[0]
     assert "citation" not in first_observation
     assert "sql" not in first_observation
+
+
+def test_page_cap_is_enforced_before_source_io_for_direct_adapter_calls() -> None:
+    adapter = adapter_for(contract_rows())
+    rejected = adapter.read_from_mapping(
+        scope=scope_at(),
+        args_mapping={"page_size": TIMELINE_PAGE_SIZE_CAP + 1},
+        call_id="call-over-cap",
+        created_at_utc=ts(CREATED),
+    )
+    assert rejected.status is ToolStatus.ERROR
+    assert rejected.reason_codes == (ReasonCode.ARGS_INVALID,)
+    assert rejected.error_class == "ARGS_INVALID"
+    assert source_of(adapter).snapshot_calls == 0
+    assert source_of(adapter).fetch_calls == []
+
+    accepted = adapter.read_from_mapping(
+        scope=scope_at(),
+        args_mapping={},
+        call_id="call-default-page",
+        created_at_utc=ts(CREATED),
+    )
+    assert accepted.status is ToolStatus.HIT
+    assert accepted.limits.page_size == TIMELINE_PAGE_SIZE_CAP

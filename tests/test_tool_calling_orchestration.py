@@ -29,12 +29,16 @@ from incident_investigation import (
     ToolDispatcher,
     ToolLoop,
 )
-from incident_investigation.envelope import ReasonCode
+from incident_investigation.envelope import ReasonCode, ToolStatus
 from incident_investigation.retrieval_tool import (
     SearchReadConfig,
     _engine_config_sha256,
 )
 from incident_investigation.runtime_policy import Channel
+from incident_investigation.tool_registry import (
+    TIMELINE_PAGE_SIZE_CAP,
+    timeline_page_hint,
+)
 from synthetic_incidents.retrieval_baseline import RANKING_CONFIG_SHA256
 from synthetic_incidents.retrieval_chunking import ChunkConfig
 from synthetic_incidents.retrieval_snapshot import SnapshotSelector, read_snapshot
@@ -744,3 +748,41 @@ def test_scripted_step_failure_uses_a_fixed_label() -> None:
     assert run.stop is StopStatus.ERROR
     assert run.detail == "STEP_ERROR"
     assert run.reason_codes == ()
+
+
+def test_oversized_page_is_denied_before_source_io_and_can_be_retried() -> None:
+    dispatcher = _dispatcher()
+    before = dispatcher.source_calls
+    model = ScriptedModel(
+        [
+            _propose(
+                ProposedToolCall(
+                    "read_incident_timeline",
+                    {"page_size": TIMELINE_PAGE_SIZE_CAP + 1},
+                    proposal_id="proto.oversized",
+                )
+            ),
+            _propose(
+                ProposedToolCall(
+                    "read_incident_timeline",
+                    {"page_size": 1},
+                    proposal_id="proto.small",
+                )
+            ),
+            _fact_answer,
+        ]
+    )
+    run = ToolLoop(dispatcher=dispatcher, model=model).run("What happened?")
+
+    assert run.stop is StopStatus.COMPLETED
+    assert run.calls == 2
+    assert dispatcher.source_calls == before + 2
+    denied, retried = run.paired_results
+    assert denied.status is ToolStatus.ERROR
+    assert denied.reason_codes == (ReasonCode.ARGS_INVALID.value,)
+    assert denied.envelope["error_class"] == "PAGE_SIZE_OUT_OF_RANGE"
+    assert denied.envelope["limits"] == timeline_page_hint()
+    assert retried.status is ToolStatus.HIT
+    assert retried.citations
+    assert run.answer is not None
+    assert run.citation_check is not None and run.citation_check.passed

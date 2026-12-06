@@ -45,6 +45,7 @@ foreach ($entry in $manifest.files) {
 The `fs ls` result is a manual absence guard: an existing prefix or listing/permission error is a stop, not permission to reuse or overwrite. Compare the Serverless readback with the local manifest before running the pipeline.
 
 Fixture thất bại trước đó từng để 10 Bronze manifest `STARTED` và 211 source record do một lỗi readback timezone; T16 đã sửa lỗi này. Fixture đó sau đó nhận Silver partial/quarantine và Gold dừng; các row cùng quarantine vẫn được bảo toàn, không được replay để ép hoàn tất. Kết quả fixture an toàn mới ở các phần dưới là một batch độc lập, không xóa, sửa hoặc “chữa” batch lỗi cũ.
+```powershell
 $workspaceUser = "YOUR_WORKSPACE_USER"
 $repoFolder = "YOUR_GIT_FOLDER"
 $payload = @{
@@ -65,6 +66,8 @@ $payload = @{
         batch_id = "YOUR_BATCH_ID"
         incident_id = "YOUR_INCIDENT_ID"
         diagnostic_cutoff_utc = "2030-04-15T14:20:00Z"
+        window_start_utc = ""
+        window_end_utc = ""
         manifest_version = "YOUR_NEW_MANIFEST_VERSION"
         project_src_path = "/Workspace/Users/$workspaceUser/$repoFolder/src"
       }
@@ -78,7 +81,16 @@ databricks jobs submit `
   --json $payload
 ```
 
-Thay cutoff mẫu bằng UTC cố định trong incident. Với late-arrival, trước tiên chạy cutoff ban đầu, sau đó dùng cùng batch/manifest với cutoff muộn hơn availability; chỉ Gold được thêm snapshot, còn Bronze/Silver/corpus phải `ALREADY_COMPLETE`. Đọc lại cả cutoff cũ và mới. Trước mọi replay, so rowset theo khóa/count/hash; nếu stage lỗi thì dừng và audit trạng thái bền vững. Chỉ replay sau khi đã xác minh và gỡ nguyên nhân riêng trong fixture do chính phép thử tạo; không retry mù và không thay widget, manifest hay code ref.
+Thay cutoff mẫu bằng UTC cố định trong incident. Với full-run, để hai widget window trống như trên; giữ nguyên batch, incident, cutoff, manifest version, source path, notebook đã đồng bộ và dependency reference cùng một lượt chạy. Xác nhận hoàn tất từ kết quả notebook **và** các lần đọc bền vững dưới đây; trạng thái Jobs thành công khi chưa đọc lại chưa đủ chứng minh pipeline hoàn tất.
+
+S02-T23 records a successful first full run and same-input no-op rerun; the runtime Jobs outputs were independently corroborated in the assigned review. The runtime binding was a matching synced Git-folder snapshot, the `notebooks/pipeline_run` workspace notebook, Serverless environment v3, and `-r <workspace-repo>/requirements.txt`. See [successful full-run evidence](../artifacts/sprint-2/s02-t23/safe-increment.md), [strict-resume evidence](../artifacts/sprint-2/s02-t23/strict-resume.md), and [final synced-workspace verification](../artifacts/sprint-2/s02-t23/final-sync-verify.md). These are historical records, not values to copy to another workspace; the broader task review retained an unresolved resume-criterion limitation.
+
+Để kiểm tra rerun, gửi lại cùng parameters sau lần chạy đầu; xác nhận `status=COMPLETE`, `executed_stages=[]`, và bốn stage `ALREADY_COMPLETE`. So sánh readback với baseline trước chạy: rowset/hash, manifest corpus và hash file không đổi. Cutoff muộn hơn là snapshot Gold incremental riêng, không phải exact rerun; xem §5.
+
+Chi tiết setup và guard end-to-end nằm trong hướng dẫn này; [runbook người học](sprint-2-data-runbook.md) liên kết tới đây thay vì lặp lại cấu hình notebook.
+
+Thay cutoff mẫu bằng UTC cố định trong incident. Với late-arrival, chạy cutoff ban đầu rồi dùng cùng batch/manifest với cutoff muộn hơn availability; chỉ Gold được thêm snapshot, còn Bronze/Silver/corpus phải `ALREADY_COMPLETE`. Đọc lại cả hai cutoff và so rowset theo khóa/count/hash trước rerun. Nếu stage lỗi, dừng để audit trạng thái bền vững; chỉ replay sau khi xác minh và gỡ nguyên nhân riêng trong fixture do chính phép thử tạo, không retry mù hoặc thay widget, manifest hay code ref.
+
 
 Fixture lỗi ở lần thử trước vẫn có 3 nguồn Silver `PARTIAL` và 20 quarantine (10 `MISSING_FOREIGN_REFERENCE`, 4 `OVERLAPPING_DEPENDENCY_INTERVAL`, 6 `OVERLAPPING_SERVICE_INTERVAL`), không có Gold/corpus; parent báo `PipelineStageError: gold stage failed`, không lấy được child traceback. Audit read-only xác nhận Gold guard yêu cầu nguồn liên quan `SILVER_COMPLETE`. Fixture đó không được retry. Fixture an toàn mới dùng đúng sáu service và bốn dependency hiện có, cùng `valid_from_utc`/`source_version`; Silver chấp nhận topology đã chia sẻ và toàn bộ foreign refs, còn các row nghiệp vụ mới hoàn tất không quarantine.
 

@@ -1,0 +1,155 @@
+# Tái tạo điều tra sự cố từ notebook Databricks
+
+> **Trạng thái hiện tại:** T14 chưa đạt kiểm chứng end-to-end vì runtime đã dừng fail-closed trước khi có câu trả lời cuối cùng được kiểm tra citation. Kết quả vượt giới hạn payload phải dừng với `BUDGET_EXHAUSTED` / `PAYLOAD_LIMIT`, không giao một phần và không suy đoán câu trả lời. T15 giữ native retrieval **tắt**; `ONLINE`/`ready` không chứng minh cutoff/as-of. Demo hai ca present/missing, follow-up, mở lại trace và UI evidence chưa được xác minh hoàn tất. Hướng dẫn mô tả code và cách tự làm lại; không thay bằng chứng runtime.
+>
+> Hãy phân biệt **Đã quan sát** (được hồ sơ sanitized xác nhận), **Có trong code** (chưa chứng minh chạy ở runtime), **Hướng dẫn** (cần tự làm lại) và **Chưa xác minh**. Một notebook/job `SUCCESS` tự nó không chứng minh đã gọi model, dùng tool, đọc đúng dữ liệu hay ghi trace.
+
+Tài liệu nối [README](../README.md), [hợp đồng điều tra](agent-investigation-contract.md), [hợp đồng chứng cứ retrieval](retrieval-evidence-contract.md), [hướng dẫn notebook entrypoint](notebook-investigation-entrypoint.md), [kịch bản smoke synthetic](smoke-scenario-preparation.md), [trace an toàn](safe-trace-recording.md) và [runbook Git sync](git-sync-runbook.md). Đây là lớp hướng dẫn thực hành; các tài liệu contract vẫn là nguồn chuẩn cho schema và bất biến.
+
+## 1. Điều kiện, quyền và chi phí — dừng trước khi chạy
+
+Trước khi bật `run_probe`, người phụ trách phải duyệt rõ:
+
+- identity thực thi notebook và quyền đọc đúng nguồn Gold/corpus trong Unity Catalog;
+- model route/provider, secret scope/key **chỉ dưới dạng tên tham chiếu**, egress tới route và quota có sẵn;
+- dữ liệu được phép gửi tới provider, retention/log policy và giới hạn chi phí;
+- snapshot/manifest/cutoff, scope, cửa sổ, validity policy và fingerprint cần pin;
+- trace sink, quyền đọc/ghi, retention, autolog/debug settings và điều kiện export — nếu trace export được yêu cầu.
+
+Secret value không được đặt trong widget, notebook, source, job JSON, log, artifact hay chat. Cấp credential chỉ qua cơ chế secret được duyệt; notebook chỉ nhận `secret_scope` và `secret_key`. Output redaction không thay thế ACL. Không coi `.env` là đường cấp phát mặc định hoặc upload cả file; nếu owner cần chuyển credential đã được duyệt từ local source, chỉ dùng prompt/stdin như mục dưới. Không đổi provider, không dùng proxy/tunnel và không nới egress/quota để vượt guard.
+
+### Provisioning secret cho notebook (chủ sở hữu thao tác; ngoài repo)
+
+Không đọc, ghi lại hoặc gửi secret value cho trợ lý. Chủ sở hữu tự provision qua workspace/terminal đã được duyệt. Dùng một **scope riêng** dành cho ứng dụng, chỉ chứa key đã duyệt; quyền `READ` áp dụng cho mọi key trong scope, không tách theo key. Databricks khuyến nghị scope theo role/application; scope/key names không phải secret value.
+
+```powershell
+databricks secrets create-scope <SCOPE> --profile <PROFILE>
+databricks secrets put-acl <SCOPE> <NOTEBOOK-PRINCIPAL> READ --profile <PROFILE>
+databricks secrets put-secret <SCOPE> <KEY> --profile <PROFILE>
+```
+
+Trên Windows PowerShell, chạy lệnh `put-secret` ở trên; CLI nhận single-line value tại interactive prompt, tách khỏi command line/history. Đây là lựa chọn đơn giản: chỉ nhập trong terminal riêng, không ghi transcript/screen capture. CLI cũng nhận secret qua stdin. Nếu owner cần lấy secret từ local source, parser được duyệt phải chạy trong tiến trình kiểm soát và chuyển chính xác UTF-8 bytes qua stdin; không để value trong argv/history/log/file, không dùng `echo $secret | ...`, không dùng `--string-value`, `--bytes-value` hoặc inline JSON. Không bao giờ upload cả `.env`; local `.env` không phải default learner workflow.
+
+
+Trước khi ghi, xác nhận tên scope/key đích và kiểm tra key mới chưa tồn tại; `put-secret` sẽ **ghi đè** key trùng theo Databricks CLI `put-secret --help`. Nếu key đã tồn tại hoặc scope không chuyên biệt, dừng để owner duyệt thay vì overwrite/nhét vào scope dùng chung. Scope `READ` bao trùm mọi key trong scope; vì vậy dùng scope riêng chỉ chứa key được duyệt và chỉ cấp `READ` cho đúng notebook execution principal đã xác minh. Không suy identity notebook từ CLI profile hay job creator. Nếu không thể đặt và kiểm scope ACL hẹp do quyền/workspace plan, dừng và nhờ workspace owner/admin cấu hình — không mở quyền toàn workspace để unblock.
+
+Xác minh chỉ metadata/tên, không đọc value:
+
+```powershell
+databricks secrets list-scopes --profile <PROFILE>
+databricks secrets list-secrets <SCOPE> --profile <PROFILE>
+databricks secrets get-acl <SCOPE> <NOTEBOOK-PRINCIPAL> --profile <PROFILE>
+```
+
+Notebook dùng đúng hai **widget name** (`secret_scope`, `secret_key`); runtime resolver gọi `dbutils.secrets.get(scope, key)` lúc probe cần credential. Đây là Databricks secret lookup trong notebook runtime, không phải dependency trong Environment, không phải Spark/model-serving environment variable và không phải Model Serving deployment. Redaction không thay ACL. Nếu reference thiếu, notebook phải dừng fail-closed (`SECRET_REF_MISSING`), không dùng key dự phòng/provider khác.
+
+Khi rotate, tạo/thay credential theo quy trình của provider; kiểm tra target key và thực hiện precheck absent cho key mới. `put-secret` overwrite key hiện hữu theo tài liệu CLI; vì vậy rotation cùng key chỉ làm khi owner chủ ý. Cập nhật value qua stdin/prompt, chạy tối đa một probe đã duyệt để xác nhận ref mới hoạt động, sau đó revoke credential cũ ở provider. Nếu ref bị thiếu/không hợp lệ, kỳ vọng fail-closed; không gửi lại credential cũ để “test”. Ghi ngày, scope/key names và kết quả phân loại, không ghi value. Rotation không phải lý do lặp probe vô hạn.
+
+Nguồn chính: [Databricks CLI `secrets` commands](https://docs.databricks.com/aws/en/dev-tools/cli/reference/secrets-commands) (prompt/stdin, `put-secret` overwrite, scope ACL) và [Workspace secret scopes](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes) (scope-wide permissions, ACL và redaction). Scope/ACL write là thao tác người có quyền; tài liệu này không thực hiện hoặc khẳng định đã cấp quyền cho lần chạy mới.
+
+
+Notebook đặt giới hạn vận hành `max_rounds=2`, `max_tool_calls=2`, `max_payload_bytes=65536`, `wall_clock_timeout_s=30`. Đây là hàng rào cho một lần probe, không phải cam kết chi phí/chất lượng và không cho phép retry vô hạn. Trước khi chạy, chủ sở hữu phải duyệt route, quyền, dữ liệu, quota và trần chi phí; khi chạm budget/payload guard thì dừng, kiểm tra kết quả đã lọc và chỉ tiếp tục sau khi cấu hình/điều kiện được duyệt lại.
+
+## 2. Đồng bộ và kiểm snapshot code
+
+Làm theo [Git sync runbook](git-sync-runbook.md) từ repo đã được ủy quyền; không coi SHA trong tài liệu hay artifact cũ là ref hiện tại.
+
+1. Chốt commit SHA đầy đủ được phép chạy. Kiểm tra root repo, branch, `HEAD`, `git status`, remote và quan hệ local với `origin/main`; rà outgoing content để chắc không có `data/`, evaluator riêng, secret hay media.
+2. Chỉ khi clean, không diverged và có quyền push: đồng bộ local → GitHub theo quy trình đã duyệt. Không force/reset/clean/stash hoặc ghi đè trạng thái chưa hiểu.
+3. Cập nhật Databricks Git folder theo branch đã duyệt, không discard workspace changes. Đọc lại trạng thái repo và xác nhận branch + full SHA khớp cả ba nơi.
+4. Xác nhận notebook `notebooks/agent_investigation.py`, `requirements.txt` và `src/incident_investigation/` cùng thuộc snapshot đó; xác nhận notebook được nhận diện dạng Python notebook. Nếu bất kỳ ref, status, file/hash hay quyền nào lệch, dừng.
+
+T13 evidence ghi nhận sync snapshot đã qua đối chiếu; đó là bằng chứng lịch sử cho snapshot khi ấy, không thay preflight của lần chạy mới. Không đẩy thêm thay đổi chỉ để làm cho ba nơi có vẻ khớp.
+
+## 3. Mở notebook sạch và cài dependency
+
+Mở `notebooks/agent_investigation.py` bên trong Git folder đã kiểm tra, dùng session/compute Serverless sạch theo chính sách workspace. Trong Environment → Dependencies, khai báo requirements từ đúng Git folder, ví dụ:
+
+```text
+-r /Workspace/Users/<authorized-user>/<git-folder>/requirements.txt
+```
+
+Apply dependency và khởi động lại Python process/cell theo UI nếu yêu cầu. Không thay placeholder bằng đường dẫn người dùng khác và không chép credential vào Environment. `requirements.txt` của entrypoint là nguồn dependency; Spark và `dbutils` do Databricks runtime cung cấp. T14 đã quan sát một lần cài requirements trong environment Serverless và import thành công `mlflow.pyfunc.ResponsesAgent` cùng `mlflow.types.responses`, nhưng lần chạy đó không qua secret gate và không chứng minh các điều kiện khác của runtime.
+
+Notebook dò `src/` đồng thời với file notebook; `project_src_path` chỉ cần khi autodiscovery không tìm package trong Git folder. Import failure hoặc `PROJECT_SRC_NOT_FOUND` là lý do dừng để kiểm SHA/path, không phải lý do thêm package hay đường dẫn tùy tiện.
+
+## 4. Chọn snapshot và cấu hình notebook
+
+`scope_config_json` rỗng dùng fixture neutral có sẵn trong notebook; đó là cấu hình synthetic để kiểm bootstrap, **không phải snapshot Gold live**. Một lần điều tra live cần truyền scope mapping đã được xác minh, pin tường minh `batch_id`, `manifest_version`, `diagnostic_cutoff_utc`, cửa sổ, fingerprint và các cấu hình retrieval theo contract. Không chọn "latest" và không sửa scope giữa các chiến lược context hoặc follow-up.
+
+Các widget hiện có trong `notebooks/agent_investigation.py`:
+
+| Widget | Mặc định | Cách dùng / ranh giới |
+| --- | --- | --- |
+| `run_probe` | `false` | Công tắc rõ ràng; `false` chỉ kiểm cấu hình và trả `PROBE_NOT_RUN`, không gọi model. Chỉ bật sau khi toàn bộ điều kiện ở §1–3 đạt. |
+| `run_follow_up` | `false` | Chỉ bật cho follow-up cùng phiên sau probe đã chạy; không đổi incident, scope, cutoff hay session. |
+| `context_strategy` | `PRELOADED` | Chọn `PRELOADED` hoặc `ON_DEMAND`; phép so sánh giữ nguyên scope, snapshot, cutoff, cấu hình và budget, chỉ khác thời điểm giao context. |
+| `run_id` | rỗng | ID run được cấp trước khi chạy, không chứa dữ liệu riêng. |
+| `model_adapter_config_id` | rỗng | Tên cấu hình route đã duyệt, không phải credential. |
+| `secret_scope`, `secret_key` | rỗng | Tên tham chiếu Databricks Secret; không bao giờ truyền secret value. |
+| `trace_sink_id` | rỗng | Để trống khi không có sink được duyệt. |
+| `trace_export_approved` | `false` | Assertion vận hành, không tự cấp phép; sink và quyền đã duyệt vẫn bắt buộc. Giữ `false` nếu T17 chưa cho phép export. |
+| `question` | rỗng | Câu hỏi user; rỗng dùng câu neutral synthetic. Câu hỏi là dữ liệu không tin cậy, không thể đổi scope. |
+| `scope_config_json` | rỗng | Mapping scope đã validate; rỗng dùng fixture synthetic, không đại diện dữ liệu live. |
+| `project_src_path` | rỗng | Override tùy chọn tới `src/` trong Git folder khi autodiscovery không tìm được package. |
+
+`native_retrieval` không phải widget bật/tắt ở notebook: scope notebook giữ native off. Không thêm native bằng tay, không coi index readiness là as-of evidence.
+
+## 5. Probe, hai ca và follow-up
+
+Trình tự code đã thiết kế: validate một request user → entrypoint/session → một tool loop → dispatcher chỉ đọc → ghép tool result theo call ID → citation gate → `ResponsesAgentResponse`. `ResponsesAgent` ở đây là giao diện client/agent của MLflow; route model bên dưới là adapter riêng. Nó không tự tạo endpoint, Model Registry, Agent Runtime hay Model Serving deployment.
+
+Để tái tạo:
+
+1. Trước hết chạy local focused tests ở §8. Dùng input synthetic; không lấy nhãn, rubric, ground truth, raw output hay corpus riêng làm model input.
+2. Lập kế hoạch hai ca present/missing trên cùng scope/cutoff/snapshot đã xác minh; phép so sánh runtime này **chưa được chứng minh hoàn tất**. `build_neutral_scenarios()` chỉ dựng fixture synthetic local, không phải dữ liệu live.
+3. So sánh `PRELOADED` và `ON_DEMAND` trên cùng snapshot, scope, cutoff, adapter config và budget; chỉ ghi khác biệt quan sát được. Theo [smoke scenario guide](smoke-scenario-preparation.md), `build_neutral_scenarios()` tạo ca synthetic present/missing, nhưng binding của fixture không chứng minh snapshot live.
+4. Chạy follow-up trong cùng session và scope. Follow-up không được đổi incident/cutoff/snapshot; citation chỉ dùng chứng cứ đã giao và đã verify trong phiên.
+5. Rerun chỉ sau khi cùng snapshot/config được xác nhận và nguyên nhân lỗi đã được xử lý. So sánh các identifier, fingerprint, status/lý do và summary đã lọc; không yêu cầu text trả lời giống từng chữ.
+
+Notebook mặc định chỉ hiển thị summary đã allowlist và kết thúc bằng `dbutils.notebook.exit(...)`. Với Jobs API, đọc `notebook_output.result`; cell `print()` không phải output API. `TERMINATED/SUCCESS` chỉ mô tả trạng thái task, không chứng minh provider response, tool call/result, citation hay answer. Đối chiếu cùng call ID, stop/reason, evidence/citation ID và scope hash từ summary; nếu thiếu/không khớp, dừng và báo gap, không đọc hoặc xuất payload thô.
+
+T14 chưa đạt end-to-end: runtime đã thực hiện đọc Gold trong scope được chọn, nhưng payload guard từ chối giao một kết quả quá lớn trước khi có answer/citation cuối cùng. Không diễn giải một phần HIT thành câu trả lời; dừng, xem mã stop đã lọc và yêu cầu owner review giới hạn trước khi chạy lại. Điều này là trạng thái hiện tại, không phải tuyên bố route thành công hay bằng chứng có answer.
+
+## 6. Xem trace và provenance — chỉ sau T17
+
+Trace projection của code là body-free allowlist; recorder mặc định không có sink và export tắt. Chưa có bằng chứng mở lại trace thật, kiểm quyền/retention hay sentinel trong span/export; không dùng `TraceRecord.to_json()` hoặc trace in-memory từ test làm trace runtime.
+
+Khi T17 đã có bằng chứng và quyền phù hợp, tài liệu phải được cập nhật với thao tác UI/API chính xác đã thực hiện: mở đúng run/trace, lần theo run → turn → call → result → evidence → citation, đối chiếu snapshot/config/cutoff và kiểm destination, retention, reader permissions, export/log. Chỉ chia sẻ metadata/body-free đã allowlist. Nếu không có quyền hoặc trace sink an toàn, giữ capture/export ở trạng thái tắt, ghi nơi dừng và gap quan sát được; không tạo sink để minh họa.
+
+## 7. UI evidence và riêng tư
+
+Trong lần tự thực hiện có UI, capture theo đúng thứ tự xảy ra: Git folder/ref → mở notebook → Environment/dependency → run hoặc output đã lọc → trace đã được phép mở → UI index chỉ khi thật sự dùng. Manifest phải ghi thứ tự và mô tả capture; rà/redact cả pixel lẫn metadata trước khi tham chiếu. Không chụp login/MFA, thông tin identity không cần thiết, credential, private body, evaluator, nhãn hay ground truth. Giữ ảnh/video và manifest local trong vùng `artifacts/` ignored; không commit, upload hay nhúng vào trang public. Link trong hướng dẫn chỉ được thêm tới media thật đã rà, đúng bước; hiện chưa có media T18 nên không có link ảnh/video.
+
+Ảnh UI chỉ chứng minh thao tác màn hình. Nó không thay ref/SHA/hash, notebook output, API/query, trace hay runtime evidence. Nếu không làm được UI step, ghi chính xác điểm dừng và bằng chứng thay thế có thật; không dựng ảnh hoặc tạo endpoint/App chỉ để có hình.
+
+## 8. Kiểm tra tập trung và fixture synthetic
+
+Từ gốc repo, lệnh focused được ghi cho notebook entrypoint:
+
+```powershell
+uv run pytest tests/test_notebook_entrypoint.py tests/test_trace_bridge.py tests/test_usage_observation.py tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py -q
+uv run pytest tests/test_responses_agent.py -q
+```
+
+`tests/test_responses_agent.py` có thể skip nếu MLflow chưa cài; ghi skip đúng như đã quan sát, không suy runtime compatibility từ local test. [Smoke scenario guide](smoke-scenario-preparation.md) có targeted test `uv run pytest tests/test_smoke_scenarios.py -q`; [trace guide](safe-trace-recording.md) liệt kê thêm test trace/session/orchestration. Chạy đúng test concern đang thay đổi; local tests không gọi model, secret, Databricks hoặc trace sink.
+
+Khi tự viết fixture, dùng cấu trúc inline như `tests/_investigation_fixtures.py`: bytes synthetic do test sở hữu, document/version/availability rõ, snapshot hash tính từ bytes đó, scope cố định và native off. Viết fixture cho present, missing, expired/unavailable và lỗi đọc riêng biệt; assert status, provenance, call ID/citation linkage và projection body-free phù hợp. Không đọc `data/`, không dùng case private và không chép body/label/ground truth vào test, docs hoặc artifact. Fixture không chứng minh dữ liệu live hay chất lượng mô hình.
+
+## 9. Phân biệt giao diện và giới hạn hiện tại
+
+- **Notebook `ResponsesAgent`:** giao diện client-callable trong notebook; nó bọc core/adapter đã chọn, không đồng nghĩa model endpoint hay deployment.
+- **Inference route:** adapter model thực hiện inference theo route đã duyệt. Có giao diện `ResponsesAgent` không chứng minh egress/auth/quota/streaming hay tool call thật hoạt động.
+- **Agent Runtime / legacy Model Serving:** là các khái niệm triển khai/dịch vụ khác; task này không tạo, deploy hay xác minh chúng. Không gọi one-time notebook job là model serving.
+- **Native retrieval:** T15 chưa đạt điều kiện as-of và giữ native ngoài context. Không query hay bật native để tạo minh họa.
+- **Trace:** chưa có trace runtime được T17 mở lại; local allowlist/sentinel test không thay thế.
+- **UI:** T14 không dùng UI; T18 media chưa được tạo. Không suy từ tài liệu cũ của retrieval sang ảnh UI cho agent investigation.
+
+## Tài liệu liên quan
+
+- [README](../README.md) — bản đồ tài liệu và trạng thái dự án.
+- [Notebook entrypoint](notebook-investigation-entrypoint.md) — module, widget, response shape, probe và focused tests.
+- [Smoke scenarios](smoke-scenario-preparation.md) — fixture neutral và present/missing/follow-up.
+- [Evidence contract](retrieval-evidence-contract.md) — snapshot, as-of, provenance và retrieval status.
+- [Trace recording](safe-trace-recording.md) — allowlist và export fail-closed.
+- [Git sync runbook](git-sync-runbook.md) — quy trình local → GitHub → Databricks Git folder.

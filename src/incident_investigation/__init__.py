@@ -71,6 +71,7 @@ from .notebook_entrypoint import (
     TraceState,
 )
 from .opencode_go_adapter import OpenCodeGoChatAdapter, UsageObserver
+from .probe_result import PROBE_RESULT_SCHEMA, build_probe_exit_result
 from .responses_agent import (
     MLFLOW_AVAILABLE,
     InvestigationResponsesAgent,
@@ -161,6 +162,7 @@ from .unit_reader import UnitReadArgs, UnitReader
 
 __all__ = [
     "MLFLOW_AVAILABLE",
+    "PROBE_RESULT_SCHEMA",
     "AgentInput",
     "ArgsRejected",
     "ArgumentRule",
@@ -274,6 +276,7 @@ __all__ = [
     "build_context_payloads",
     "build_conversation",
     "build_neutral_scenarios",
+    "build_probe_exit_result",
     "build_trace_record",
     "check_readiness",
     "citation_id_for",

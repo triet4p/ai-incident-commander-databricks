@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,10 +23,12 @@ from incident_investigation import (
     RunBudget,
     StopStatus,
     TraceBridgeConfig,
+    build_probe_exit_result,
     redact_span,
 )
 from incident_investigation.retrieval_tool import SearchReadConfig
 from incident_investigation.safe_trace import ExportPermit, InMemoryTraceSink
+from incident_investigation.tool_loop import ModelStepFailed
 from tests._investigation_fixtures import (
     SENTINEL,
     ScriptedModel,
@@ -216,3 +219,249 @@ def test_responses_agent_class_is_importable_without_a_model_call() -> None:
     assert InvestigationResponsesAgent is not None
     assert SearchReadConfig is not None
     assert InMemoryTraceSink is not None
+
+
+class _NotebookStub:
+    """Capture the exact value the notebook passes to the Jobs API."""
+
+    def __init__(self) -> None:
+        self.result: str | None = None
+
+    def exit(self, value: str) -> None:
+        self.result = value
+
+
+class _DbutilsStub:
+    def __init__(self) -> None:
+        self.notebook = _NotebookStub()
+
+
+def _cell_with(marker: str) -> str:
+    cells = NOTEBOOK.read_text(encoding="utf-8").split("# COMMAND ----------")
+    matches = [cell for cell in cells if marker in cell]
+    assert len(matches) == 1, marker
+    return matches[0]
+
+
+def _guard_snippet() -> str:
+    """Take the guard block verbatim from the notebook, without its setup cell."""
+    lines = NOTEBOOK.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "blocked = None")
+    end = next(
+        i
+        for i, line in enumerate(lines[start:], start)
+        if 'dbutils.notebook.exit(json.dumps({"stop": "BLOCKED"' in line
+    )
+    return "\n".join(lines[start : end + 1])
+
+
+def test_notebook_exit_cell_returns_actual_sanitized_probe_result() -> None:
+    config = _config()
+    entrypoint = _entrypoint(config, ScriptedModel([propose(), cited_answer()]))
+    question = f"{SENTINEL} What can be observed?"
+    turn = entrypoint.ask(question)
+    dbutils = _DbutilsStub()
+
+    exec(  # noqa: S102 - run the notebook's own exit cell against a stub
+        _cell_with("dbutils.notebook.exit(json.dumps(probe_exit"),
+        {
+            "json": json,
+            "build_probe_exit_result": build_probe_exit_result,
+            "entrypoint": entrypoint,
+            "dbutils": dbutils,
+        },
+    )
+
+    assert dbutils.notebook.result is not None
+    payload = json.loads(dbutils.notebook.result)
+    assert payload["schema_version"] == "investigation-probe-result/v1"
+    assert payload["probe_executed"] is True
+    assert payload["stop"]["status"] == "COMPLETED"
+    assert payload["stop"]["detail"] == "COMPLETED"
+    assert payload["provider"]["adapter_config_id"] == config.model_adapter_config_id
+    assert payload["provider"]["steps_completed"] == turn.run.rounds == 2
+    assert payload["provider"]["response_observed"] is True
+    assert payload["tool"]["calls"][0]["call_id"].startswith("call-")
+    assert payload["tool"]["calls"][0]["tool"]["name"] == "read_incident_timeline"
+    call_id = payload["tool"]["calls"][0]["call_id"]
+    result = payload["result"]["by_call_id"][call_id]
+    assert result["status"] == "HIT"
+    assert result["delivered"] is True
+    assert result["gated_in"] is True
+    assert result["envelope_sha256"].startswith("env1_")
+    assert len(result["envelope_sha256"]) > 64
+    summary = entrypoint.summary(turn)
+    assert payload["answer"] == {
+        "published": True,
+        "claim_count": summary.claim_count,
+        "gap_count": summary.gap_count,
+        "citation_passed": summary.citation_passed,
+        "granted_citations": list(summary.granted_citations),
+    }
+    assert payload["trace"]["turn_count"] == 1
+    assert payload["trace"]["state"] == "PROJECTED_ONLY_EXPORT_DISABLED"
+    assert payload["job_success_meaning"] == (
+        "NOTEBOOK_COMPLETED_ONLY_NOT_TOOL_OR_MODEL_PROOF"
+    )
+    for forbidden in (
+        SENTINEL,
+        question,
+        "alert state = FIRING",
+        "Authorization",
+        "Bearer",
+        config.secret_scope,
+        config.secret_key,
+    ):
+        assert forbidden not in dbutils.notebook.result, forbidden
+
+
+def test_notebook_blocked_exit_cell_only_returns_fixed_labels() -> None:
+    snippet = _guard_snippet()
+    for reason in (
+        "MLFLOW_UNAVAILABLE",
+        "SECRET_REF_MISSING",
+        "ADAPTER_CONFIG_MISSING",
+    ):
+        dbutils = _DbutilsStub()
+        exec(  # noqa: S102 - run the notebook's own guard against a stub
+            snippet,
+            {
+                "json": json,
+                "dbutils": dbutils,
+                "MLFLOW_AVAILABLE": reason != "MLFLOW_UNAVAILABLE",
+                "config": SimpleNamespace(
+                    probe_enabled=True,
+                    secret_scope="approved-scope",
+                    secret_key="unset-key"
+                    if reason == "SECRET_REF_MISSING"
+                    else "approved-key",
+                    model_adapter_config_id="adapter-unselected"
+                    if reason == "ADAPTER_CONFIG_MISSING"
+                    else "adapter-demo-01",
+                ),
+            },
+        )
+        assert json.loads(dbutils.notebook.result or "") == {
+            "stop": "BLOCKED",
+            "reason": reason,
+        }
+
+    dbutils = _DbutilsStub()
+    exec(  # noqa: S102 - run the notebook's own guard against a stub
+        snippet,
+        {
+            "json": json,
+            "dbutils": dbutils,
+            "MLFLOW_AVAILABLE": True,
+            "config": SimpleNamespace(probe_enabled=False),
+        },
+    )
+    assert dbutils.notebook.result is None
+
+
+def test_probe_result_without_probe_never_fabricates_tool_or_answer() -> None:
+    entrypoint = _entrypoint(_config(probe_enabled=False), ScriptedModel([]))
+    payload = build_probe_exit_result(
+        entrypoint=entrypoint, trace=entrypoint.project_trace()
+    )
+
+    assert payload["probe_executed"] is False
+    assert payload["stop"]["status"] == "PROBE_NOT_RUN"
+    assert payload["stop"]["detail"] == ""
+    assert payload["provider"]["response_observed"] is False
+    assert payload["provider"]["steps_completed"] == 0
+    assert payload["provider"]["usage"] == {}
+    assert payload["tool"]["calls"] == []
+    assert payload["result"]["by_call_id"] == {}
+    assert payload["answer"] == {
+        "published": False,
+        "claim_count": 0,
+        "gap_count": 0,
+        "citation_passed": False,
+        "granted_citations": [],
+    }
+    assert payload["trace"]["turn_count"] == 0
+
+
+def test_probe_result_reports_provider_failure_without_invented_result() -> None:
+    class FailingModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def next_step(self, request: object) -> object:
+            self.calls += 1
+            raise ModelStepFailed("AUTH_FAILED")
+
+    model = FailingModel()
+    entrypoint = _entrypoint(_config(), model)  # type: ignore[arg-type]
+    entrypoint.ask("What can be observed?")
+    payload = build_probe_exit_result(
+        entrypoint=entrypoint, trace=entrypoint.project_trace()
+    )
+
+    assert model.calls == 1
+    assert payload["stop"]["status"] == "ERROR"
+    assert payload["stop"]["detail"] == "AUTH_FAILED"
+    assert payload["provider"]["steps_completed"] == 0
+    assert payload["provider"]["response_observed"] is False
+    assert payload["tool"]["calls"] == []
+    assert payload["result"]["by_call_id"] == {}
+    assert payload["answer"]["published"] is False
+
+
+def test_probe_result_filters_injected_sensitive_values() -> None:
+    clean = _entrypoint(_config(), ScriptedModel([propose(), cited_answer()]))
+    clean.ask("What can be observed?")
+    trace = clean.project_trace()
+
+    paired = SimpleNamespace(
+        call_id=SENTINEL,
+        protocol_call_id="proto-1",
+        tool_name="read_incident_timeline",
+        round_index=0,
+        status="HIT",
+        reason_codes=(SENTINEL, "TIMEOUT"),
+        envelope_sha256=SENTINEL,
+        evidence_keys=("doc-1",),
+        source_calls=1,
+        payload_bytes=42,
+        gated_in=True,
+    )
+    run = SimpleNamespace(
+        stop=SENTINEL,
+        detail=f"Bearer {SENTINEL}",
+        reason_codes=(SENTINEL, "TIMEOUT"),
+        rounds=1,
+        delivered_call_ids=frozenset(),
+        paired_results=(paired,),
+        answer=None,
+        citation_check=None,
+    )
+    entrypoint = SimpleNamespace(
+        config=SimpleNamespace(
+            run_id=SENTINEL,
+            model_adapter_config_id="opencode-go-" + SENTINEL,
+            scope=SimpleNamespace(scope_sha256=SENTINEL),
+            export_permit=lambda: None,
+        ),
+        session=SimpleNamespace(turns=(SimpleNamespace(index=0, run=run),)),
+        usage={"input_tokens": 7, "secret": SENTINEL, "total_tokens": True},
+    )
+
+    payload = build_probe_exit_result(
+        entrypoint=entrypoint,  # type: ignore[arg-type]
+        trace=trace,
+    )
+    rendered = json.dumps(payload)
+    for forbidden in (SENTINEL, "Bearer", "Authorization", "secret", "GROUND_TRUTH"):
+        assert forbidden not in rendered, forbidden
+    assert payload["run_id"] == ""
+    assert payload["scope_sha256"] == ""
+    assert payload["provider"]["adapter_config_id"] == ""
+    assert payload["provider"]["usage"] == {"input_tokens": 7}
+    assert payload["stop"]["status"] == "UNCLASSIFIED"
+    assert payload["stop"]["detail"] == "UNCLASSIFIED"
+    assert payload["stop"]["reason_codes"] == ["TIMEOUT"]
+    assert payload["tool"]["calls"] == []
+    assert payload["result"]["by_call_id"] == {}
+    assert payload["answer"]["published"] is False

@@ -22,6 +22,7 @@ vòng điều phối thứ hai.
 | [Databricks govern/redact](https://docs.databricks.com/aws/en/mlflow3/genai/tracing/govern-redact) | Lọc sau khi lưu bằng Lakeflow/`ai_mask` không thay thế kiểm soát trước export. | Không coi quyền lọc sau này là giấy phép export raw. |
 | [Databricks secrets](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes.md#read-a-secret) | `dbutils.secrets.get(scope, key)` là đường đọc trong notebook; redaction output không thay ACL. | Notebook chỉ giữ **tên** scope/key; resolver được gọi khi cần, không in giá trị. |
 | [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations) | Compute serverless và quota hữu hạn; egress theo trusted domain. | Probe có trần vòng/call/payload/timeout; không suy egress hay quota từ tài liệu. |
+| [Get the output for a single run](https://docs.databricks.com/api/jobs/v2/get-run-output) | Với notebook task, API trả `notebook_output.result` là giá trị `dbutils.notebook.exit(...)`; `print()` của cell không nằm trong output. | Cell cuối trả projection đã lọc qua `dbutils.notebook.exit`, không coi `SUCCESS` là bằng chứng kết quả. |
 
 Điểm mấu chốt: `ResponsesAgent` là **hợp đồng giữa client và agent**. Nó không
 buộc model phía sau dùng Responses API, không chọn nhà cung cấp và không cần
@@ -115,7 +116,6 @@ bị chặn (`EXPORT_DISABLED`).
 - `export_filtered()` chỉ viết `record.to_json()` cho đúng sink có permit;
 - `sentinel_absent()` kiểm sentinel trên chuỗi đã lọc, không gửi payload đi đâu.
 
-
 **Cấu hình capture:** MLflow 3.18 tự động bọc mọi `predict`/`predict_stream` của
 lớp con `ResponsesAgent` bằng `mlflow.trace` lúc tạo class. Nếu không xử lý, mỗi
 `agent.predict` trong probe T14 sẽ ghi prompt thô vào experiment mặc định, vượt
@@ -129,7 +129,34 @@ processor, không gọi SDK export và không có media trace giả. T17 mới m
 thật nếu có quyền. Attribute/events tùy lạ vẫn là gap; permit không thay việc kiểm
 sink.
 
-## 7. Chạy lại an toàn
+## 7. Kết quả probe qua Jobs API
+
+Endpoint trên trả `notebook_output.result` cho notebook task; `print()` của cell
+không có trong API. Cell cuối của `notebooks/agent_investigation.py` vì vậy gọi
+`dbutils.notebook.exit(json.dumps(probe_exit, sort_keys=True))` với projection do
+`build_probe_exit_result()` dựng từ các turn mà vòng điều phối **đã thực sự chạy**.
+
+Payload `investigation-probe-result/v1` gồm:
+
+- `stop`: trạng thái, detail và mã lý do của turn cuối, hoặc `PROBE_NOT_RUN`;
+  guard trả `BLOCKED` kèm lý do cố định trước khi có turn nào.
+- `provider`: tên config route, số model step hoàn thành và `response_observed`
+  (có step trả kết quả), cộng usage số nếu adapter có trả; **không** suy
+  auth/egress/quota từ `SUCCESS` hay từ số step.
+- `tool.calls` và `result.by_call_id`: call ID runtime, protocol ID, tên tool,
+  vòng, status, mã lý do, hash envelope, số evidence key, byte và cờ
+  `delivered`/`gated_in`, ghép theo cùng call ID; không có body hay snippet.
+- `answer`: có answer được publish hay không, số claim/gap, `citation_passed` và
+  citation ID; **không** có text câu hỏi hay câu trả lời.
+- `trace`: schema/run/scope hash, số turn, dropped field và state projection;
+  không tuyên bố đã export.
+
+Mọi giá trị được lọc lại theo vocabulary/định dạng cố định; giá trị lạ trở thành
+chuỗi rỗng hoặc `UNCLASSIFIED`. Payload này là nơi quan sát kết quả probe có
+xác thực trong tương lai; bản thân thay đổi mã này **không** chạy notebook, gọi
+provider hay ghi workspace.
+
+## 8. Chạy lại an toàn
 
 Từ Git folder đã sync đúng SHA (T13), trong phiên Serverless sạch:
 
@@ -151,7 +178,11 @@ với `detail = PAYLOAD_LIMIT/CALL_LIMIT/ROUND_LIMIT`; lỗi adapter là nhãn c
 không kèm request/header. Không đổi provider, không mở native, không tạo endpoint,
 không retry tự động.
 
-## 8. Tự kiểm local
+Khi chạy bằng Jobs API, đọc `notebook_output.result` rồi parse JSON; nếu rỗng thì
+không có kết quả probe để suy luận. `TERMINATED/SUCCESS` chỉ nói notebook kết
+thúc, không thay thế bằng chứng tool hay model.
+
+## 9. Tự kiểm local
 
 ```powershell
 uv run pytest tests/test_notebook_entrypoint.py tests/test_trace_bridge.py tests/test_usage_observation.py tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py -q
@@ -161,10 +192,13 @@ uv run pytest tests/test_responses_agent.py -q    # bị skip nếu chưa cài m
 Bộ kiểm không mạng, không model, không secret thật: marker/cell/import của
 notebook; config fail-closed; scope lệch; citation/gap; payload nhỏ; role/call/
 result giả; item/event MLflow thật (khi có package); sentinel trước export; usage
-chỉ là số. Để kiểm hợp đồng MLflow thật mà không sửa môi trường dự án, cài package
-vào venv tạm đã được ignore rồi chạy file test với `PYTHONPATH=src` và tracking URI tạm.
+chỉ là số. Bộ kiểm còn thực thi đúng cell exit và cell guard của notebook với
+`dbutils` giả, kiểm payload có call/result/answer/stop thật cùng đường không có
+probe, lỗi provider và dữ liệu độc hại bị lọc. Để kiểm hợp đồng MLflow thật mà
+không sửa môi trường dự án, cài package vào venv tạm đã được ignore rồi chạy file
+test với `PYTHONPATH=src` và tracking URI tạm.
 
-## 9. Giới hạn hiện tại
+## 10. Giới hạn hiện tại
 
 - Chưa có bằng chứng notebook chạy trên compute, egress/tool calling/usage thật,
   secret scope đúng identity hay quota còn; T14/T15/T16/T17 chưa làm.
@@ -174,6 +208,9 @@ vào venv tạm đã được ignore rồi chạy file test với `PYTHONPATH=sr
   snapshot live đã gán cho case công khai.
 - Không có server, registry, UC model version, Agent Runtime hay deploy nào được
   tạo; các thiết kế tham chiếu của Databricks không được trình bày là đã làm.
+- Chưa có lần chạy Jobs API nào trả payload này sau thay đổi mã; khả năng đọc
+  kết quả được kiểm bằng cell notebook thật trong test local, không phải bằng
+  chứng runtime.
 
 ## Tài liệu liên quan
 

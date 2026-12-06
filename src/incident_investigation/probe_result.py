@@ -1,0 +1,227 @@
+"""Build the notebook exit payload exposed by the Databricks Jobs API.
+
+For a notebook task, ``GET /api/2.0/jobs/runs/get-output`` returns the value
+passed to ``dbutils.notebook.exit``; cell ``print()`` output is not available
+through that endpoint.  This module projects the turns that the reviewed loop
+actually ran into one JSON-safe payload: which provider route was configured
+and whether a model step completed, the tool calls and their paired results,
+whether an answer was published, and the stop status.
+
+Every field is re-validated against a closed vocabulary or an identifier/hash
+shape before it enters the payload.  Question text, claim text, evidence
+bodies, headers, secret references/values and evaluation labels are never read
+here.  A terminated ``SUCCESS`` run only means the notebook completed; the
+payload, not the job state, is the evidence about the investigation outcome.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+
+from .envelope import ReasonCode, ToolStatus
+from .notebook_entrypoint import InvestigationEntrypoint
+from .safe_trace import TraceRecord
+from .tool_loop import StopStatus
+
+PROBE_RESULT_SCHEMA = "investigation-probe-result/v1"
+
+_IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}\Z")
+_HASH = re.compile(r"[0-9a-f]{64}\Z")
+_VERSION = re.compile(r"[A-Za-z][A-Za-z0-9._:/-]{0,63}\Z")
+
+_STOPS = frozenset(item.value for item in StopStatus)
+_TOOL_STATUSES = frozenset(item.value for item in ToolStatus)
+_REASONS = frozenset(item.value for item in ReasonCode)
+_USAGE_KEYS = ("input_tokens", "output_tokens", "total_tokens")
+
+# Fixed loop/adapter stop details only. Anything else is reported as
+# UNCLASSIFIED so a provider message, header or secret can never be echoed.
+_DETAILS = frozenset(
+    {
+        "COMPLETED",
+        "CITATION_CHECK_FAILED",
+        "PAYLOAD_LIMIT",
+        "CALL_LIMIT",
+        "ROUND_LIMIT",
+        "TIMEOUT",
+        "MIXED_STEP",
+        "EMPTY_STEP",
+        "MISSING_PROTOCOL_ID",
+        "INVALID_PROTOCOL_ID",
+        "RESERVED_PROTOCOL_ID",
+        "REPEATED_INVALID_CALL",
+        "NATIVE_GUARD",
+        "AUTH_UNAVAILABLE",
+        "AUTH_FAILED",
+        "TRANSPORT_FAILED",
+        "ENTITLEMENT_DENIED",
+        "RATE_LIMITED",
+        "QUOTA_EXHAUSTED",
+        "REQUEST_REJECTED",
+        "UPSTREAM_FAILED",
+        "INVALID_RESPONSE",
+        "OUTPUT_TRUNCATED",
+        "UNPAIRED_TOOL_RESULT",
+        "AMBIGUOUS_CALL_ID",
+        "INVALID_TOOL_SCHEMA",
+        "INVALID_TOOL_CALL",
+        "DUPLICATE_TOOL_CALL_ID",
+        "UNSUPPORTED_TOOL_CALL",
+        "INVALID_TOOL_ARGS",
+        "INVALID_ANSWER",
+        "UNSUPPORTED_CHANNEL",
+    }
+)
+
+
+def _known(value: object, allowed: frozenset[str]) -> str | None:
+    """Return only a string from the closed vocabulary; never echo input."""
+    if isinstance(value, str) and value in allowed:
+        return str(value)
+    return None
+
+
+def _identifier(value: object) -> str:
+    return value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else ""
+
+
+def _hash(value: object) -> str:
+    return value if isinstance(value, str) and _HASH.fullmatch(value) else ""
+
+
+def _version(value: object) -> str:
+    return value if isinstance(value, str) and _VERSION.fullmatch(value) else ""
+
+
+def _count(value: object) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
+
+
+def _items(value: object) -> Sequence[object]:
+    return value if isinstance(value, (tuple, list, frozenset, set)) else ()
+
+
+def _reasons(value: object) -> list[str]:
+    return [
+        code for item in _items(value) if (code := _known(item, _REASONS)) is not None
+    ]
+
+
+def _usage(value: object) -> dict[str, int]:
+    if not isinstance(value, Mapping):
+        return {}
+    counters: dict[str, int] = {}
+    for key in _USAGE_KEYS:
+        raw = value.get(key)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            counters[key] = raw
+    return counters
+
+
+def build_probe_exit_result(
+    *, entrypoint: InvestigationEntrypoint, trace: TraceRecord
+) -> dict[str, object]:
+    """Project observed turns only; never infer a tool, result or answer."""
+    config = entrypoint.config
+    turns = tuple(entrypoint.session.turns)
+    last = turns[-1] if turns else None
+    run = getattr(last, "run", None)
+
+    calls: list[dict[str, object]] = []
+    by_call_id: dict[str, object] = {}
+    for turn in turns:
+        turn_run = getattr(turn, "run", None)
+        delivered = _items(getattr(turn_run, "delivered_call_ids", ()))
+        for paired in _items(getattr(turn_run, "paired_results", ())):
+            call_id = _identifier(getattr(paired, "call_id", ""))
+            if not call_id or call_id in by_call_id:
+                continue
+            evidence_keys = _items(getattr(paired, "evidence_keys", ()))
+            calls.append(
+                {
+                    "call_id": call_id,
+                    "protocol_call_id": _identifier(
+                        getattr(paired, "protocol_call_id", "")
+                    ),
+                    "turn_index": _count(getattr(turn, "index", 0)),
+                    "tool": {
+                        "name": _identifier(getattr(paired, "tool_name", "")),
+                        "round_index": _count(getattr(paired, "round_index", 0)),
+                    },
+                }
+            )
+            by_call_id[call_id] = {
+                "status": _known(getattr(paired, "status", None), _TOOL_STATUSES)
+                or "UNCLASSIFIED",
+                "reason_codes": _reasons(getattr(paired, "reason_codes", ())),
+                "envelope_sha256": _identifier(getattr(paired, "envelope_sha256", "")),
+                "evidence_key_count": len(evidence_keys),
+                "source_calls": _count(getattr(paired, "source_calls", 0)),
+                "payload_bytes": _count(getattr(paired, "payload_bytes", 0)),
+                "delivered": call_id in delivered,
+                "gated_in": getattr(paired, "gated_in", False) is True,
+            }
+
+    raw_stop = getattr(run, "stop", None)
+    stop_value = getattr(raw_stop, "value", raw_stop)
+    steps = sum(_count(getattr(turn.run, "rounds", 0)) for turn in turns)
+    answer = getattr(run, "answer", None)
+    claims_method = getattr(answer, "claims", None)
+    published = answer is not None and callable(claims_method)
+    claims = claims_method() if callable(claims_method) else ()
+    gaps = getattr(answer, "gaps", ())
+    check = getattr(run, "citation_check", None)
+    grants = getattr(check, "grants", {})
+    grant_ids = (
+        sorted(_identifier(key) for key in grants if _identifier(key))
+        if isinstance(grants, Mapping)
+        else []
+    )
+
+    return {
+        "schema_version": PROBE_RESULT_SCHEMA,
+        "result_kind": "ALLOWLISTED_IN_NOTEBOOK_SUMMARY",
+        # A terminated SUCCESS run only says the notebook did not crash.
+        "job_success_meaning": "NOTEBOOK_COMPLETED_ONLY_NOT_TOOL_OR_MODEL_PROOF",
+        "probe_executed": bool(turns),
+        "run_id": _identifier(config.run_id),
+        "scope_sha256": _hash(config.scope.scope_sha256),
+        "stop": {
+            "status": _known(stop_value, _STOPS)
+            or ("PROBE_NOT_RUN" if run is None else "UNCLASSIFIED"),
+            "detail": _known(getattr(run, "detail", ""), _DETAILS)
+            or ("" if run is None else "UNCLASSIFIED"),
+            "reason_codes": _reasons(getattr(run, "reason_codes", ())),
+            "turn_index": _count(getattr(last, "index", 0)),
+        },
+        "provider": {
+            "adapter_config_id": _identifier(config.model_adapter_config_id),
+            # A completed model step, not a claim about auth, egress or quota.
+            "steps_completed": steps,
+            "response_observed": steps > 0,
+            "usage": _usage(getattr(entrypoint, "usage", {})),
+        },
+        "tool": {"calls": calls},
+        "result": {"by_call_id": by_call_id},
+        "answer": {
+            "published": published,
+            "claim_count": len(_items(claims)),
+            "gap_count": len(_items(gaps)),
+            "citation_passed": getattr(check, "passed", False) is True,
+            "granted_citations": grant_ids,
+        },
+        "trace": {
+            "schema_version": _version(getattr(trace, "schema_version", "")),
+            "run_id": _identifier(getattr(trace, "run_id", "")),
+            "turn_count": len(_items(getattr(trace, "turns", ()))),
+            "dropped_field_count": _count(getattr(trace, "dropped_field_count", 0)),
+            "state": (
+                "PROJECTED_ONLY_EXPORT_DISABLED"
+                if config.export_permit() is None
+                else "PROJECTED_ONLY_EXPORT_PERMIT_PRESENT"
+            ),
+        },
+    }

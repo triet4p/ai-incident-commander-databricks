@@ -53,6 +53,7 @@
 
 - Fixed publishing a new incident snapshot to an existing Gold timeline table while preserving conflicts for changed same-cutoff evidence.
 - Prevented MLflow's automatic `ResponsesAgent` tracing from exporting raw prompts when no trace destination is approved; the body-free projection remains the only capture surface on the non-export path.
+- Fixed notebook probe results being invisible to the Jobs API: the notebook now exits with an allowlisted summary of the actual provider step, paired tool calls and results, answer metadata and stop status, without exposing prompts, bodies, secrets or headers; a successful job run is no longer presented as tool-call proof.
 - Fixed Gold timelines to require an incident evidence link for non-incident observations, preventing unrelated same-window data from entering a case while retaining linked cross-batch and late evidence.
 - Fixed the evaluator validator's default rubric path so the documented command uses the local evaluator rubric and current public agent input.
 

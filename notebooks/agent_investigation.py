@@ -19,8 +19,13 @@
 # MAGIC been approved for this project. `trace_export_approved` alone cannot turn on
 # MAGIC export; the prepared bridge still requires a matching approved sink. Live
 # MAGIC egress, quota, tool calling and reopened traces belong to T14/T17.
+# MAGIC Jobs API ``get-run-output`` returns a notebook task's
+# MAGIC ``dbutils.notebook.exit`` value, not cell ``print()`` output. The last
+# MAGIC cell therefore exits with an allowlisted summary of the turns that
+# MAGIC actually ran; a terminated ``SUCCESS`` alone proves only completion.
 
 # COMMAND ----------
+# ruff: noqa: F821 - dbutils/spark are supplied by the Databricks runtime
 
 # Widgets are runtime configuration, not model input. Changing the scope, cutoff
 # or batch creates a *different* investigation identity; changing `question`
@@ -85,6 +90,7 @@ from incident_investigation import (
     SparkTimelineSource,
     ToolDispatcher,
     build_neutral_scenarios,
+    build_probe_exit_result,
 )
 from synthetic_incidents.databricks_retrieval_snapshot import DatabricksSnapshotReader
 
@@ -216,17 +222,11 @@ else:
 
 # Capture only. T17 reopens a written trace separately; this notebook never
 # sends a span or a record to a sink that has not been approved and verified.
-record = agent.project_trace()
-print(
-    json.dumps(
-        {
-            "schema_version": record.schema_version,
-            "run_id": record.run_id,
-            "scope_sha256": record.scope_sha256,
-            "turn_count": len(record.turns),
-            "dropped_field_count": record.dropped_field_count,
-            "trace_state": "PROJECTED_ONLY_EXPORT_DISABLED",
-        },
-        indent=2,
-    )
+# The Jobs API cannot read cell stdout, so return the allowlisted summary as
+# the notebook exit result. SUCCESS alone is not evidence of a tool or model
+# outcome; the projected fields below are the observable probe result.
+probe_exit = build_probe_exit_result(
+    entrypoint=entrypoint,
+    trace=entrypoint.project_trace(),
 )
+dbutils.notebook.exit(json.dumps(probe_exit, sort_keys=True))

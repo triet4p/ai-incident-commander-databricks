@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
@@ -49,9 +49,12 @@ class StopStatus(StrEnum):
 class ModelStepFailed(Exception):
     """A fixed adapter failure label; raw exception text is never propagated."""
 
-    def __init__(self, label: str) -> None:
+    def __init__(self, label: str, *, diagnostic: str = "") -> None:
         super().__init__(label)
         self.label = label
+        # A closed adapter class such as HTTP_400/UNLISTED, never a provider
+        # message, header, body or credential.
+        self.diagnostic = diagnostic
 
 
 @dataclass(frozen=True)
@@ -87,17 +90,31 @@ class ModelRequest:
     tool_schemas: Mapping[str, object]
     budget: RunBudget
     paired_results: tuple[PairedToolResult, ...]
+    # Adapter-owned provider tool-call metadata from earlier steps, keyed by
+    # protocol call id. It is never inferred from untrusted message text.
+    assistant_tool_calls: Mapping[str, Mapping[str, object]] = field(
+        default_factory=dict
+    )
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "assistant_tool_calls", dict(self.assistant_tool_calls)
+        )
 
 
 @dataclass(frozen=True)
 class ModelStepResult:
-    """Proposals or an answer, never fabricated messages or tool results."""
+    """Proposals/answer plus the exact provider tool calls to echo later."""
 
     tool_calls: tuple[ProposedToolCall, ...] = ()
     answer: FinalAnswer | None = None
+    assistant_tool_calls: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "tool_calls", tuple(self.tool_calls))
+        object.__setattr__(
+            self, "assistant_tool_calls", tuple(self.assistant_tool_calls)
+        )
 
 
 class ModelStep(Protocol):
@@ -121,6 +138,9 @@ class RunResult:
     delivered_call_ids: frozenset[str]
     source_calls: int
     elapsed_s: float
+    # Closed adapter diagnostic class, if the adapter supplied one. It never
+    # contains a raw provider message, header or credential.
+    provider_diagnostic: str = ""
 
 
 class ToolLoop:
@@ -146,6 +166,7 @@ class ToolLoop:
         self._paired: list[PairedToolResult] = []
         self._delivered: set[str] = set()
         self._invalid_signatures: set[tuple[str, str, str, str]] = set()
+        self._assistant_calls: dict[str, Mapping[str, object]] = {}
 
     def run(
         self,
@@ -185,6 +206,7 @@ class ToolLoop:
         self._paired = []
         self._delivered = set()
         self._invalid_signatures = set()
+        self._assistant_calls = {}
 
         # Preloaded evidence is still a tool result from a separate runtime
         # call id; it enters the conversation as untrusted data, not policy.
@@ -218,11 +240,17 @@ class ToolLoop:
                 tool_schemas=self._dispatcher.tool_schemas(),
                 budget=self._budget,
                 paired_results=self._prior + tuple(self._paired),
+                assistant_tool_calls=dict(self._assistant_calls),
             )
             try:
                 step = self._model.next_step(request)
             except ModelStepFailed as error:
-                return self._finish(StopStatus.ERROR, (), error.label)
+                return self._finish(
+                    StopStatus.ERROR, (), error.label, diagnostic=error.diagnostic
+                )
+            invalid = self._register_assistant_calls(step)
+            if invalid is not None:
+                return self._finish(StopStatus.ERROR, (), invalid)
             self._rounds += 1
 
             if step.answer is not None:
@@ -273,6 +301,33 @@ class ToolLoop:
 
     def _timed_out(self) -> bool:
         return self._clock() - self._start >= self._budget.wall_clock_timeout_s
+
+    def _register_assistant_calls(self, step: ModelStepResult) -> str | None:
+        """Bind adapter-owned tool-call metadata to this round's proposals.
+
+        A step without metadata stays usable for scripted transports. If
+        metadata is present it must match the proposals one-to-one, so a
+        forged or stale call cannot gain tool authority in the next turn.
+        """
+        calls = tuple(step.assistant_tool_calls)
+        if not calls:
+            return None
+        if step.answer is not None or len(calls) != len(step.tool_calls):
+            return "ASSISTANT_CALL_MISMATCH"
+        ids: set[str] = set()
+        for call in calls:
+            if not isinstance(call, Mapping):
+                return "INVALID_ASSISTANT_TOOL_CALL"
+            call_id = call.get("id")
+            if not isinstance(call_id, str) or not call_id or call_id in ids:
+                return "INVALID_ASSISTANT_TOOL_CALL"
+            if call_id in self._assistant_calls:
+                return "DUPLICATE_TOOL_CALL_ID"
+            ids.add(call_id)
+        if ids != {proposal.proposal_id for proposal in step.tool_calls}:
+            return "ASSISTANT_CALL_MISMATCH"
+        self._assistant_calls.update({str(call["id"]): call for call in calls})
+        return None
 
     def _check_protocol_id(self, protocol_id: str) -> str | None:
         if _PROTOCOL_ID.fullmatch(protocol_id) is None:
@@ -367,6 +422,7 @@ class ToolLoop:
         *,
         answer: FinalAnswer | None = None,
         check: CitationCheck | None = None,
+        diagnostic: str = "",
     ) -> RunResult:
         return RunResult(
             stop=stop,
@@ -380,4 +436,5 @@ class ToolLoop:
             delivered_call_ids=frozenset(self._delivered) | self._prior_delivered,
             source_calls=self._dispatcher.source_calls,
             elapsed_s=max(0.0, self._clock() - self._start),
+            provider_diagnostic=diagnostic,
         )

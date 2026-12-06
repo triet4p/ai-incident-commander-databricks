@@ -14,6 +14,7 @@ import urllib.error
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
@@ -26,6 +27,7 @@ from incident_investigation import (
     Message,
     ModelRequest,
     ModelStepFailed,
+    ProposedToolCall,
     RunBudget,
     ToolDispatcher,
     ToolLoop,
@@ -34,6 +36,7 @@ from incident_investigation import (
 from incident_investigation.envelope import ToolStatus
 from incident_investigation.opencode_go_adapter import (
     DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_MODEL,
     GO_CHAT_COMPLETIONS_URL,
     OpenCodeGoChatAdapter,
     TransportResponse,
@@ -183,6 +186,7 @@ def _request(
     messages: Sequence[Message] = (),
     schemas: Mapping[str, object] | None = None,
     paired: Sequence[object] = (),
+    assistant: Mapping[str, Mapping[str, object]] | None = None,
 ) -> ModelRequest:
     return ModelRequest(
         round_index=0,
@@ -190,10 +194,29 @@ def _request(
         tool_schemas=schemas or {},
         budget=RunBudget(),
         paired_results=tuple(paired),
+        assistant_tool_calls=assistant or {},
     )
 
 
-def test_request_uses_documented_route_model_and_stable_session() -> None:
+def _payload(call: dict[str, object]) -> dict[str, object]:
+    """Return the recorded payload with a narrow, test-only type."""
+    value = call["payload"]
+    if not isinstance(value, dict):
+        raise TypeError("the transport recorded no JSON payload")
+    return cast(dict[str, object], value)
+
+
+def _messages(call: dict[str, object]) -> list[dict[str, object]]:
+    """Return the recorded messages with a narrow, test-only type."""
+    messages = _payload(call).get("messages")
+    if not isinstance(messages, list) or not all(
+        isinstance(item, dict) for item in messages
+    ):
+        raise AssertionError("the transport recorded no protocol messages")
+    return cast(list[dict[str, object]], messages)
+
+
+def test_request_uses_approved_provider_model_and_stable_session() -> None:
     response = _chat_response(content=_answer_json())
     transport = FakeTransport([response, response])
     adapter = _adapter(transport)
@@ -213,7 +236,7 @@ def test_request_uses_documented_route_model_and_stable_session() -> None:
         assert headers["User-Agent"] == "ai-incident-commander/1.0"
         assert headers["Content-Type"] == "application/json"
         payload = call["payload"]
-        assert payload["model"] == "kimi-k3"
+        assert payload["model"] == DEFAULT_MODEL == "hy4-flash"
         assert payload["max_tokens"] == DEFAULT_MAX_OUTPUT_TOKENS
         assert payload["tool_choice"] == "auto"
         assert "stream" not in payload
@@ -236,13 +259,79 @@ def test_runtime_channels_and_protocol_id_are_preserved_in_messages() -> None:
 
     adapter.next_step(request)
 
-    messages = transport.calls[0]["payload"]["messages"]
-    assert [item["role"] for item in messages] == ["system", "user", "tool"]
+    messages = _messages(transport.calls[0])
+    assert [item["role"] for item in messages] == ["system", "user", "user"]
     assert messages[0]["content"] == "trusted instructions"
     assert SENTINEL not in messages[0]["content"]
     assert messages[1]["content"] == SENTINEL
-    assert messages[2]["tool_call_id"] == "call_proto_1"
-    assert messages[2]["content"] == paired.message.content  # type: ignore[attr-defined]
+    assert messages[2]["content"].startswith(
+        "Runtime tool result delivered outside this model exchange"
+    )
+    assert paired.message.content in messages[2]["content"]  # type: ignore[attr-defined]
+    assert all("tool_call_id" not in item for item in messages)
+    assert not any(item["role"] == "assistant" for item in messages)
+
+
+def test_provider_tool_calls_are_echoed_before_matching_tool_results() -> None:
+    paired = _paired()
+    arguments = '{"page_size": 1}'
+    echo = {
+        "call_proto_1": {
+            "id": "call_proto_1",
+            "type": "function",
+            "function": {"name": "read_incident_timeline", "arguments": arguments},
+            "_provider_note": "preserve-extra-metadata",
+        }
+    }
+    transport = FakeTransport([_chat_response(content=_answer_json())])
+    request = _request(
+        messages=(
+            Message(Channel.POLICY, "trusted instructions"),
+            Message(Channel.USER, SENTINEL),
+            paired.message,  # type: ignore[attr-defined]
+        ),
+        paired=(paired,),
+        assistant=echo,
+    )
+
+    _adapter(transport).next_step(request)
+
+    messages = _messages(transport.calls[0])
+    assert [item["role"] for item in messages] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+    ]
+    assert messages[2]["tool_calls"] == [echo["call_proto_1"]]
+    assert messages[2]["content"] == ""
+    assert messages[2]["tool_calls"][0]["function"]["arguments"] == arguments
+    assert SENTINEL not in json.dumps(messages[2])
+    assert messages[3]["tool_call_id"] == "call_proto_1"
+    assert messages[3]["content"] == paired.message.content  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("status", "error_type", "expected"),
+    [
+        (400, "invalid_request_error", "HTTP_400/invalid_request_error"),
+        (400, "UnknownError", "HTTP_400/UNLISTED"),
+        (402, "BadRequestError", "HTTP_402/BadRequestError"),
+        (402, SECRET, "HTTP_402/UNLISTED"),
+    ],
+)
+def test_rejection_diagnostic_is_a_closed_status_error_class(
+    status: int, error_type: str, expected: str
+) -> None:
+    transport = FakeTransport([_http_error(error_type, status=status)])
+
+    with pytest.raises(ModelStepFailed) as raised:
+        _adapter(transport).next_step(_request())
+
+    assert raised.value.label == "REQUEST_REJECTED"
+    assert raised.value.diagnostic == expected
+    assert SECRET not in str(raised.value)
+    assert SECRET not in repr(raised.value.__dict__)
 
 
 def test_tool_calls_keep_protocol_ids_and_parse_arguments() -> None:
@@ -537,10 +626,193 @@ def test_loop_delivers_tool_result_on_the_original_protocol_call_id() -> None:
     expected_citation = next(iter(run.paired_results[0].citations.values()))
     assert run.answer is not None
     assert run.answer.observed[0].citations == (expected_citation,)
-    second_messages = transport.calls[1]["payload"]["messages"]
+    second_messages = _messages(transport.calls[1])
     tool_messages = [item for item in second_messages if item["role"] == "tool"]
     assert len(tool_messages) == 1
     assert tool_messages[0]["tool_call_id"] == "call_loop_1"
     assert expected_citation in tool_messages[0]["content"]
     assert len({call["headers"]["x-opencode-session"] for call in transport.calls}) == 1
     assert all("stream" not in call["payload"] for call in transport.calls)
+    second_payload = _payload(transport.calls[1])
+    assert second_payload["model"] == DEFAULT_MODEL
+    assert set(second_payload) == {
+        "model",
+        "messages",
+        "tools",
+        "tool_choice",
+        "max_tokens",
+    }
+    assert [item["role"] for item in second_messages][-3:] == [
+        "user",
+        "assistant",
+        "tool",
+    ]
+    assistant_messages = [
+        item for item in second_messages if item["role"] == "assistant"
+    ]
+    assert len(assistant_messages) == 1
+    assert assistant_messages[0]["tool_calls"] == [
+        {
+            "id": "call_loop_1",
+            "type": "function",
+            "function": {
+                "name": "read_incident_timeline",
+                "arguments": json.dumps(
+                    {"evidence_types": ["ALERT_EVENT"], "page_size": 1}
+                ),
+            },
+        }
+    ]
+
+
+class _PayloadCitationTransport:
+    """Answer from a citation minted in the payload, like a real second turn."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def post(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        payload: Mapping[str, object],
+        timeout_s: float,
+    ) -> TransportResponse:
+        self.calls.append({"payload": dict(payload), "headers": dict(headers)})
+        match = re.search(r"cit1_[0-9a-f]{64}", canonical_json(payload))
+        assert match is not None, "the delivered evidence did not reach the model"
+        return _chat_response(content=_answer_json(citation=match.group(0)))
+
+
+class _TwoCallTransport(_PayloadCitationTransport):
+    """One round with two provider calls, then an answer from their results."""
+
+    def post(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        payload: Mapping[str, object],
+        timeout_s: float,
+    ) -> TransportResponse:
+        if not self.calls:
+            self.calls.append({"payload": dict(payload), "headers": dict(headers)})
+            return _chat_response(
+                tool_calls=[
+                    {
+                        "id": "call_alpha",
+                        "type": "function",
+                        "function": {
+                            "name": "read_incident_timeline",
+                            "arguments": json.dumps({"page_size": 1}),
+                        },
+                    },
+                    {
+                        "id": "call_beta",
+                        "type": "function",
+                        "function": {
+                            "name": "read_incident_timeline",
+                            "arguments": json.dumps({"page_size": 2}),
+                        },
+                    },
+                ]
+            )
+        return super().post(
+            url=url, headers=headers, payload=payload, timeout_s=timeout_s
+        )
+
+
+def _loop(transport: object, session_id: str) -> ToolLoop:
+    dispatcher = ToolDispatcher(
+        scope=_scope(),
+        timeline_source=FixtureTimelineSource((_gold_row(),)),
+        retrieval_source=FixtureRetrievalSource((), {}),
+        max_tool_calls=3,
+        now=lambda: CREATED,
+    )
+    adapter = OpenCodeGoChatAdapter(
+        credential=_resolve_secret,
+        transport=transport,  # type: ignore[arg-type]
+        session_id=session_id,
+    )
+    return ToolLoop(
+        dispatcher=dispatcher,
+        model=adapter,
+        budget=RunBudget(max_rounds=2, max_tool_calls=3),
+    )
+
+
+def test_multiple_provider_calls_share_one_ordered_assistant_message() -> None:
+    transport = _TwoCallTransport()
+
+    run = _loop(transport, "ses_multi").run("What happened?")
+
+    assert run.stop is StopStatus.COMPLETED
+    assert run.calls == 2
+    messages = _messages(transport.calls[1])
+    assistants = [item for item in messages if item["role"] == "assistant"]
+    assert len(assistants) == 1
+    assert [call["id"] for call in assistants[0]["tool_calls"]] == [
+        "call_alpha",
+        "call_beta",
+    ]
+    assert [call["function"]["arguments"] for call in assistants[0]["tool_calls"]] == [
+        json.dumps({"page_size": 1}),
+        json.dumps({"page_size": 2}),
+    ]
+    tool_messages = [item for item in messages if item["role"] == "tool"]
+    assert [item["tool_call_id"] for item in tool_messages] == [
+        "call_alpha",
+        "call_beta",
+    ]
+    assert [item["role"] for item in messages][-3:] == ["assistant", "tool", "tool"]
+    assert len({item["headers"]["x-opencode-session"] for item in transport.calls}) == 1
+
+
+def test_preloaded_evidence_is_data_without_a_provider_tool_call() -> None:
+    transport = _PayloadCitationTransport()
+
+    run = _loop(transport, "ses_preload").run(
+        "What happened?",
+        preloaded=(
+            ProposedToolCall("read_incident_timeline", {}, proposal_id="pre.timeline"),
+        ),
+    )
+
+    assert run.stop is StopStatus.COMPLETED
+    assert run.rounds == 1
+    messages = _messages(transport.calls[0])
+    assert not any(item["role"] in ("assistant", "tool") for item in messages)
+    assert all("tool_call_id" not in item for item in messages)
+    data = [
+        item
+        for item in messages
+        if item["role"] == "user" and item["content"].startswith("Runtime tool result")
+    ]
+    assert len(data) == 1
+    assert '"status":"HIT"' in data[0]["content"]
+    assert SENTINEL not in json.dumps(messages[0])
+
+
+def test_prior_evidence_in_follow_up_does_not_forge_a_provider_call() -> None:
+    first_transport = LoopTransport()
+    first = _loop(first_transport, "ses_follow").run("What happened?")
+    assert first.stop is StopStatus.COMPLETED
+    prior = first.paired_results[0]
+    citation = next(iter(prior.citations.values()))
+
+    follow_transport = FakeTransport(
+        [_chat_response(content=_answer_json(citation=citation))]
+    )
+    follow = _loop(follow_transport, "ses_follow").run(
+        "What else is supported?",
+        prior_results=(prior,),  # type: ignore[arg-type]
+        prior_delivered_call_ids=frozenset({prior.call_id}),
+    )
+
+    assert follow.stop is StopStatus.COMPLETED
+    messages = _messages(follow_transport.calls[0])
+    assert not any(item["role"] in ("assistant", "tool") for item in messages)
+    assert all("tool_call_id" not in item for item in messages)
+    assert follow.paired_results[0].call_id == prior.call_id

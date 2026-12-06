@@ -34,6 +34,24 @@ _STOPS = frozenset(item.value for item in StopStatus)
 _TOOL_STATUSES = frozenset(item.value for item in ToolStatus)
 _REASONS = frozenset(item.value for item in ReasonCode)
 _USAGE_KEYS = ("input_tokens", "output_tokens", "total_tokens")
+_REJECTION_STATUSES = frozenset({"HTTP_400", "HTTP_402"})
+_REJECTION_ERROR_TYPES = frozenset(
+    {
+        "EntitlementError",
+        "QuotaExceededError",
+        "insufficient_quota",
+        "RateLimitError",
+        "invalid_request_error",
+        "BadRequestError",
+        "InvalidRequestError",
+        "UNLISTED",
+    }
+)
+_REJECTION_CLASSES = frozenset(
+    f"{status}/{error_type}"
+    for status in _REJECTION_STATUSES
+    for error_type in _REJECTION_ERROR_TYPES
+)
 
 # Fixed loop/adapter stop details only. Anything else is reported as
 # UNCLASSIFIED so a provider message, header or secret can never be echoed.
@@ -71,6 +89,8 @@ _DETAILS = frozenset(
         "INVALID_TOOL_ARGS",
         "INVALID_ANSWER",
         "UNSUPPORTED_CHANNEL",
+        "ASSISTANT_CALL_MISMATCH",
+        "INVALID_ASSISTANT_TOOL_CALL",
     }
 )
 
@@ -203,6 +223,11 @@ def build_probe_exit_result(
             "steps_completed": steps,
             "response_observed": steps > 0,
             "usage": _usage(getattr(entrypoint, "usage", {})),
+            # Only a closed adapter class; no raw provider error or header.
+            "rejection_class": _known(
+                getattr(run, "provider_diagnostic", ""), _REJECTION_CLASSES
+            )
+            or "",
         },
         "tool": {"calls": calls},
         "result": {"by_call_id": by_call_id},

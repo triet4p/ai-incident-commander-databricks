@@ -9,7 +9,7 @@ pairing, stop states, budgets and the citation gate.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 
 import pytest
@@ -286,6 +286,74 @@ def test_loop_pairs_multiple_protocol_ids_with_distinct_runtime_call_ids() -> No
     assert [message.call_id for message in delivered_messages] == runtime_ids
     assert run.answer is not None
     assert run.citation_check is not None and run.citation_check.passed
+
+
+def test_assistant_tool_call_metadata_reaches_the_next_model_request() -> None:
+    call: Mapping[str, object] = {
+        "id": "proto.echo",
+        "type": "function",
+        "function": {
+            "name": "read_incident_timeline",
+            "arguments": '{"page_size": 1}',
+        },
+    }
+
+    def answer(request: ModelRequest) -> ModelStepResult:
+        assert request.assistant_tool_calls == {"proto.echo": call}
+        return _fact_answer(request)
+
+    model = ScriptedModel(
+        [
+            lambda _request: ModelStepResult(
+                tool_calls=(
+                    ProposedToolCall(
+                        "read_incident_timeline", {}, proposal_id="proto.echo"
+                    ),
+                ),
+                assistant_tool_calls=(call,),
+            ),
+            answer,
+        ]
+    )
+
+    run = ToolLoop(dispatcher=_dispatcher(), model=model).run("What happened?")
+
+    assert run.stop is StopStatus.COMPLETED
+    assert model.requests[0].assistant_tool_calls == {}
+    assert model.requests[1].assistant_tool_calls == {"proto.echo": call}
+
+
+def test_mismatched_assistant_metadata_stops_before_any_tool_read() -> None:
+    model = ScriptedModel(
+        [
+            lambda _request: ModelStepResult(
+                tool_calls=(
+                    ProposedToolCall(
+                        "read_incident_timeline", {}, proposal_id="proto.one"
+                    ),
+                ),
+                assistant_tool_calls=(
+                    {
+                        "id": "proto.other",
+                        "type": "function",
+                        "function": {
+                            "name": "read_incident_timeline",
+                            "arguments": "{}",
+                        },
+                    },
+                ),
+            )
+        ]
+    )
+    dispatcher = _dispatcher()
+
+    run = ToolLoop(dispatcher=dispatcher, model=model).run("What happened?")
+
+    assert run.stop is StopStatus.ERROR
+    assert run.detail == "ASSISTANT_CALL_MISMATCH"
+    assert run.calls == 0
+    assert dispatcher.source_calls == 0
+    assert len(model.requests) == 1
 
 
 def test_duplicate_protocol_id_is_denied_without_a_second_read() -> None:
@@ -642,6 +710,7 @@ def test_preloaded_results_are_paired_and_entered_as_data() -> None:
     assert run.paired_results[0].protocol_call_id == "pre.timeline"
     assert run.delivered_call_ids == frozenset({run.paired_results[0].call_id})
     assert len(model.requests) == 1
+    assert model.requests[0].assistant_tool_calls == {}
 
 
 def test_protocol_ids_cannot_impersonate_runtime_namespaces() -> None:

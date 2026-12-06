@@ -390,7 +390,7 @@ def test_probe_result_reports_provider_failure_without_invented_result() -> None
 
         def next_step(self, request: object) -> object:
             self.calls += 1
-            raise ModelStepFailed("AUTH_FAILED")
+            raise ModelStepFailed("REQUEST_REJECTED", diagnostic="HTTP_400/UNLISTED")
 
     model = FailingModel()
     entrypoint = _entrypoint(_config(), model)  # type: ignore[arg-type]
@@ -401,9 +401,10 @@ def test_probe_result_reports_provider_failure_without_invented_result() -> None
 
     assert model.calls == 1
     assert payload["stop"]["status"] == "ERROR"
-    assert payload["stop"]["detail"] == "AUTH_FAILED"
+    assert payload["stop"]["detail"] == "REQUEST_REJECTED"
     assert payload["provider"]["steps_completed"] == 0
     assert payload["provider"]["response_observed"] is False
+    assert payload["provider"]["rejection_class"] == "HTTP_400/UNLISTED"
     assert payload["tool"]["calls"] == []
     assert payload["result"]["by_call_id"] == {}
     assert payload["answer"]["published"] is False
@@ -436,6 +437,7 @@ def test_probe_result_filters_injected_sensitive_values() -> None:
         paired_results=(paired,),
         answer=None,
         citation_check=None,
+        provider_diagnostic=f"Bearer {SENTINEL}",
     )
     entrypoint = SimpleNamespace(
         config=SimpleNamespace(
@@ -458,7 +460,7 @@ def test_probe_result_filters_injected_sensitive_values() -> None:
     assert payload["run_id"] == ""
     assert payload["scope_sha256"] == ""
     assert payload["provider"]["adapter_config_id"] == ""
-    assert payload["provider"]["usage"] == {"input_tokens": 7}
+    assert payload["provider"]["rejection_class"] == ""
     assert payload["stop"]["status"] == "UNCLASSIFIED"
     assert payload["stop"]["detail"] == "UNCLASSIFIED"
     assert payload["stop"]["reason_codes"] == ["TIMEOUT"]

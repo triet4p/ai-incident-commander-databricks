@@ -8,8 +8,9 @@ Trang này mô tả đường gọi model đã chọn cho baseline single-agent:
 | --- | --- | --- |
 | [OpenCode Go](https://opencode.ai/docs/console/go/) | Base URL Go là `https://opencode.ai/inference/go`; client cần user agent riêng và session ID ổn định trong `x-opencode-session`; `401` là khóa không hợp lệ, `403` là khóa không được Go phủ; usage có trạng thái `rate-limited`. | Gửi header session, user agent của dự án và ánh xạ lỗi theo mã cố định, không đọc/sao chép exception. |
 | [Harnesses](https://dev.opencode.ai/docs/console/harnesses) | Bảng base URL tách pay-as-you-go và Go; đường Chat Completions là `/openai/v1/chat/completions`; header `x-opencode-session: ses_...` được yêu cầu với Go. | URL đầy đủ là `https://opencode.ai/inference/go/openai/v1/chat/completions`, không phải đường pay-as-you-go. |
-| [Inference API](https://opencode.ai/docs/console/api/inference/) | `Authorization: Bearer <token>`; model mở như `kimi-k3` dùng Chat Completions; phản hồi có `usage` và `opencode.allowance` khi áp dụng. | Dùng `model: "kimi-k3"` trong payload; usage chỉ ghi khi quan sát được ở runtime, không bịa. |
-| [Function calling của OpenAI](https://developers.openai.com/api/docs/guides/function-calling) | Tool có dạng `type: function`, arguments là JSON; result gửi lại ở message `role: tool` với `tool_call_id` của chính call đó. | Giữ nguyên ID giao thức do provider trả; runtime vẫn sinh ID nội bộ riêng. |
+| [Models](https://opencode.ai/docs/console/models.md) và [Go](https://opencode.ai/docs/console/go.md) | Catalog công khai liệt kê `hy4-flash-free` cho đường pay-as-you-go; Go nêu "Hy4 flash" với retention 0 ngày nhưng không nêu ID API. | Giữ đúng ID được duyệt `hy4-flash`; **không** thay âm thầm thành bản `free` hay provider khác. Chưa có bằng chứng runtime cho wire ID này. |
+| [Function calling của OpenAI](https://developers.openai.com/api/docs/guides/function-calling) | Tool có dạng `type: function`, arguments là JSON; sau tool call phải gửi lại cả tool call và output ở lượt hai. | Giữ nguyên ID giao thức do provider trả; runtime vẫn sinh ID nội bộ riêng. |
+| [Tool calling của Kimi](https://platform.kimi.ai/docs/guide/use-kimi-api-to-complete-tool-calls) | Message `assistant` mang `tool_calls` phải đứng ngay trước các message `role: tool`; lệch số lượng hoặc `tool_call_id` làm request sau fail; nên chép nguyên tool call từ API. | Echo metadata tool call của provider, một message assistant cho mọi call cùng bước, ID/arguments giữ nguyên. |
 | [Databricks secrets](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes.md#read-a-secret) | Đọc secret trong notebook bằng `dbutils.secrets.get(scope, key)`; Databricks cố gắng redact giá trị in ra, nhưng redaction không thay quyền truy cập. [Tham chiếu env/Spark](https://docs.databricks.com/aws/en/security/secrets/secrets-spark-conf-env-var.md) dùng cú pháp `{{secrets/<scope>/<key>}}`. | Runtime truyền resolver; adapter không đọc `.env`, không lưu giá trị vào field/log/exception. Scope/key phải do chủ dự án cấp, không tự đoán tên key. |
 | [External models](https://docs.databricks.com/aws/en/machine-learning/foundation-models/external-models/) và [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations) | Có thể cấu hình provider ngoài qua Model Serving, nhưng endpoint có hạn mức riêng; quyền, egress và quota của notebook không suy từ dịch vụ khác. | Đường chọn là gọi trực tiếp provider từ notebook; không tạo endpoint, không coi endpoint cũ của dự án khác là tài nguyên hiện có. |
 
@@ -18,12 +19,14 @@ Kiến trúc App cũ trong repo `ecommerce-agent-databricks` dùng `ResponsesAge
 ## Protocol đã chốt, trạng thái chưa kiểm chứng
 
 - URL: `https://opencode.ai/inference/go/openai/v1/chat/completions`.
-- Model trong payload: `kimi-k3`. Dạng `opencode-go/kimi-k3` chỉ dùng trong cấu hình OpenCode, **không** gửi làm giá trị `model` của API.
+- Model trong payload: `hy4-flash` (ID được duyệt). Dạng `opencode-go/hy4-flash` chỉ dùng trong cấu hình OpenCode, **không** gửi làm giá trị `model` của API. Catalog công khai hiện ghi `hy4-flash-free`; đây là tên của sản phẩm khác, không được thay thế ngầm. Wire ID đúng trên Go cần xác nhận bằng probe được ủy quyền.
 - Header: `Authorization: Bearer <key>`, `Content-Type: application/json`, `x-opencode-session: ses_...`, `User-Agent: ai-incident-commander/1.0`.
 - Một adapter instance dùng cho một phiên điều tra; session ID không đổi qua các vòng và không lấy từ nội dung user hay evidence. Tạo adapter khác cho phiên/incident/cutoff khác.
 - Không bật streaming: payload không có khóa `stream`. Vì vậy không có mảnh tool call/result cần ghép; nếu sau này bật streaming phải kiểm chứng gộp chunk riêng.
 - Tool schema từ registry được chiếu sang JSON Schema của function tool; model không thấy hay cấp thêm tham số, scope, SQL, URL hay quyền ghi.
-- Hỗ trợ tool calling của `kimi-k3` qua Go là giả định protocol cần probe ở T14, không phải điều đã kiểm chứng bởi task này.
+- Ở lượt có tool result, runtime echoes metadata `tool_calls` do chính adapter nhận từ provider: ID, `type`, function name và chuỗi arguments được giữ nguyên. Một message `assistant` đứng trước toàn bộ message `tool` cùng bước; nhiều call giữ đúng thứ tự và ID tương ứng.
+- Chứng cứ nạp trước hoặc tái dùng từ turn trước không có tool call của provider thì đi ở kênh dữ liệu, không bao giờ tự tạo message `assistant`/`tool` hay `tool_call_id`. Budget, payload và session ID không đổi vì bổ sung này.
+- Hỗ trợ tool calling của `hy4-flash` qua Go vẫn là giả định cần probe; fixture chỉ chứng minh hình dạng protocol, không chứng minh provider chấp nhận lượt hai.
 
 ## Ranh giới module
 
@@ -44,11 +47,12 @@ chi phí hay trần chi phí có thể thực thi.
 
 ## Ánh xạ một vòng điều phối
 
-1. Runtime đưa `ModelRequest` gồm message do chính runtime dựng, tool schema và các paired result. Adapter chỉ đọc `channel`, không đoán role từ chữ "system" trong nội dung.
-2. `POLICY` → `role: system`; `USER` → `role: user`; `TOOL` → `role: tool`. Với message tool, `tool_call_id` lấy từ `PairedToolResult.protocol_call_id`, không phải `call_id` nội bộ của dispatcher. Nếu thiếu cặp hoặc cặp mâu thuẫn, dừng `UNPAIRED_TOOL_RESULT` / `AMBIGUOUS_CALL_ID`.
-3. `tool_calls` từ provider → `ProposedToolCall` với `proposal_id` chính là ID giao thức; arguments được parse từ JSON. ID trùng hoặc JSON sai dừng tại adapter; dispatcher vẫn kiểm tên/args/scope trước khi đọc nguồn.
-4. Sau khi runtime thực thi và gửi lại envelope dưới dạng message `TOOL`, vòng sau dùng cùng ID giao thức. Citation gate của runtime mới quyết định answer được công bố.
-5. Khi không có tool call, nội dung assistant phải là JSON có các khóa `observed`, `timeline`, `hypotheses`, `gaps`, `next_reads`; mỗi phần là danh sách `{ "text": ..., "citations": [...] }` và có thể có `scope_sha256`. Adapter chuyển thành `FinalAnswer`; citation sai vẫn bị gate chặn.
+1. Runtime đưa `ModelRequest` gồm message do chính runtime dựng, tool schema, các paired result và metadata tool call do adapter trả ở bước trước. Adapter không đoán role từ chữ "system" trong nội dung.
+2. `POLICY` → `role: system`; `USER` → `role: user`. Một message runtime `TOOL` chỉ thành `role: tool` khi có tool call tương ứng do provider trả; `tool_call_id` lấy từ `PairedToolResult.protocol_call_id`, không phải `call_id` nội bộ. Nếu thiếu cặp hoặc cặp mâu thuẫn, dừng `UNPAIRED_TOOL_RESULT` / `AMBIGUOUS_CALL_ID`.
+3. `tool_calls` từ provider → `ProposedToolCall` với `proposal_id` chính là ID giao thức; arguments được parse từ JSON, còn metadata gốc được giữ để echo. ID trùng hoặc JSON sai dừng tại adapter; dispatcher vẫn kiểm tên/args/scope trước khi đọc nguồn.
+4. Vòng sau: một message `assistant` chứa `tool_calls` gốc đứng ngay trước các message `tool` cùng bước, mỗi tool result có đúng `tool_call_id`. Nhiều call trong cùng bước dùng chung một message assistant theo thứ tự provider; metadata lệch ID dừng `ASSISTANT_CALL_MISMATCH`.
+5. Chứng cứ preloaded/prior không có provider call thì được gửi dưới dạng user-channel data có nhãn cố định, không tạo role/call authority. Citation gate của runtime mới quyết định answer được công bố.
+6. Khi không có tool call, nội dung assistant phải là JSON có các khóa `observed`, `timeline`, `hypotheses`, `gaps`, `next_reads`; mỗi phần là danh sách `{ "text": ..., "citations": [...] }` và có thể có `scope_sha256`. Adapter chuyển thành `FinalAnswer`; citation sai vẫn bị gate chặn.
 
 Ví dụ hình dạng answer synthetic (không có dữ liệu riêng hay nhãn):
 
@@ -79,6 +83,12 @@ Ví dụ hình dạng answer synthetic (không có dữ liệu riêng hay nhãn)
 | Thiếu choice, tool call sai hình dạng, answer không parse được | `INVALID_RESPONSE`, `INVALID_TOOL_CALL`, `INVALID_TOOL_ARGS`, `INVALID_ANSWER` |
 | Nội dung bị cắt do `finish_reason: length` | `OUTPUT_TRUNCATED` |
 
+
+Ngoài nhãn cố định, `RunResult.provider_diagnostic` chỉ mang một lớp đóng
+`HTTP_400|<error.type hoặc UNLISTED>` (hoặc `HTTP_402|...`) để phân biệt từ chối;
+`probe_result` chiếu thành `provider.rejection_class` qua allowlist. Không có
+error message, body, header hay credential nào đi qua trường này.
+
 ## Secret và an toàn dữ liệu
 
 Không có secret nào nằm trong source, docs, fixture hay artifact. Khi chạy thật, runtime truyền một callable trả về key từ tham chiếu đã được cấp, ví dụ resolver bọc `dbutils.secrets.get(scope=<scope đã duyệt>, key=<key đã duyệt>)` hoặc một biến môi trường được platform điền từ `{{secrets/<scope>/<key>}}`. Adapter gọi resolver ngay trước mỗi request, không bao giờ in, repr hay đưa giá trị vào exception; extension/logging của SDK không được bật để ghi request. T02 chỉ quan sát tên một scope, không liệt kê key hay giá trị, nên tài liệu này không đoán tên key.
@@ -90,17 +100,17 @@ Không upload `.env`, không đọc file credentials local và không gửi grou
 Từ gốc repo:
 
 ```powershell
-uv run pytest tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py -q
-uvx ruff check src/incident_investigation/opencode_go_adapter.py src/incident_investigation/__init__.py tests/test_opencode_go_adapter.py --output-format concise
-uvx ruff format --check src/incident_investigation/opencode_go_adapter.py src/incident_investigation/__init__.py tests/test_opencode_go_adapter.py
+uv run pytest tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py tests/test_notebook_entrypoint.py tests/test_usage_observation.py -q
+uvx ruff check src/incident_investigation/opencode_go_adapter.py src/incident_investigation/tool_loop.py src/incident_investigation/probe_result.py tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py tests/test_notebook_entrypoint.py --output-format concise
+uvx ruff format --check src/incident_investigation/opencode_go_adapter.py src/incident_investigation/tool_loop.py src/incident_investigation/probe_result.py tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py tests/test_notebook_entrypoint.py
 ```
 
-Bộ kiểm dùng transport giả và fixture synthetic inline: URL/model/header/session, role và `tool_call_id`, hai tool call có ID riêng, answer theo contract, auth thiếu dừng trước HTTP, lỗi transport/auth/entitlement/quota/HTTP/malformed chỉ trả nhãn cố định, tool trùng ID/args sai, schema đóng của registry và một vòng `ToolLoop` hoàn chỉnh nối tool result tới answer có citation. Không test nào mở mạng, gọi model, đọc secret thật hay ghi workspace.
+Bộ kiểm dùng transport giả và fixture synthetic inline: ID được duyệt/model/session/header, role và `tool_call_id`, message assistant echo đúng ID/arguments của một và nhiều tool call, chứng cứ preloaded/prior ở dạng dữ liệu, answer theo contract, auth thiếu dừng trước HTTP, lỗi transport/auth/entitlement/quota/HTTP/malformed chỉ trả nhãn cố định, rejection class chỉ là lớp đóng, tool trùng ID/args sai, schema đóng của registry và vòng `ToolLoop` hoàn chỉnh. Không test nào mở mạng, gọi model, đọc secret thật hay ghi workspace.
 
 ## Giới hạn hiện tại
 
 - Chưa có bằng chứng notebook Serverless gọi được host này; lựa chọn route không thiết lập egress, quyền, quota hay retention.
-- Chưa kiểm tool calling/ streaming / chi phí của model trên provider; fixture chỉ chứng minh ánh xạ protocol.
+- Chưa kiểm tool calling của `hy4-flash` qua Go, wire ID đúng trên Go, streaming hay chi phí; fixture chỉ chứng minh ánh xạ protocol.
 - Không có endpoint Model Serving nào được tạo, cập nhật hoặc giả định tồn tại; không gọi trace SDK hay export.
 - Không thay đổi scope, trust policy, citation gate hay giao diện `ResponsesAgent` của T12.
 

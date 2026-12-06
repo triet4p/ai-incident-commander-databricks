@@ -39,11 +39,13 @@
 - Added an OpenCode Go Chat Completions model adapter that maps the runtime loop's messages, tool calls, tool results and final answer to the documented gateway protocol, keeps protocol call IDs, resolves credentials through an injected runtime reference without logging them, converts transport/auth/quota failures to fixed labels, and leaves streaming disabled; local protocol tests only, with no live model call.
 - Added a thin notebook entry point and an MLflow `ResponsesAgent` front end that validates caller roles and fields at the boundary, delegates to the single reviewed tool loop, exposes citation/gap metadata without raw payloads, and keeps trace capture local with export disabled.
 - Added bounded token-counter observation to the model adapter for a later honest probe; cost and allowance are not inferred or enforced as a spend ceiling.
+- Added a closed HTTP/status error-class diagnostic in the probe result so a rejected provider turn can be classified without exposing raw error text, bodies, headers or credentials.
 
 ### Changed
 
 - Changed the default data-transform path from CLI/SQL Warehouse commands to Databricks notebooks; the local CLI now generates fixtures, runs tests, and supports legacy read/verification only.
 - Retained the evaluator validator and synthetic tests while moving generated outputs and actual public/private case documents to the ignored project-root `data/` directory.
+- Changed the adapter's default provider model to the approved `hy4-flash` ID without changing the OpenCode Go route or silently substituting a similar catalog entry.
 
 ### Removed
 
@@ -56,6 +58,7 @@
 - Fixed notebook probe results being invisible to the Jobs API: the notebook now exits with an allowlisted summary of the actual provider step, paired tool calls and results, answer metadata and stop status, without exposing prompts, bodies, secrets or headers; a successful job run is no longer presented as tool-call proof.
 - Fixed Gold timelines to require an incident evidence link for non-incident observations, preventing unrelated same-window data from entering a case while retaining linked cross-batch and late evidence.
 - Fixed the evaluator validator's default rubric path so the documented command uses the local evaluator rubric and current public agent input.
+- Fixed the second model turn after a tool result by echoing the provider's assistant tool-call message before its matching tool messages, preserving call IDs and arguments across multiple calls and keeping preloaded or prior evidence as untrusted data.
 
 - Fixed corpus publication on Serverless by reading the flat metadata row returned by `DESCRIBE VOLUME` while retaining the fixed managed-Volume ownership checks.
 

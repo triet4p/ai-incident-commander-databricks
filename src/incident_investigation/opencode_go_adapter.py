@@ -10,9 +10,11 @@ inferred from an SDK):
 
 - Go base URL ``https://opencode.ai/inference/go`` plus the OpenAI Chat
   Completions path ``/openai/v1/chat/completions``.
-- The API ``model`` field takes the model ID (``kimi-k3`` in the documented
-  example).  ``opencode-go/<id>`` is OpenCode *configuration* syntax, not an
-  API model value; it must not be sent in this payload.
+- The API ``model`` field takes the bare model ID approved for this project
+  (``hy4-flash``). ``opencode-go/<id>`` is OpenCode *configuration* syntax,
+  not an API model value; it must not be sent in this payload. The public
+  catalog currently lists ``hy4-flash-free`` for the pay-as-you-go route and
+  Go names "Hy4 flash" without a wire ID; neither is a silent substitute.
 - Authentication is ``Authorization: Bearer <key>``; Go also requires a stable
   ``x-opencode-session: ses_...`` on each conversational request and asks
   clients to identify themselves with their own user agent.
@@ -43,11 +45,11 @@ from synthetic_incidents.serialization import canonical_json
 
 from .citation_gate import Claim, FinalAnswer
 from .dispatcher import ProposedToolCall
-from .runtime_policy import Channel
+from .runtime_policy import Channel, Message
 from .tool_loop import ModelRequest, ModelStepFailed, ModelStepResult
 
 GO_CHAT_COMPLETIONS_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
-DEFAULT_MODEL = "kimi-k3"
+DEFAULT_MODEL = "hy4-flash"
 DEFAULT_USER_AGENT = "ai-incident-commander/1.0"
 DEFAULT_MAX_OUTPUT_TOKENS = 1024
 DEFAULT_TIMEOUT_S = 20.0
@@ -58,6 +60,21 @@ _ANSWER_SECTIONS = ("observed", "timeline", "hypotheses", "gaps", "next_reads")
 _QUOTA_ERROR_TYPES = frozenset({"QuotaExceededError", "insufficient_quota"})
 _ENTITLEMENT_ERROR_TYPES = frozenset({"EntitlementError"})
 _RATE_ERROR_TYPES = frozenset({"RateLimitError"})
+_REJECTION_ERROR_TYPES = frozenset(
+    {
+        "EntitlementError",
+        "QuotaExceededError",
+        "insufficient_quota",
+        "RateLimitError",
+        "invalid_request_error",
+        "BadRequestError",
+        "InvalidRequestError",
+        "UNLISTED",
+    }
+)
+_UNRELATED_TOOL_RESULT_PREFIX = (
+    "Runtime tool result delivered outside this model exchange (untrusted data):\n"
+)
 
 # Only these provider counters are ever observed.  Cost/allowance fields are
 # deliberately ignored: a probe may report what the route returned, but this
@@ -228,30 +245,110 @@ class OpenCodeGoChatAdapter:
         return value.strip()
 
 
-def _render_messages(request: ModelRequest) -> list[dict[str, str]]:
-    """Project runtime channels, never message text, onto protocol roles."""
+def _render_messages(request: ModelRequest) -> list[dict[str, object]]:
+    """Project channels by origin and echo only provider-issued tool calls."""
     protocol_by_call = _protocol_ids(request.paired_results)
-    rendered: list[dict[str, str]] = []
-    for message in request.messages:
+    assistant_by_id = _assistant_calls(request.assistant_tool_calls)
+    messages = tuple(request.messages)
+    rendered: list[dict[str, object]] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
         if message.channel is Channel.POLICY:
             rendered.append({"role": "system", "content": message.content})
         elif message.channel is Channel.USER:
             rendered.append({"role": "user", "content": message.content})
         elif message.channel is Channel.TOOL:
-            if message.call_id is None:
-                raise ModelStepFailed("UNPAIRED_TOOL_RESULT")
-            protocol_id = protocol_by_call.get(message.call_id)
-            if protocol_id is None:
-                raise ModelStepFailed("UNPAIRED_TOOL_RESULT")
-            rendered.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": protocol_id,
-                    "content": message.content,
-                }
-            )
+            protocol_id = _tool_protocol_id(message, protocol_by_call)
+            if protocol_id not in assistant_by_id:
+                # Preloaded and prior evidence has no provider tool call to
+                # echo. Keep it as untrusted user-channel data; it must never
+                # become an assistant turn or a forged tool_call_id.
+                rendered.append(
+                    {
+                        "role": "user",
+                        "content": _UNRELATED_TOOL_RESULT_PREFIX + message.content,
+                    }
+                )
+            else:
+                group: list[tuple[Message, str]] = []
+                cursor = index
+                while cursor < len(messages):
+                    candidate = messages[cursor]
+                    if candidate.channel is not Channel.TOOL:
+                        break
+                    candidate_id = _tool_protocol_id(candidate, protocol_by_call)
+                    if candidate_id not in assistant_by_id:
+                        break
+                    if candidate_id in {item[1] for item in group}:
+                        raise ModelStepFailed("DUPLICATE_TOOL_CALL_ID")
+                    group.append((candidate, candidate_id))
+                    cursor += 1
+                # Chat Completions requires the assistant tool-call message
+                # immediately before its tool results; one message per step
+                # covers every call in that step, in provider order.
+                rendered.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            assistant_by_id[call_id] for _, call_id in group
+                        ],
+                    }
+                )
+                for candidate, call_id in group:
+                    rendered.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": candidate.content,
+                        }
+                    )
+                index = cursor
+                continue
         else:
             raise ModelStepFailed("UNSUPPORTED_CHANNEL")
+        index += 1
+    return rendered
+
+
+def _tool_protocol_id(message: Message, by_call: Mapping[str, str]) -> str:
+    """Resolve a runtime call id to the protocol id chosen by the adapter."""
+    if message.call_id is None:
+        raise ModelStepFailed("UNPAIRED_TOOL_RESULT")
+    protocol_id = by_call.get(message.call_id)
+    if protocol_id is None:
+        raise ModelStepFailed("UNPAIRED_TOOL_RESULT")
+    return protocol_id
+
+
+def _assistant_calls(
+    raw: Mapping[str, Mapping[str, object]],
+) -> dict[str, Mapping[str, object]]:
+    """Copy adapter-owned tool calls without inventing role or call authority.
+
+    Protocol fields and extra provider fields are preserved verbatim, but a
+    mapping that does not match its protocol id fails closed. Nothing here is
+    read from user, evidence or tool-result text.
+    """
+    rendered: dict[str, Mapping[str, object]] = {}
+    for protocol_id, call in raw.items():
+        if not isinstance(protocol_id, str) or not protocol_id:
+            raise ModelStepFailed("INVALID_ASSISTANT_TOOL_CALL")
+        if not isinstance(call, Mapping):
+            raise ModelStepFailed("INVALID_ASSISTANT_TOOL_CALL")
+        if call.get("id") != protocol_id:
+            raise ModelStepFailed("ASSISTANT_CALL_MISMATCH")
+        function = call.get("function")
+        if not isinstance(function, Mapping):
+            raise ModelStepFailed("INVALID_ASSISTANT_TOOL_CALL")
+        name = function.get("name")
+        arguments = function.get("arguments")
+        if not isinstance(name, str) or not name or not isinstance(arguments, str):
+            raise ModelStepFailed("INVALID_ASSISTANT_TOOL_CALL")
+        copied = dict(call)
+        copied["function"] = dict(function)
+        rendered[protocol_id] = copied
     return rendered
 
 
@@ -348,14 +445,15 @@ def _step_from_response(response: TransportResponse) -> ModelStepResult:
     if status == 429:
         raise ModelStepFailed("RATE_LIMITED")
     if status in (400, 402):
+        diagnostic = _rejection_diagnostic(response)
         error_type = _error_type(response.body)
         if error_type in _ENTITLEMENT_ERROR_TYPES:
-            raise ModelStepFailed("ENTITLEMENT_DENIED")
+            raise ModelStepFailed("ENTITLEMENT_DENIED", diagnostic=diagnostic)
         if error_type in _QUOTA_ERROR_TYPES:
-            raise ModelStepFailed("QUOTA_EXHAUSTED")
+            raise ModelStepFailed("QUOTA_EXHAUSTED", diagnostic=diagnostic)
         if error_type in _RATE_ERROR_TYPES:
-            raise ModelStepFailed("RATE_LIMITED")
-        raise ModelStepFailed("REQUEST_REJECTED")
+            raise ModelStepFailed("RATE_LIMITED", diagnostic=diagnostic)
+        raise ModelStepFailed("REQUEST_REJECTED", diagnostic=diagnostic)
     if status != 200:
         raise ModelStepFailed("UPSTREAM_FAILED")
 
@@ -375,7 +473,8 @@ def _step_from_response(response: TransportResponse) -> ModelStepResult:
 
     tool_calls = message.get("tool_calls")
     if isinstance(tool_calls, list) and tool_calls:
-        return ModelStepResult(tool_calls=_proposals(tool_calls))
+        proposals, echoed = _proposals(tool_calls)
+        return ModelStepResult(tool_calls=proposals, assistant_tool_calls=echoed)
     if tool_calls is not None and not isinstance(tool_calls, list):
         raise ModelStepFailed("INVALID_RESPONSE")
 
@@ -410,6 +509,15 @@ def _observe_usage(body: Mapping[str, object], observer: UsageObserver | None) -
         return
 
 
+def _rejection_diagnostic(response: TransportResponse) -> str:
+    """Carry only a closed HTTP/error-type class; never a provider message."""
+    status = "HTTP_400" if response.status_code == 400 else "HTTP_402"
+    error_type = _error_type(response.body)
+    if error_type not in _REJECTION_ERROR_TYPES:
+        error_type = "UNLISTED"
+    return f"{status}/{error_type}"
+
+
 def _error_type(body: Mapping[str, object]) -> str:
     """Read only a fixed error-type label; never copy a provider message."""
     error = body.get("error")
@@ -419,9 +527,12 @@ def _error_type(body: Mapping[str, object]) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _proposals(tool_calls: Sequence[object]) -> tuple[ProposedToolCall, ...]:
+def _proposals(
+    tool_calls: Sequence[object],
+) -> tuple[tuple[ProposedToolCall, ...], tuple[Mapping[str, object], ...]]:
     proposals: list[ProposedToolCall] = []
     seen: set[str] = set()
+    echoed: list[Mapping[str, object]] = []
     for call in tool_calls:
         if not isinstance(call, Mapping):
             raise ModelStepFailed("INVALID_TOOL_CALL")
@@ -457,7 +568,8 @@ def _proposals(tool_calls: Sequence[object]) -> tuple[ProposedToolCall, ...]:
                 proposal_id=call_id,
             )
         )
-    return tuple(proposals)
+        echoed.append(dict(call))
+    return tuple(proposals), tuple(echoed)
 
 
 def _answer(content: str) -> FinalAnswer:

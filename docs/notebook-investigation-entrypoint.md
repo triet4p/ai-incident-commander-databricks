@@ -85,11 +85,21 @@ dù route có trả. Đây đã được xử lý **không làm đổi `ModelSte
   có thể mang `failed_exchange` riêng trong probe: lớp đóng `LENGTH` cùng các số
   token allowlist có sẵn. Nó không tăng `steps_completed` hay ghi đè usage của
   exchange hoàn tất; response text và trường usage khác không được lưu.
+
 - `NotebookConfig`/trace dùng usage của exchange hoàn tất khi có; nếu không có
   thì `usage = {}`. Bộ đếm cho exchange thất bại chỉ nằm trong bản ghi riêng này.
 - `cost`, `opencode.allowance` không được ghi vào trace, không suy ra chi phí và
   **không** dùng làm trần chi phí có thể thực thi. Ngân sách vòng/call/payload/
   timeout là hàng rào vận hành; trần chi phí phải được chủ dự án duyệt riêng.
+
+Request model không gửi trần `max_tokens` do ứng dụng tự chọn. Giới hạn output
+và rate limit của provider/model vẫn tồn tại; adapter tiếp tục giới hạn kích
+thước response và HTTP timeout, còn loop giữ nguyên các budget iteration, call,
+payload và wall-clock do runtime cấu hình. Nếu provider trả `finish_reason:
+length`, adapter vẫn phát sinh `OUTPUT_TRUNCATED` đã sanitize và chỉ ghi usage
+allowlist của exchange thất bại. Lượt tiếp diễn trước đó báo `LENGTH` cùng 1.024
+completion token, trùng với trần ứng dụng cũ nhưng không chứng minh đây là
+nguyên nhân duy nhất hay token reasoning đã được dùng.
 
 Vì vậy T14 có thể ghi số đã quan sát riêng theo kết quả exchange mà không tuyên
 bố đã kiểm soát spend.

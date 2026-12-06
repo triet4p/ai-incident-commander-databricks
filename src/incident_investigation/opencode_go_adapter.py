@@ -56,7 +56,6 @@ from .tool_loop import (
 GO_CHAT_COMPLETIONS_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 DEFAULT_MODEL = "hy4-flash"
 DEFAULT_USER_AGENT = "ai-incident-commander/1.0"
-DEFAULT_MAX_OUTPUT_TOKENS = 1024
 DEFAULT_TIMEOUT_S = 20.0
 MAX_RESPONSE_BYTES = 1_048_576
 SESSION_ID_PATTERN = re.compile(r"ses_[A-Za-z0-9_-]{1,127}\Z")
@@ -186,7 +185,6 @@ class OpenCodeGoChatAdapter:
     usage_observer: UsageObserver | None = field(
         default=None, repr=False, compare=False
     )
-    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     timeout_s: float = DEFAULT_TIMEOUT_S
     user_agent: str = DEFAULT_USER_AGENT
 
@@ -198,8 +196,6 @@ class OpenCodeGoChatAdapter:
             or SESSION_ID_PATTERN.fullmatch(self.session_id) is None
         ):
             raise ValueError("session id must match ses_<stable-id>")
-        if self.max_output_tokens < 1:
-            raise ValueError("max_output_tokens must be positive")
         if self.timeout_s <= 0:
             raise ValueError("timeout must be positive")
 
@@ -217,7 +213,6 @@ class OpenCodeGoChatAdapter:
             "messages": _render_messages(request),
             "tools": _function_tools(request.tool_schemas),
             "tool_choice": "auto",
-            "max_tokens": self.max_output_tokens,
         }
         try:
             response = self.transport.post(

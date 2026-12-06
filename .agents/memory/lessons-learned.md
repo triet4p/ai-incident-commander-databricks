@@ -124,3 +124,10 @@
 **Root cause:** The schema allowed up to 100 rows per call while the run-level payload fence was fixed at 65,536 bytes; delivery volume was only measured after the read, so a legitimate large page could exhaust the fence.
 **Fix / workaround:** Keep the fence unchanged, cap `page_size` at the runtime-owned default of 50 in the schema, dispatcher and adapter before every read (including cursor continuations), return `PAGE_SIZE_OUT_OF_RANGE` with closed limits feedback, and reject an unusually large delivered body whole as `PAGE_RESULT_TOO_LARGE` without rows, cursor or citations.
 **Watch out for:** Any tool that serializes variable-length evidence into a bounded context must enforce its per-call row ceiling before I/O and still check the final body; clamping rows silently breaks counts, cursor semantics and per-envelope citations.
+
+## [2026-12-06] Continuation reported 1,024 completion tokens
+
+**Symptom:** A failed live continuation reported `finish_reason_class=LENGTH` with 1,024 completion tokens, so no answer was observed.
+**Root cause:** The adapter's request explicitly contained `max_tokens: 1024`, imposing an application-side generation ceiling. The live observation does not prove this was the only cause of truncation; reasoning-token use could have contributed but was not observed or proven.
+**Fix / workaround:** Remove the adapter's `max_tokens` field rather than substituting another app-selected output cap. Preserve provider/model limits and rate limits, the 1 MiB response-byte ceiling, HTTP timeout, and runtime-configured loop safety budgets; keep `OUTPUT_TRUNCATED` and its sanitized failed-usage record.
+**Watch out for:** A reported 1,024 completion-token count matches the former client cap but does not prove hidden reasoning usage or guarantee a later live request will finish. Omission removes only the application cap; it does not remove inherent provider constraints.

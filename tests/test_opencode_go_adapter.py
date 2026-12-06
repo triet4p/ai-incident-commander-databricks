@@ -35,7 +35,6 @@ from incident_investigation import (
 )
 from incident_investigation.envelope import ToolStatus
 from incident_investigation.opencode_go_adapter import (
-    DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_MODEL,
     GO_CHAT_COMPLETIONS_URL,
     OpenCodeGoChatAdapter,
@@ -237,7 +236,7 @@ def test_request_uses_approved_provider_model_and_stable_session() -> None:
         assert headers["Content-Type"] == "application/json"
         payload = call["payload"]
         assert payload["model"] == DEFAULT_MODEL == "hy4-flash"
-        assert payload["max_tokens"] == DEFAULT_MAX_OUTPUT_TOKENS
+        assert "max_tokens" not in payload
         assert payload["tool_choice"] == "auto"
         assert "stream" not in payload
         assert call["timeout_s"] <= RunBudget().wall_clock_timeout_s
@@ -431,6 +430,7 @@ def test_errors_become_fixed_labels_without_provider_text(
     assert raised.value.label == label
     assert SECRET not in str(raised.value)
     assert SECRET not in repr(raised.value)
+    assert "max_tokens" not in _payload(transport.calls[0])
 
 
 @pytest.mark.parametrize(
@@ -640,7 +640,6 @@ def test_loop_delivers_tool_result_on_the_original_protocol_call_id() -> None:
         "messages",
         "tools",
         "tool_choice",
-        "max_tokens",
     }
     assert [item["role"] for item in second_messages][-3:] == [
         "user",

@@ -9,6 +9,9 @@ Trang này mô tả đường gọi model đã chọn cho baseline single-agent:
 | [OpenCode Go](https://opencode.ai/docs/console/go/) | Base URL Go là `https://opencode.ai/inference/go`; client cần user agent riêng và session ID ổn định trong `x-opencode-session`; `401` là khóa không hợp lệ, `403` là khóa không được Go phủ; usage có trạng thái `rate-limited`. | Gửi header session, user agent của dự án và ánh xạ lỗi theo mã cố định, không đọc/sao chép exception. |
 | [Harnesses](https://dev.opencode.ai/docs/console/harnesses) | Bảng base URL tách pay-as-you-go và Go; đường Chat Completions là `/openai/v1/chat/completions`; header `x-opencode-session: ses_...` được yêu cầu với Go. | URL đầy đủ là `https://opencode.ai/inference/go/openai/v1/chat/completions`, không phải đường pay-as-you-go. |
 | [Models](https://opencode.ai/docs/console/models.md) và [Go](https://opencode.ai/docs/console/go.md) | Catalog công khai liệt kê `hy4-flash-free` cho đường pay-as-you-go; Go nêu "Hy4 flash" với retention 0 ngày nhưng không nêu ID API. | Giữ đúng ID được duyệt `hy4-flash`; **không** thay âm thầm thành bản `free` hay provider khác. Chưa có bằng chứng runtime cho wire ID này. |
+| [OpenAI Chat Completions API](https://developers.openai.com/api/reference/resources/chat) | `max_tokens` là tùy chọn; `max_completion_tokens` cũng tùy chọn và giới hạn cả token hiển thị lẫn token reasoning. `max_tokens` cũ đã bị deprecated và không tương thích với model o-series. | Hợp đồng Chat Completions cho phép client bỏ trần này. Trần do client đặt có thể hạn chế cả reasoning; chưa xác nhận model Go đã chọn có dùng reasoning, nên đây là căn cứ thiết kế chứ không phải chẩn đoán. |
+| [Tham chiếu Foundation Model APIs của Databricks](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/api-reference) | Tài liệu API của dịch vụ Foundation Model riêng của Databricks mô tả `max_tokens` là tùy chọn, `null` là không đặt giới hạn theo yêu cầu. Đây không phải endpoint Go được adapter gọi. | Đối chiếu riêng để phân biệt trần request với giới hạn vốn có của model; không suy rộng hành vi endpoint Databricks sang OpenCode Go. |
+| [Giới hạn Foundation Model APIs của Databricks](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/limits) | Với dịch vụ Foundation Model của Databricks, tài liệu nêu mức reservation mặc định khi bỏ `max_tokens`, đối soát usage sau khi sinh, cùng giới hạn output và rate limit riêng theo model. Đây không phải route của adapter. | Nêu rõ trần ứng dụng khác provider/model ceilings và service-side quota; các giới hạn của Go route không được suy ra từ tài liệu này. |
 | [Function calling của OpenAI](https://developers.openai.com/api/docs/guides/function-calling) | Tool có dạng `type: function`, arguments là JSON; sau tool call phải gửi lại cả tool call và output ở lượt hai. | Giữ nguyên ID giao thức do provider trả; runtime vẫn sinh ID nội bộ riêng. |
 | [Tool calling của Kimi](https://platform.kimi.ai/docs/guide/use-kimi-api-to-complete-tool-calls) | Message `assistant` mang `tool_calls` phải đứng ngay trước các message `role: tool`; lệch số lượng hoặc `tool_call_id` làm request sau fail; nên chép nguyên tool call từ API. | Echo metadata tool call của provider, một message assistant cho mọi call cùng bước, ID/arguments giữ nguyên. |
 | [Databricks secrets](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes.md#read-a-secret) | Đọc secret trong notebook bằng `dbutils.secrets.get(scope, key)`; Databricks cố gắng redact giá trị in ra, nhưng redaction không thay quyền truy cập. [Tham chiếu env/Spark](https://docs.databricks.com/aws/en/security/secrets/secrets-spark-conf-env-var.md) dùng cú pháp `{{secrets/<scope>/<key>}}`. | Runtime truyền resolver; adapter không đọc `.env`, không lưu giá trị vào field/log/exception. Scope/key phải do chủ dự án cấp, không tự đoán tên key. |
@@ -43,13 +46,25 @@ Adapter có thể nhận `usage_observer` tùy chọn do runtime truyền. Chỉ
 số nằm trong allowlist T10; observer này chỉ chạy khi một model step hoàn tất,
 và lỗi observer không làm đổi kết quả model.
 
-Nếu response kết thúc với `finish_reason: length`, adapter vẫn dừng bằng nhãn
-cố định `OUTPUT_TRUNCATED`. Probe giữ riêng một bản ghi `failed_exchange` chỉ
-gồm lớp đóng `LENGTH` và các bộ đếm token allowlist có trong response đó. Bản
-ghi này không tăng `steps_completed`, không ghi đè `provider.usage` của các
-exchange hoàn tất, và không giữ nội dung response hay trường usage khác. Không
-tăng giới hạn output dựa trên nhãn này; đây là chẩn đoán, không phải retry hay
-thay đổi budget.
+Nếu response kết thúc với `finish_reason: length`, adapter vẫn dừng bằng nhãn cố
+định `OUTPUT_TRUNCATED`. Probe giữ một bản ghi `failed_exchange` riêng, chỉ gồm
+lớp đóng `LENGTH` và các bộ đếm token allowlist có trong response đó. Bản ghi
+này không tăng `steps_completed`, không ghi đè usage của exchange hoàn tất và
+không lưu nội dung response hay trường usage khác.
+
+Request bỏ hẳn `max_tokens`: adapter không đặt trần sinh output do ứng dụng tự
+chọn cho mỗi lần gọi. Tài liệu Chat Completions chính thức mô tả trường này là
+tùy chọn; giới hạn output và rate limit vốn có của provider/model vẫn tồn tại
+và không được gỡ bỏ bởi thay đổi này. Các ghi chú về reservation của Databricks
+ở bảng trên áp dụng cho dịch vụ Foundation Model riêng của họ, không phải Go
+gateway mà adapter gọi.
+
+Giới hạn byte của response, HTTP timeout và budget iteration/call/payload do
+runtime cấu hình vẫn giữ nguyên. Một lượt tiếp diễn thất bại trước đây báo
+`LENGTH` với 1.024 completion token, trùng mức trần `max_tokens: 1024` mà adapter
+từng gửi. Quan sát này là lý do để bỏ trần ứng dụng, nhưng không chứng minh
+nguyên nhân chính xác của lần cắt đó hay việc model đã dùng token reasoning.
+Thay đổi request không có nghĩa lần gọi live tiếp theo chắc chắn thành công.
 
 ## Ánh xạ một vòng điều phối
 

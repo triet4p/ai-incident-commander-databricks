@@ -296,8 +296,10 @@ def test_serialized_record_has_only_allowlisted_fields() -> None:
         "context_strategy",
         "max_rounds",
         "max_tool_calls",
+        "max_session_tool_calls",
         "max_payload_bytes",
         "wall_clock_timeout_s",
+        "model_request_timeout_s",
         "model_adapter_config_id",
     }
     assert set(value["usage"]) == {"rows", "bytes", "input_tokens"}  # type: ignore[arg-type]

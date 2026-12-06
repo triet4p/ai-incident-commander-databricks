@@ -462,11 +462,23 @@ def _config(
     out.required("max_rounds", budget.max_rounds, _nonneg_int, "BUDGET_INVALID")
     out.required("max_tool_calls", budget.max_tool_calls, _nonneg_int, "BUDGET_INVALID")
     out.required(
+        "max_session_tool_calls",
+        budget.max_session_tool_calls,
+        _nonneg_int,
+        "BUDGET_INVALID",
+    )
+    out.required(
         "max_payload_bytes", budget.max_payload_bytes, _nonneg_int, "BUDGET_INVALID"
     )
     out.required(
         "wall_clock_timeout_s",
         budget.wall_clock_timeout_s,
+        _nonneg_float,
+        "BUDGET_INVALID",
+    )
+    out.required(
+        "model_request_timeout_s",
+        budget.model_request_timeout_s,
         _nonneg_float,
         "BUDGET_INVALID",
     )

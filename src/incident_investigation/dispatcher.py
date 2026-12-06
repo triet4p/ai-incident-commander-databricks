@@ -242,7 +242,7 @@ class ToolDispatcher:
         timeline_config: TimelineReadConfig | None = None,
         search_config: SearchReadConfig | None = None,
         max_unit_bytes: int = 16384,
-        max_tool_calls: int = 12,
+        max_tool_calls: int = 48,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         if max_tool_calls < 1:

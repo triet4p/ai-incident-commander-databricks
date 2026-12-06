@@ -23,6 +23,7 @@ vòng điều phối thứ hai.
 | [Databricks secrets](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes.md#read-a-secret) | `dbutils.secrets.get(scope, key)` là đường đọc trong notebook; redaction output không thay ACL. | Notebook chỉ giữ **tên** scope/key; resolver được gọi khi cần, không in giá trị. |
 | [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations) | Compute serverless và quota hữu hạn; egress theo trusted domain. | Probe có trần vòng/call/payload/timeout; không suy egress hay quota từ tài liệu. |
 | [Get the output for a single run](https://docs.databricks.com/api/jobs/v2/get-run-output) | Với notebook task, API trả `notebook_output.result` là giá trị `dbutils.notebook.exit(...)`; `print()` của cell không nằm trong output. | Cell cuối trả projection đã lọc qua `dbutils.notebook.exit`, không coi `SUCCESS` là bằng chứng kết quả. |
+| [Databricks notebook widgets](https://docs.databricks.com/aws/en/notebooks/widgets) | Widget API values are notebook parameters supplied as strings. | Expose editable validated runtime limits as widgets; keep probe mode visibly distinct from custom investigation settings. |
 
 Điểm mấu chốt: `ResponsesAgent` là **hợp đồng giữa client và agent**. Nó không
 buộc model phía sau dùng Responses API, không chọn nhà cung cấp và không cần
@@ -103,6 +104,17 @@ nguyên nhân duy nhất hay token reasoning đã được dùng.
 
 Vì vậy T14 có thể ghi số đã quan sát riêng theo kết quả exchange mà không tuyên
 bố đã kiểm soát spend.
+
+Notebook widget `budget_profile=probe` selects the explicitly small experimental
+preset; `custom` reads validated per-turn rounds/calls/payload/wall-clock limits,
+a cumulative session-call ceiling for follow-ups, and a model-request timeout.
+The current custom defaults permit multiple tool/model rounds and follow-up but
+stay bounded (including a 1 MiB payload ceiling); the exact resolved limits are
+recorded in the body-free trace config. The session call cap is distinct from
+each turn's `max_tool_calls`. Reaching the per-turn call count still permits a
+final model response while rounds/time remain, but any proposed extra tool call
+is rejected before dispatcher/source I/O. These settings do not impose a token
+ceiling or make provider quota/spend observable.
 
 ## 5. Streaming
 

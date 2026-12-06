@@ -511,6 +511,58 @@ def test_payload_cap_stops_before_the_result_is_delivered_to_a_model() -> None:
     assert len(model.requests) == 1
 
 
+def test_tool_limit_allows_final_answer_and_blocks_a_third_tool_call() -> None:
+    completed_dispatcher = _dispatcher(max_tool_calls=2)
+    completed_model = ScriptedModel(
+        [
+            _propose(
+                ProposedToolCall("read_incident_timeline", {}, proposal_id="proto.cap1")
+            ),
+            _propose(
+                ProposedToolCall("read_incident_timeline", {}, proposal_id="proto.cap2")
+            ),
+            _fact_answer,
+        ]
+    )
+    completed = ToolLoop(
+        dispatcher=completed_dispatcher,
+        model=completed_model,
+        budget=RunBudget(max_rounds=3, max_tool_calls=2),
+    ).run("What happened?")
+
+    assert completed.stop is StopStatus.COMPLETED
+    assert completed.rounds == 3
+    assert completed.calls == 2
+
+    capped_dispatcher = _dispatcher(max_tool_calls=2)
+    capped_model = ScriptedModel(
+        [
+            _propose(
+                ProposedToolCall("read_incident_timeline", {}, proposal_id="proto.cap3")
+            ),
+            _propose(
+                ProposedToolCall("read_incident_timeline", {}, proposal_id="proto.cap4")
+            ),
+            _propose(
+                ProposedToolCall("read_incident_timeline", {}, proposal_id="proto.cap5")
+            ),
+        ]
+    )
+    capped = ToolLoop(
+        dispatcher=capped_dispatcher,
+        model=capped_model,
+        budget=RunBudget(max_rounds=3, max_tool_calls=2),
+    ).run("What happened?")
+
+    assert capped.stop is StopStatus.BUDGET_EXHAUSTED
+    assert capped.detail == "CALL_LIMIT"
+    assert capped.rounds == 3
+    assert capped.calls == 2
+    assert len(capped_model.requests) == 3
+    assert len(capped_dispatcher.history) == 2
+    assert capped_dispatcher.source_calls == completed_dispatcher.source_calls
+
+
 def test_timeout_stops_without_another_inference() -> None:
     dispatcher = _dispatcher()
     model = ScriptedModel(
@@ -523,7 +575,7 @@ def test_timeout_stops_without_another_inference() -> None:
     run = ToolLoop(
         dispatcher=dispatcher,
         model=model,
-        budget=RunBudget(wall_clock_timeout_s=5.0),
+        budget=RunBudget(wall_clock_timeout_s=5.0, model_request_timeout_s=5.0),
         clock=FakeClock((0.0, 0.0, 10.0)),
     ).run("What happened?")
 

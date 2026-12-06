@@ -8,6 +8,7 @@ turns use an inline scripted model and fixture sources only.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,10 @@ from incident_investigation import (
     EntrypointRejected,
     InvestigationEntrypoint,
     InvestigationResponsesAgent,
+    ModelRequest,
+    ModelStepResult,
     NotebookConfig,
+    ProposedToolCall,
     RunBudget,
     StopStatus,
     TraceBridgeConfig,
@@ -60,7 +64,10 @@ def _entrypoint(
 ) -> InvestigationEntrypoint:
     return InvestigationEntrypoint(
         config=config,
-        dispatcher=dispatcher(current_scope=config.scope),
+        dispatcher=dispatcher(
+            current_scope=config.scope,
+            max_tool_calls=config.budget.max_session_tool_calls,
+        ),
         model=model,
     )
 
@@ -87,6 +94,10 @@ def test_notebook_has_databricks_markers_and_explicit_cell_types() -> None:
         "native_retrieval=True",
     ):
         assert forbidden not in source, forbidden
+
+    assert '"budget_profile", "probe"' in source
+    assert '"max_session_tool_calls", "48"' in source
+    assert "RunBudget.from_widget_values" in source
 
 
 def test_notebook_imports_are_available_and_mlflow_is_optional() -> None:
@@ -178,6 +189,93 @@ def test_follow_up_accepts_only_this_sessions_evidence() -> None:
     assert follow_up.reused_call_ids == frozenset(turn.run.delivered_call_ids)
     with pytest.raises(ValueError):
         entrypoint.follow_up(" alien ", reuse=("cit1_" + "f" * 64,))
+
+
+def test_custom_budget_values_are_validated_and_selectable() -> None:
+    values = {
+        "max_rounds": "12",
+        "max_tool_calls": "24",
+        "max_session_tool_calls": "48",
+        "max_payload_bytes": "262144",
+        "wall_clock_timeout_s": "300",
+        "model_request_timeout_s": "20",
+    }
+    custom = RunBudget.from_widget_values(values, profile="custom")
+    assert custom.max_rounds == 12
+    assert custom.max_tool_calls == 24
+    assert custom.max_session_tool_calls == 48
+    assert custom.max_payload_bytes == 262144
+    assert custom.wall_clock_timeout_s == 300
+    assert custom.model_request_timeout_s == 20
+
+    probe = RunBudget.from_widget_values(values, profile="probe")
+    assert (probe.max_rounds, probe.max_tool_calls) == (2, 2)
+    assert probe.max_session_tool_calls == 4
+    assert probe.wall_clock_timeout_s == 30
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("max_rounds", "0"),
+        ("max_tool_calls", "257"),
+        ("max_session_tool_calls", "23"),
+        ("max_payload_bytes", "1048577"),
+        ("wall_clock_timeout_s", "nan"),
+        ("model_request_timeout_s", "301"),
+    ],
+)
+def test_custom_budget_rejects_invalid_or_unsafe_values(field: str, value: str) -> None:
+    settings = {
+        "max_rounds": "12",
+        "max_tool_calls": "24",
+        "max_session_tool_calls": "48",
+        "max_payload_bytes": "262144",
+        "wall_clock_timeout_s": "300",
+        "model_request_timeout_s": "20",
+    }
+    settings[field] = value
+    with pytest.raises(ValueError):
+        RunBudget.from_widget_values(settings, profile="custom")
+
+
+def test_multiple_tool_rounds_and_follow_up_share_configured_session_cap() -> None:
+    budget = RunBudget(
+        max_rounds=3,
+        max_tool_calls=2,
+        max_session_tool_calls=4,
+    )
+    config = _config(budget=budget)
+
+    def call(call_id: str) -> Callable[[ModelRequest], ModelStepResult]:
+        return lambda _request: ModelStepResult(
+            tool_calls=(ProposedToolCall("read_incident_timeline", {}, call_id),)
+        )
+
+    model = ScriptedModel(
+        [
+            call("round-one-a"),
+            call("round-one-b"),
+            cited_answer(),
+            call("round-two-a"),
+            call("round-two-b"),
+            cited_answer(),
+        ]
+    )
+    active_dispatcher = dispatcher(
+        current_scope=config.scope,
+        max_tool_calls=budget.max_session_tool_calls,
+    )
+    entrypoint = InvestigationEntrypoint(
+        config=config, dispatcher=active_dispatcher, model=model
+    )
+    first = entrypoint.ask("What can be observed?")
+    second = entrypoint.follow_up("Does the same cutoff hold?")
+
+    assert first.run.stop is second.run.stop is StopStatus.COMPLETED
+    assert (first.run.rounds, first.run.calls) == (3, 2)
+    assert (second.run.rounds, second.run.calls) == (3, 2)
+    assert len(active_dispatcher.history) == 4
 
 
 def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:

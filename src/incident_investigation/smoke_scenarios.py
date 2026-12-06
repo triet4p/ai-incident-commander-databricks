@@ -223,8 +223,10 @@ class ComparisonPlan:
             "budget": {
                 "max_rounds": self.budget.max_rounds,
                 "max_tool_calls": self.budget.max_tool_calls,
+                "max_session_tool_calls": self.budget.max_session_tool_calls,
                 "max_payload_bytes": self.budget.max_payload_bytes,
                 "wall_clock_timeout_s": self.budget.wall_clock_timeout_s,
+                "model_request_timeout_s": self.budget.model_request_timeout_s,
             },
             "follow_up_scope_sha256": self.scope_sha256,
             "follow_up_digest": self.follow_up.digest,

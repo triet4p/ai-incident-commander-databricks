@@ -21,7 +21,7 @@ Nguyên tắc dẫn quyết định: trace dùng để **tái lập đường đ
 | --- | --- |
 | Định danh | `schema_version`, `run_id`, `investigation_id`, `session_id`, `scope_sha256` |
 | `snapshot` | `batch_id`, `manifest_version`, `retrieval_snapshot_sha256`, `diagnostic_cutoff_utc`, `window_start_utc`, `window_end_utc`, `validity_policy`, `native_retrieval`, `unit_config_sha256`, `ranking_config_sha256`, `retrieval_engine` gồm `schema`/`kind`/`id`/`config_sha256` |
-| `config` | `context_strategy`, `max_rounds`, `max_tool_calls`, `max_payload_bytes`, `wall_clock_timeout_s`, `model_adapter_config_id` (tên cấu hình, không phải khóa hay secret) |
+| `config` | `context_strategy`, `max_rounds`, `max_tool_calls`, `max_session_tool_calls`, `max_payload_bytes`, `wall_clock_timeout_s`, `model_request_timeout_s`, `model_adapter_config_id` (tên cấu hình, không phải khóa hay secret) |
 | Thời gian/usage | `timing_s`, `usage` với các khóa số `rows`, `bytes`, `duration_ms`, `input_tokens`, `output_tokens`, `total_tokens` |
 | `turns[]` | `turn_index`, `strategy`, `stop`, `reason_codes`, `detail`, `rounds`, `calls`, `source_calls`, `elapsed_s`, `answer_present`, `claim_count`, `citation_passed`, `finding_count`, `granted_citations`, `reused_call_ids`, `results` |
 | `results[]` | `call_id`, `envelope_sha256`, `status`, `tool_name`, `delivered`, `citable`, `payload_bytes`, `evidence_keys`, `citations`, `limits_applied`, `usage` |

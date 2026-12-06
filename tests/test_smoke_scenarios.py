@@ -110,6 +110,12 @@ def test_each_case_has_one_shared_scope_for_both_strategies() -> None:
             == (plan.mapping()["as_of_utc"])
         )
         assert plan.mapping()["follow_up_scope_sha256"] == plan.scope_sha256
+        assert plan.mapping()["budget"]["max_session_tool_calls"] == (
+            plan.budget.max_session_tool_calls
+        )
+        assert plan.mapping()["budget"]["model_request_timeout_s"] == (
+            plan.budget.model_request_timeout_s
+        )
 
     left, right = present.comparison.mapping(), missing.comparison.mapping()
     for field in (

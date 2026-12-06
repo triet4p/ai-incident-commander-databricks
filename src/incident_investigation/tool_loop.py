@@ -247,8 +247,6 @@ class ToolLoop:
                 return self._finish(StopStatus.ERROR, (ReasonCode.TIMEOUT,), "TIMEOUT")
             if self._rounds >= self._budget.max_rounds:
                 return self._budget_stop("ROUND_LIMIT")
-            if self._calls >= self._budget.max_tool_calls:
-                return self._budget_stop("CALL_LIMIT")
 
             request = ModelRequest(
                 round_index=self._rounds,

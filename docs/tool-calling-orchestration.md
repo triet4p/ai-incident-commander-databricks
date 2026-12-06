@@ -30,9 +30,11 @@ Một `call_id` chỉ gắn một đề nghị và một result. Lần thử l�
 | Điều kiện | Hành vi quan sát được |
 | --- | --- |
 | Hết `max_rounds` | Dừng `BUDGET_EXHAUSTED` / chi tiết `ROUND_LIMIT` trước lần model kế tiếp. |
-| Hết `max_tool_calls` | Dừng `BUDGET_EXHAUSTED` / `CALL_LIMIT` trước call kế tiếp; không đoán phần thiếu. |
+| Hết `max_tool_calls` | Khi đã dùng hết call, cho phép thêm bước model nếu còn `max_rounds` để trả lời cuối; nếu bước đó đề nghị call nữa, dừng `BUDGET_EXHAUSTED` / `CALL_LIMIT` trước dispatch hoặc source I/O. |
 | Envelope vượt `max_payload_bytes` | Dừng `BUDGET_EXHAUSTED` / `PAYLOAD_LIMIT`; envelope được lưu cho trace nhưng **không giao** cho model và không cấp citation grant. |
 | Quá `wall_clock_timeout_s` | Dừng `ERROR` + lý do `TIMEOUT` trước inference hoặc read kế tiếp. |
+| Hết `max_session_tool_calls` | Dispatcher dừng mọi call mới trong cùng session sau khi tổng call tích lũy đạt trần; mỗi turn vẫn có giới hạn `max_tool_calls` riêng. |
+| Quá `model_request_timeout_s` | Adapter dừng request hiện tại; timeout này không thể lớn hơn `wall_clock_timeout_s` của turn. |
 | Cùng một call sai lặp lại | Lần đầu trả lỗi cho model sửa; lần lặp dừng `ERROR` / `REPEATED_INVALID_CALL`. |
 | Guard native fail | Dừng `GUARD_FAILED` + `NATIVE_GUARD_FAILED`; không fallback ngầm sang nhánh khác. |
 | Citation gate fail | Dừng `CITATION_REJECTED` kèm mã `CITATION_UNKNOWN` hoặc `CITATION_OUT_OF_SCOPE`; answer không được trả. |

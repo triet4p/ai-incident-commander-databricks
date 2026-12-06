@@ -48,7 +48,19 @@ Khi rotate, tạo/thay credential theo quy trình của provider; kiểm tra tar
 Nguồn chính: [Databricks CLI `secrets` commands](https://docs.databricks.com/aws/en/dev-tools/cli/reference/secrets-commands) (prompt/stdin, `put-secret` overwrite, scope ACL) và [Workspace secret scopes](https://docs.databricks.com/aws/en/security/secrets/workspace-secret-scopes) (scope-wide permissions, ACL và redaction). Scope/ACL write là thao tác người có quyền; tài liệu này không thực hiện hoặc khẳng định đã cấp quyền cho lần chạy mới.
 
 
-Notebook đặt giới hạn vận hành `max_rounds=2`, `max_tool_calls=2`, `max_payload_bytes=65536`, `wall_clock_timeout_s=30`. Đây là hàng rào cho một lần probe, không phải cam kết chi phí/chất lượng và không cho phép retry vô hạn. Trước khi chạy, chủ sở hữu phải duyệt route, quyền, dữ liệu, quota và trần chi phí; khi chạm budget/payload guard thì dừng, kiểm tra kết quả đã lọc và chỉ tiếp tục sau khi cấu hình/điều kiện được duyệt lại.
+`budget_profile=probe` là preset thử nghiệm nhỏ (2 vòng và 2 tool call mỗi turn,
+4 call trong cả session, payload 65.536 byte và 30 giây mỗi turn). Chọn `custom`
+để dùng các widget giới hạn có thể chỉnh; mặc định là 12 vòng, 24 call mỗi turn,
+48 call mỗi session, payload 262.144 byte, tối đa 300 giây mỗi turn và timeout
+20 giây cho mỗi request model. Đây là trần vận hành, không phải mục tiêu chất
+lượng hay cam kết chi phí. Giá trị custom phải nằm trong phạm vi widget (vòng
+1–64, call/turn 1–256, call/session 1–1.024, payload 1–1.048.576 byte, timeout
+1–3.600 giây); giới hạn session phải đủ ít nhất một turn và timeout request không
+được vượt timeout turn. Mặc định core rộng hơn preset probe; vẫn giữ các guard
+payload, kích thước response, provider và wall-clock. Không có trần token do ứng
+dụng tự đặt hay trần chi phí suy đoán. Chủ sở hữu vẫn cần duyệt route, identity,
+dữ liệu, quota và spend; nếu guard dừng run, chỉ xem output đã lọc và chỉ đổi
+setting sau khi được duyệt lại.
 
 ## 2. Đồng bộ và kiểm snapshot code
 
@@ -84,6 +96,13 @@ Các widget hiện có trong `notebooks/agent_investigation.py`:
 | `run_probe` | `false` | Công tắc rõ ràng; `false` chỉ kiểm cấu hình và trả `PROBE_NOT_RUN`, không gọi model. Chỉ bật sau khi toàn bộ điều kiện ở §1–3 đạt. |
 | `run_follow_up` | `false` | Chỉ bật cho follow-up cùng phiên sau probe đã chạy; không đổi incident, scope, cutoff hay session. |
 | `context_strategy` | `PRELOADED` | Chọn `PRELOADED` hoặc `ON_DEMAND`; phép so sánh giữ nguyên scope, snapshot, cutoff, cấu hình và budget, chỉ khác thời điểm giao context. |
+| `budget_profile` | `probe` | `probe` dùng giới hạn thử nghiệm nhỏ tường minh; `custom` dùng sáu setting có thể chỉnh bên dưới. |
+| `max_rounds` | `12` | Chỉ dùng với `custom`; 1–64 bước model mỗi turn. |
+| `max_tool_calls` | `24` | Chỉ dùng với `custom`; 1–256 tool call mỗi turn. |
+| `max_session_tool_calls` | `48` | Chỉ dùng với `custom`; trần tích lũy của dispatcher cho turn đầu và follow-up, 1–1.024, tối thiểu bằng `max_tool_calls`. |
+| `max_payload_bytes` | `262144` | Chỉ dùng với `custom`; trần payload mỗi turn, 1–1.048.576 byte. |
+| `wall_clock_timeout_s` | `300` | Chỉ dùng với `custom`; thời gian tổng mỗi turn, 1–3.600 giây. |
+| `model_request_timeout_s` | `20` | Chỉ dùng với `custom`; timeout HTTP từng request, 1–3.600 giây và không vượt timeout turn. |
 | `run_id` | rỗng | ID run được cấp trước khi chạy, không chứa dữ liệu riêng. |
 | `model_adapter_config_id` | rỗng | Tên cấu hình route đã duyệt, không phải credential. |
 | `secret_scope`, `secret_key` | rỗng | Tên tham chiếu Databricks Secret; không bao giờ truyền secret value. |
@@ -93,11 +112,27 @@ Các widget hiện có trong `notebooks/agent_investigation.py`:
 | `scope_config_json` | rỗng | Mapping scope đã validate; rỗng dùng fixture synthetic, không đại diện dữ liệu live. |
 | `project_src_path` | rỗng | Override tùy chọn tới `src/` trong Git folder khi autodiscovery không tìm được package. |
 
+Để tái tạo điều tra, chọn `custom` và ghi lại đủ sáu giá trị cùng scope/snapshot
+đã pin và adapter config. Mặc định hiển thị cho phép nhiều vòng hơn preset probe
+nhưng vẫn có trần; hãy điều chỉnh theo thử nghiệm đã duyệt, không xem mặc định là
+mục tiêu chung cho mọi workload. `run_follow_up=true` dùng chung session cap nên
+cần để đủ call cho cả hai turn. Giới hạn cao không đảm bảo có câu trả lời cuối:
+payload, citation, provider và timeout guard vẫn dừng run khi chạm trần.
+
 `native_retrieval` không phải widget bật/tắt ở notebook: scope notebook giữ native off. Không thêm native bằng tay, không coi index readiness là as-of evidence.
 
 ## 5. Probe, hai ca và follow-up
 
 Trình tự code đã thiết kế: validate một request user → entrypoint/session → một tool loop → dispatcher chỉ đọc → ghép tool result theo call ID → citation gate → `ResponsesAgentResponse`. `ResponsesAgent` ở đây là giao diện client/agent của MLflow; route model bên dưới là adapter riêng. Nó không tự tạo endpoint, Model Registry, Agent Runtime hay Model Serving deployment.
+
+Ở widget panel, chỉ bật probe sau khi hoàn tất preflight §1–4, đã chọn scope/
+snapshot và route được duyệt. Giữ `native_retrieval=false` theo cấu hình notebook
+và `trace_export_approved=false` nếu chưa có permit/sink đã kiểm; chọn `custom`,
+ghi lại sáu budget values và xác nhận session cap đủ cho follow-up. Sau đó đặt
+`run_probe=true`; chỉ đặt `run_follow_up=true` khi muốn chạy thêm câu hỏi trong
+cùng session với cùng scope. Không dùng preset `probe` như cấu hình workload:
+nó cố ý nhỏ để thử nghiệm có giới hạn. Mọi giá trị, scope, snapshot và adapter
+config cần được giữ lại để có thể tái lập run đã duyệt.
 
 Để tái tạo:
 
@@ -128,8 +163,7 @@ Trong lần tự thực hiện có UI, capture theo đúng thứ tự xảy ra: 
 Từ gốc repo, lệnh focused được ghi cho notebook entrypoint:
 
 ```powershell
-uv run pytest tests/test_notebook_entrypoint.py tests/test_trace_bridge.py tests/test_usage_observation.py tests/test_opencode_go_adapter.py tests/test_tool_calling_orchestration.py -q
-uv run pytest tests/test_responses_agent.py -q
+uv run pytest tests/test_notebook_entrypoint.py tests/test_safe_trace.py tests/test_smoke_scenarios.py tests/test_runtime_trust_dispatcher.py tests/test_tool_calling_orchestration.py tests/test_context_delivery_session.py -q
 ```
 
 `tests/test_responses_agent.py` có thể skip nếu MLflow chưa cài; ghi skip đúng như đã quan sát, không suy runtime compatibility từ local test. [Smoke scenario guide](smoke-scenario-preparation.md) có targeted test `uv run pytest tests/test_smoke_scenarios.py -q`; [trace guide](safe-trace-recording.md) liệt kê thêm test trace/session/orchestration. Chạy đúng test concern đang thay đổi; local tests không gọi model, secret, Databricks hoặc trace sink.

@@ -33,6 +33,23 @@
 dbutils.widgets.text("run_probe", "false", "Explicit model probe switch (false/true)")
 dbutils.widgets.text("run_follow_up", "false", "Follow-up in this same session")
 dbutils.widgets.text("context_strategy", "PRELOADED", "PRELOADED or ON_DEMAND")
+dbutils.widgets.dropdown(
+    "budget_profile", "probe", ["probe", "custom"], "Small probe or custom limits"
+)
+dbutils.widgets.text("max_rounds", "12", "Custom: model rounds per turn (1-64)")
+dbutils.widgets.text("max_tool_calls", "24", "Custom: tool calls per turn (1-256)")
+dbutils.widgets.text(
+    "max_session_tool_calls", "48", "Custom: total calls across session (1-1024)"
+)
+dbutils.widgets.text(
+    "max_payload_bytes", "262144", "Custom: payload bytes per turn (1-1048576)"
+)
+dbutils.widgets.text(
+    "wall_clock_timeout_s", "300", "Custom: total seconds per turn (1-3600)"
+)
+dbutils.widgets.text(
+    "model_request_timeout_s", "20", "Custom: seconds per model request (1-3600)"
+)
 dbutils.widgets.text("run_id", "", "Run id, e.g. run-probe-01")
 dbutils.widgets.text("model_adapter_config_id", "", "Approved adapter config name")
 dbutils.widgets.text("secret_scope", "", "Secret scope name, never a value")
@@ -110,14 +127,21 @@ question = dbutils.widgets.get("question").strip() or scenario.case.agent_input.
 
 # COMMAND ----------
 
-# Bounded probe ceilings: one short investigation, no retry, no fallback route.
-# They are operational fences, not quality or spend targets.
-budget = RunBudget(
-    max_rounds=2,
-    max_tool_calls=2,
-    max_payload_bytes=65_536,
-    wall_clock_timeout_s=30.0,
-)
+# The probe preset is deliberately small; custom values remain bounded by
+# RunBudget validation, independently of caller/model input.
+budget_profile = dbutils.widgets.get("budget_profile").strip().lower()
+budget_values = {
+    name: dbutils.widgets.get(name).strip()
+    for name in (
+        "max_rounds",
+        "max_tool_calls",
+        "max_session_tool_calls",
+        "max_payload_bytes",
+        "wall_clock_timeout_s",
+        "model_request_timeout_s",
+    )
+}
+budget = RunBudget.from_widget_values(budget_values, profile=budget_profile)
 config = NotebookConfig(
     scope=scope,
     strategy=strategy,
@@ -158,7 +182,7 @@ dispatcher = ToolDispatcher(
     retrieval_source=NotebookRetrievalSource(
         DatabricksSnapshotReader(spark, dbutils.fs), dbutils.fs
     ),
-    max_tool_calls=budget.max_tool_calls,
+    max_tool_calls=budget.max_session_tool_calls,
 )
 
 # Usage is observed only if the route reports counters. No cost is inferred or
@@ -183,6 +207,7 @@ model = OpenCodeGoChatAdapter(
     session_id="ses_" + config.run_id.replace("run-", ""),
     usage_observer=observe_usage,
     credential=resolve_credential,
+    timeout_s=budget.model_request_timeout_s,
 )
 entrypoint = InvestigationEntrypoint(config=config, dispatcher=dispatcher, model=model)
 agent = InvestigationResponsesAgent(entrypoint=entrypoint)

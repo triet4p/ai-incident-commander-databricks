@@ -1,0 +1,232 @@
+# Databricks notebook source
+# MAGIC %md
+# MAGIC # Read-only incident investigation entry point
+# MAGIC
+# MAGIC This notebook is a thin bootstrap for the single-agent baseline. It wires the
+# MAGIC reviewed core (scope, policy, read-only dispatcher, one tool loop, citation
+# MAGIC gate, session, body-free trace) into the official MLflow `ResponsesAgent`
+# MAGIC request/response interface. It adds no second orchestration, no server, no
+# MAGIC model registry, no endpoint and no cross-session memory.
+# MAGIC
+# MAGIC **Nothing calls a model, a provider or a trace sink by default.** `run_probe`
+# MAGIC is an explicit operator switch. Before it can be enabled, the notebook needs
+# MAGIC a valid run id, a model adapter config id and a secret *reference* (scope and
+# MAGIC key names). The value is resolved from Databricks secrets only at request
+# MAGIC time and is never printed, stored in a widget or sent through chat.
+# MAGIC
+# MAGIC Native retrieval stays off. Trace capture is projected locally with the T10
+# MAGIC allowlist and is **not exported**: no MLflow sink, retention or read path has
+# MAGIC been approved for this project. `trace_export_approved` alone cannot turn on
+# MAGIC export; the prepared bridge still requires a matching approved sink. Live
+# MAGIC egress, quota, tool calling and reopened traces belong to T14/T17.
+
+# COMMAND ----------
+
+# Widgets are runtime configuration, not model input. Changing the scope, cutoff
+# or batch creates a *different* investigation identity; changing `question`
+# only changes untrusted request text inside the frozen scope.
+dbutils.widgets.text("run_probe", "false", "Explicit model probe switch (false/true)")
+dbutils.widgets.text("run_follow_up", "false", "Follow-up in this same session")
+dbutils.widgets.text("context_strategy", "PRELOADED", "PRELOADED or ON_DEMAND")
+dbutils.widgets.text("run_id", "", "Run id, e.g. run-probe-01")
+dbutils.widgets.text("model_adapter_config_id", "", "Approved adapter config name")
+dbutils.widgets.text("secret_scope", "", "Secret scope name, never a value")
+dbutils.widgets.text("secret_key", "", "Secret key name, never a value")
+dbutils.widgets.text("trace_sink_id", "", "Approved trace sink name, or empty")
+dbutils.widgets.text(
+    "trace_export_approved", "false", "Operator assertion only; sink still required"
+)
+dbutils.widgets.text("question", "", "Neutral question; empty uses the fixture prompt")
+dbutils.widgets.text(
+    "scope_config_json", "", "Optional validated scope mapping; empty uses fixture"
+)
+dbutils.widgets.text(
+    "project_src_path", "", "Optional repository src directory in the Git folder"
+)
+
+# COMMAND ----------
+
+import json
+import sys
+from pathlib import Path
+
+
+def project_source_root() -> Path:
+    """Find the synced package without depending on a user-specific path."""
+    candidates: list[Path] = []
+    override = dbutils.widgets.get("project_src_path").strip()
+    if override:
+        candidates.append(Path(override))
+    working = Path.cwd()
+    candidates.extend([working, *working.parents])
+    for base in candidates:
+        package = base / "src" / "incident_investigation"
+        if package.is_dir():
+            return base / "src"
+    raise RuntimeError("PROJECT_SRC_NOT_FOUND: sync src/ into this Git folder")
+
+
+source_root = project_source_root()
+if str(source_root) not in sys.path:
+    sys.path.insert(0, str(source_root))
+
+# COMMAND ----------
+
+from incident_investigation import (
+    MLFLOW_AVAILABLE,
+    ContextMode,
+    InvestigationEntrypoint,
+    InvestigationResponsesAgent,
+    InvestigationScope,
+    NotebookConfig,
+    NotebookRetrievalSource,
+    OpenCodeGoChatAdapter,
+    RunBudget,
+    SparkTimelineSource,
+    ToolDispatcher,
+    build_neutral_scenarios,
+)
+from synthetic_incidents.databricks_retrieval_snapshot import DatabricksSnapshotReader
+
+spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+# One neutral fixture case supplies a body-free scope and prompt. A live run
+# replaces the scope mapping via the widget after verifying batch, manifest and
+# fingerprints; the notebook never picks the newest snapshot by itself.
+scenario = build_neutral_scenarios()[0]
+raw_scope = dbutils.widgets.get("scope_config_json").strip()
+if raw_scope:
+    scope = InvestigationScope.from_mapping(json.loads(raw_scope))
+else:
+    scope = scenario.comparison.scope
+strategy = ContextMode(dbutils.widgets.get("context_strategy").strip().upper())
+question = dbutils.widgets.get("question").strip() or scenario.case.agent_input.question
+
+# COMMAND ----------
+
+# Bounded probe ceilings: one short investigation, no retry, no fallback route.
+# They are operational fences, not quality or spend targets.
+budget = RunBudget(
+    max_rounds=2,
+    max_tool_calls=2,
+    max_payload_bytes=65_536,
+    wall_clock_timeout_s=30.0,
+)
+config = NotebookConfig(
+    scope=scope,
+    strategy=strategy,
+    budget=budget,
+    run_id=dbutils.widgets.get("run_id").strip() or "run-notebook-preview",
+    model_adapter_config_id=(
+        dbutils.widgets.get("model_adapter_config_id").strip() or "adapter-unselected"
+    ),
+    secret_scope=dbutils.widgets.get("secret_scope").strip() or "unset-scope",
+    secret_key=dbutils.widgets.get("secret_key").strip() or "unset-key",
+    trace_sink_id=dbutils.widgets.get("trace_sink_id").strip(),
+    trace_export_approved=(
+        dbutils.widgets.get("trace_export_approved").strip().lower() == "true"
+    ),
+    probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
+)
+
+# Fail closed before any source read or model request. The preview run id is
+# valid for inspection only; probe_enabled still defaults to false.
+blocked = None
+if config.probe_enabled:
+    if not MLFLOW_AVAILABLE:
+        blocked = "MLFLOW_UNAVAILABLE"
+    elif config.secret_scope == "unset-scope" or config.secret_key == "unset-key":
+        blocked = "SECRET_REF_MISSING"
+    elif config.model_adapter_config_id == "adapter-unselected":
+        blocked = "ADAPTER_CONFIG_MISSING"
+if blocked is not None:
+    dbutils.notebook.exit(json.dumps({"stop": "BLOCKED", "reason": blocked}))
+
+# COMMAND ----------
+
+# Real read sources under notebook identity: fixed SQL for Gold, exact verified
+# snapshot bytes for retrieval. Neither source can be widened by request text.
+dispatcher = ToolDispatcher(
+    scope=scope,
+    timeline_source=SparkTimelineSource(spark),
+    retrieval_source=NotebookRetrievalSource(
+        DatabricksSnapshotReader(spark, dbutils.fs), dbutils.fs
+    ),
+    max_tool_calls=budget.max_tool_calls,
+)
+
+# Usage is observed only if the route reports counters. No cost is inferred or
+# capped here; the ledger never holds a request, header or credential value.
+observed_usage: dict[str, int] = {}
+
+
+def observe_usage(counts: dict[str, int]) -> None:
+    for key in ("input_tokens", "output_tokens", "total_tokens"):
+        value = counts.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            observed_usage[key] = value
+
+
+# The resolver is a reference lookup, not a value. No print, repr, exception or
+# trace field ever receives the resolved credential.
+def resolve_credential() -> str:
+    return dbutils.secrets.get(scope=config.secret_scope, key=config.secret_key)
+
+
+model = OpenCodeGoChatAdapter(
+    session_id="ses_" + config.run_id.replace("run-", ""),
+    usage_observer=observe_usage,
+    credential=resolve_credential,
+)
+entrypoint = InvestigationEntrypoint(config=config, dispatcher=dispatcher, model=model)
+agent = InvestigationResponsesAgent(entrypoint=entrypoint)
+
+# MLflow auto-wraps subclass predict/predict_stream with tracing. With no
+# approved sink the wrapper disables that tracing here and on every call, so
+# the only capture surface is the body-free project_trace() cell below.
+
+# COMMAND ----------
+
+# One bounded probe through the chosen interface. The official request shape is
+# used exactly; no route shortcut and no second orchestration. Only allowlisted
+# metadata is displayed, never raw prompts, evidence bodies, headers or labels.
+if config.probe_enabled:
+    response = agent.predict({"input": [{"role": "user", "content": question}]})
+    entrypoint.merge_usage(observed_usage)
+    print(json.dumps(InvestigationResponsesAgent.caller_summary(response), indent=2))
+else:
+    print(json.dumps({"stop": "PROBE_NOT_RUN", "reason": "run_probe=false"}))
+
+# COMMAND ----------
+
+follow_up_question = "Does the same cutoff still support that distinction?"
+if (
+    config.probe_enabled
+    and dbutils.widgets.get("run_follow_up").strip().lower() == "true"
+):
+    follow_up = agent.predict(
+        {"input": [{"role": "user", "content": follow_up_question}]}
+    )
+    entrypoint.merge_usage(observed_usage)
+    print(json.dumps(InvestigationResponsesAgent.caller_summary(follow_up), indent=2))
+else:
+    print(json.dumps({"stop": "FOLLOW_UP_NOT_RUN"}))
+
+# COMMAND ----------
+
+# Capture only. T17 reopens a written trace separately; this notebook never
+# sends a span or a record to a sink that has not been approved and verified.
+record = agent.project_trace()
+print(
+    json.dumps(
+        {
+            "schema_version": record.schema_version,
+            "run_id": record.run_id,
+            "scope_sha256": record.scope_sha256,
+            "turn_count": len(record.turns),
+            "dropped_field_count": record.dropped_field_count,
+            "trace_state": "PROJECTED_ONLY_EXPORT_DISABLED",
+        },
+        indent=2,
+    )
+)

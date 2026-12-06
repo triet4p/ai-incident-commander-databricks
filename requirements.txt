@@ -1,3 +1,11 @@
-# Notebook package dependency not supplied by the Databricks runtime.
-# Keep this constraint aligned with the project manifest (pyproject.toml).
+# Notebook packages used by the investigation entry point. pydantic stays
+# aligned with pyproject.toml; MLflow is needed only by the ResponsesAgent
+# interface and is intentionally absent from the data-package manifest.
+# The model adapter uses urllib from the standard library, so it adds no
+# runtime dependency of its own.
 pydantic>=2.11,<3
+mlflow>=3.0,<4
+
+# Import of MLflow is lazy in the core package: if the compute image does not
+# provide this range, the notebook stops with MLFLOW_UNAVAILABLE instead of
+# silently falling back to a second orchestration path.

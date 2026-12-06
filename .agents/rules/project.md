@@ -17,6 +17,8 @@
 - Phân chia module theo trách nhiệm rõ ràng, ranh giới và giao diện nhất quán; tách logic nghiệp vụ, tích hợp nền tảng, cấu hình và kiểm thử khi phù hợp. Tái sử dụng convention hiện có thay vì tạo nhiều cách làm tương đương.
 - Dù dùng Free Edition, xây dựng theo convention của sản phẩm có thể duy trì và triển khai lại; không gom toàn bộ vào một file hoặc viết MVP dùng một lần để cho xong. Tránh trừu tượng hóa thừa và các phụ thuộc không cần thiết.
 - Chú ý cấu hình theo môi trường, phân quyền, khả năng quan sát, xử lý lỗi có ý nghĩa và kiểm thử phù hợp với phạm vi thực tế; không giả lập tính năng rồi báo là đã hoạt động.
+- Trước mỗi thiết kế hoặc quyết định kiến trúc có ý nghĩa, tra cứu tài liệu Databricks chính thức hiện hành để hiểu cách nền tảng giải quyết bài toán, API được khuyến nghị và giới hạn áp dụng; dẫn nguồn, phân biệt tài liệu công bố với điều đã kiểm chứng trên workspace. Đối chiếu tính sẵn có, Free Edition, chi phí, bảo mật và mục tiêu ôn chứng chỉ trước khi chọn.
+- Ưu tiên giữ interface, integration và best practice chính thức của Databricks/MLflow khi phù hợp và dùng được; có thể tùy biến core cho nghiệp vụ, học tập hoặc invariant riêng. Khi không áp dụng một khuyến nghị, ghi lý do và trade-off, không tuyên bố tương thích khi chưa kiểm chứng. Không mặc định một API hoặc công cụ cụ thể luôn là lựa chọn mới nhất.
 
 ## Unity Catalog và medallion
 

@@ -10,14 +10,14 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02 và S03.** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02 và S03. [S04 đã có kế hoạch chi tiết, chưa triển khai](sprint-plans/sprint-4.md).** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
 | [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
 | [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [x] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
-| [ ] | [S04 — Single-agent baseline](#s04) | S01: đường gọi model khả thi; S02–S03: nguồn chứng cứ |
+| [ ] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; probe đường gọi model và trace trên notebook đích (tiếp nối S01) |
 | [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |
 | [ ] | [S06 — Memory với Lakebase](#s06) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
 | [ ] | [S07 — Context compaction](#s07) | S04: baseline; S06: ranh giới giữa memory và context của lượt chạy |
@@ -59,12 +59,13 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S04
 
-**Single-agent baseline**
+**[Single-agent baseline — Kế hoạch Sprint 4](sprint-plans/sprint-4.md)**
 
 - **Mục tiêu:** Có một agent điều tra bằng công cụ đọc dữ liệu và retrieval; xác lập system prompt, ranh giới chỉ dẫn và đường chuẩn để so với các cấu hình sau.
-- **Artifact demo:** Luồng điều tra đầu-cuối và trace cho case có chứng cứ và case chưa đủ thông tin; demo phân biệt context nạp trước với retrieval theo nhu cầu tại thời điểm điều tra.
-- **Hoàn thành khi:** Có thể chạy lại baseline và xem nó chọn nguồn/công cụ nào, trả lời dựa trên chứng cứ ra sao, phân biệt sự kiện với giả thuyết và thừa nhận thiếu dữ kiện thay vì suy diễn. Lưu cấu hình và đầu vào đủ để đối chiếu với các milestone sau.
-- **Phụ thuộc/rủi ro:** S01–S03; tool use không chỉ là model sinh đúng định dạng mà còn phải nhận kết quả gọi công cụ để hoàn thành điều tra. Dữ liệu và kết quả công cụ là chứng cứ, không phải lệnh.
+- **Artifact demo:** Luồng điều tra đầu-cuối từ notebook Databricks Free Edition, trace cho case có/thiếu chứng cứ, đối chiếu context nạp trước với retrieval theo nhu cầu và follow-up trong phiên.
+- **Hoàn thành khi:** Chạy lại đúng snapshot đã đồng bộ ba nơi; kiểm vòng gọi tool đầy đủ và nguồn/citation của kết luận, phân biệt quan sát, giả thuyết và thiếu dữ kiện. Bàn giao cấu hình, đầu vào, trace đã lọc và hướng dẫn tái tạo để đối chiếu với milestone sau.
+- **Phụ thuộc/rủi ro:** Dùng nguồn S02–S03; S01 chưa xác nhận đường LLM mới từ notebook đích. Ưu tiên LLM host bên ngoài nếu người dùng duyệt và chứng minh được egress, secrets, quota và tool use. Chỉ dùng kết quả native sau khi kiểm freshness **và** an toàn as-of trước model; `READY` không bảo đảm cutoff. Dữ liệu và tool results là chứng cứ, không phải chỉ dẫn hay quyền.
+- **Hướng tích hợp:** Tra [tài liệu Databricks hiện hành](https://docs.databricks.com/aws/en/agents/deploy/) trước mỗi thiết kế có ý nghĩa. Giữ core điều tra riêng; đánh giá và dùng [MLflow `ResponsesAgent`](https://mlflow.org/docs/latest/genai/serving/responses-agent/) ở biên notebook nếu khả thi, kiểm cùng demo đích. Giao diện agent không quyết định provider hay đường inference. Agent Bricks CLI + `DurableAgentServer` trên Agent Runtime là hướng Databricks khuyến nghị cho triển khai mới, khác legacy Apps server và agent trên Model Serving; chỉ tham chiếu trong S04, chưa xác minh triển khai trên Free Edition. Xem [Sprint 4](sprint-plans/sprint-4.md) để biết các điểm kiểm giao diện, đường gọi và trace trước khi dùng.
 
 ### S05
 

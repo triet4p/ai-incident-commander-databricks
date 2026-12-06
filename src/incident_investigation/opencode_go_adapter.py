@@ -46,7 +46,12 @@ from synthetic_incidents.serialization import canonical_json
 from .citation_gate import Claim, FinalAnswer
 from .dispatcher import ProposedToolCall
 from .runtime_policy import Channel, Message
-from .tool_loop import ModelRequest, ModelStepFailed, ModelStepResult
+from .tool_loop import (
+    FailedModelExchange,
+    ModelRequest,
+    ModelStepFailed,
+    ModelStepResult,
+)
 
 GO_CHAT_COMPLETIONS_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 DEFAULT_MODEL = "hy4-flash"
@@ -465,8 +470,16 @@ def _step_from_response(response: TransportResponse) -> ModelStepResult:
     ):
         raise ModelStepFailed("INVALID_RESPONSE")
     choice = choices[0]
-    if choice.get("finish_reason") == "length":
-        raise ModelStepFailed("OUTPUT_TRUNCATED")
+    finish_reason = choice.get("finish_reason")
+    if finish_reason == "length":
+        usage = _usage_counts(response.body)
+        raise ModelStepFailed(
+            "OUTPUT_TRUNCATED",
+            exchange=FailedModelExchange(
+                finish_reason_class="LENGTH",
+                usage=tuple(usage.items()),
+            ),
+        )
     message = choice.get("message")
     if not isinstance(message, Mapping):
         raise ModelStepFailed("INVALID_RESPONSE")
@@ -484,23 +497,24 @@ def _step_from_response(response: TransportResponse) -> ModelStepResult:
     return ModelStepResult(answer=_answer(content))
 
 
-def _observe_usage(body: Mapping[str, object], observer: UsageObserver | None) -> None:
-    """Copy only non-negative integer counters to a runtime-owned observer.
-
-    An observer is add-on instrumentation, not part of the frozen model step
-    contract.  If it fails nothing is retried and no raw cause is propagated:
-    usage simply stays unobserved, which is the honest default.
-    """
-    if observer is None:
-        return
+def _usage_counts(body: Mapping[str, object]) -> dict[str, int]:
+    """Copy only non-negative integer counters from a response body."""
     usage = body.get("usage")
     if not isinstance(usage, Mapping):
-        return
+        return {}
     counts: dict[str, int] = {}
     for source, target in _OBSERVED_USAGE_KEYS:
         value = usage.get(source)
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             counts[target] = value
+    return counts
+
+
+def _observe_usage(body: Mapping[str, object], observer: UsageObserver | None) -> None:
+    """Send counters from a completed exchange to the optional runtime sink."""
+    if observer is None:
+        return
+    counts = _usage_counts(body)
     if not counts:
         return
     try:

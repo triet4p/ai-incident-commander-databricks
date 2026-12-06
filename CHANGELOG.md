@@ -40,6 +40,7 @@
 - Added a thin notebook entry point and an MLflow `ResponsesAgent` front end that validates caller roles and fields at the boundary, delegates to the single reviewed tool loop, exposes citation/gap metadata without raw payloads, and keeps trace capture local with export disabled.
 - Added bounded token-counter observation to the model adapter for a later honest probe; cost and allowance are not inferred or enforced as a spend ceiling.
 - Added a closed HTTP/status error-class diagnostic in the probe result so a rejected provider turn can be classified without exposing raw error text, bodies, headers or credentials.
+- Added sanitized `OUTPUT_TRUNCATED` probe diagnostics with a closed finish-reason class and available token counters kept separate from completed exchanges.
 
 ### Changed
 

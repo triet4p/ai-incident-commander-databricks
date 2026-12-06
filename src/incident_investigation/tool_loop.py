@@ -46,15 +46,30 @@ class StopStatus(StrEnum):
     ERROR = "ERROR"
 
 
+@dataclass(frozen=True)
+class FailedModelExchange:
+    """Body-free counters and a closed finish-reason class for one failure."""
+
+    finish_reason_class: str
+    usage: tuple[tuple[str, int], ...]
+
+
 class ModelStepFailed(Exception):
     """A fixed adapter failure label; raw exception text is never propagated."""
 
-    def __init__(self, label: str, *, diagnostic: str = "") -> None:
+    def __init__(
+        self,
+        label: str,
+        *,
+        diagnostic: str = "",
+        exchange: FailedModelExchange | None = None,
+    ) -> None:
         super().__init__(label)
         self.label = label
         # A closed adapter class such as HTTP_400/UNLISTED, never a provider
         # message, header, body or credential.
         self.diagnostic = diagnostic
+        self.exchange = exchange
 
 
 @dataclass(frozen=True)
@@ -141,6 +156,7 @@ class RunResult:
     # Closed adapter diagnostic class, if the adapter supplied one. It never
     # contains a raw provider message, header or credential.
     provider_diagnostic: str = ""
+    failed_exchange: FailedModelExchange | None = None
 
 
 class ToolLoop:
@@ -246,7 +262,11 @@ class ToolLoop:
                 step = self._model.next_step(request)
             except ModelStepFailed as error:
                 return self._finish(
-                    StopStatus.ERROR, (), error.label, diagnostic=error.diagnostic
+                    StopStatus.ERROR,
+                    (),
+                    error.label,
+                    diagnostic=error.diagnostic,
+                    failed_exchange=error.exchange,
                 )
             invalid = self._register_assistant_calls(step)
             if invalid is not None:
@@ -423,6 +443,7 @@ class ToolLoop:
         answer: FinalAnswer | None = None,
         check: CitationCheck | None = None,
         diagnostic: str = "",
+        failed_exchange: FailedModelExchange | None = None,
     ) -> RunResult:
         return RunResult(
             stop=stop,
@@ -437,4 +458,5 @@ class ToolLoop:
             source_calls=self._dispatcher.source_calls,
             elapsed_s=max(0.0, self._clock() - self._start),
             provider_diagnostic=diagnostic,
+            failed_exchange=failed_exchange,
         )

@@ -80,15 +80,19 @@ dù route có trả. Đây đã được xử lý **không làm đổi `ModelSte
 - `OpenCodeGoChatAdapter` nhận `usage_observer` tùy chọn do runtime truyền. Chỉ
   `prompt_tokens`, `completion_tokens`, `total_tokens` được chép thành
   `input_tokens`, `output_tokens`, `total_tokens` (khóa nằm trong allowlist T10).
-- Observer chỉ được gọi sau một response hợp lệ; lỗi observer bị nuôi và usage
-  tiếp tục **không quan sát được**. Không retry, không fallback, không chép raw body.
-- `NotebookConfig`/trace dùng các số đó khi có; không có thì `usage = {}`.
+- Observer chỉ được gọi cho model step hoàn tất; lỗi observer không làm đổi kết
+  quả. Exchange dừng vì `finish_reason: length` vẫn có nhãn `OUTPUT_TRUNCATED` và
+  có thể mang `failed_exchange` riêng trong probe: lớp đóng `LENGTH` cùng các số
+  token allowlist có sẵn. Nó không tăng `steps_completed` hay ghi đè usage của
+  exchange hoàn tất; response text và trường usage khác không được lưu.
+- `NotebookConfig`/trace dùng usage của exchange hoàn tất khi có; nếu không có
+  thì `usage = {}`. Bộ đếm cho exchange thất bại chỉ nằm trong bản ghi riêng này.
 - `cost`, `opencode.allowance` không được ghi vào trace, không suy ra chi phí và
   **không** dùng làm trần chi phí có thể thực thi. Ngân sách vòng/call/payload/
   timeout là hàng rào vận hành; trần chi phí phải được chủ dự án duyệt riêng.
 
-Vì vậy T14 có thể ghi " observed numbers or not observed" một cách trung thực mà
-không tuyên bố đã kiểm soát spend.
+Vì vậy T14 có thể ghi số đã quan sát riêng theo kết quả exchange mà không tuyên
+bố đã kiểm soát spend.
 
 ## 5. Streaming
 

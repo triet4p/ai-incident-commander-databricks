@@ -38,12 +38,18 @@ Kiến trúc App cũ trong repo `ecommerce-agent-databricks` dùng `ResponsesAge
 
 `ModelStepFailed` mang một nhãn cố định; `ToolLoop` biến nó thành `stop=ERROR` với `detail` là nhãn đó. Không có văn bản provider, header hay exception thô đi qua ranh giới này.
 
-Adapter có thể nhận `usage_observer` tùy chọn do runtime truyền. Chỉ `prompt_tokens`,
-`completion_tokens` và `total_tokens` được chép thành các khóa số nằm trong allowlist
-T10; observer chỉ chạy sau response hợp lệ và lỗi observer được bỏ qua để usage tiếp
-tục là "không quan sát được". Đây là phần sửa điểm reviewer T08 nêu: probe sau này có
-thể ghi số thật nếu route trả, nhưng `cost`/`opencode.allowance` không được suy thành
-chi phí hay trần chi phí có thể thực thi.
+Adapter có thể nhận `usage_observer` tùy chọn do runtime truyền. Chỉ
+`prompt_tokens`, `completion_tokens` và `total_tokens` được chép thành các khóa
+số nằm trong allowlist T10; observer này chỉ chạy khi một model step hoàn tất,
+và lỗi observer không làm đổi kết quả model.
+
+Nếu response kết thúc với `finish_reason: length`, adapter vẫn dừng bằng nhãn
+cố định `OUTPUT_TRUNCATED`. Probe giữ riêng một bản ghi `failed_exchange` chỉ
+gồm lớp đóng `LENGTH` và các bộ đếm token allowlist có trong response đó. Bản
+ghi này không tăng `steps_completed`, không ghi đè `provider.usage` của các
+exchange hoàn tất, và không giữ nội dung response hay trường usage khác. Không
+tăng giới hạn output dựa trên nhãn này; đây là chẩn đoán, không phải retry hay
+thay đổi budget.
 
 ## Ánh xạ một vòng điều phối
 

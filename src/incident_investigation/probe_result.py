@@ -34,6 +34,7 @@ _STOPS = frozenset(item.value for item in StopStatus)
 _TOOL_STATUSES = frozenset(item.value for item in ToolStatus)
 _REASONS = frozenset(item.value for item in ReasonCode)
 _USAGE_KEYS = ("input_tokens", "output_tokens", "total_tokens")
+_FAILED_FINISH_REASON_CLASSES = frozenset({"LENGTH"})
 _REJECTION_STATUSES = frozenset({"HTTP_400", "HTTP_402"})
 _REJECTION_ERROR_TYPES = frozenset(
     {
@@ -141,6 +142,19 @@ def _usage(value: object) -> dict[str, int]:
     return counters
 
 
+def _failed_exchange(value: object) -> dict[str, object] | None:
+    """Project only the closed failure reason and allowlisted numeric usage."""
+    if value is None:
+        return None
+    reason = _known(
+        getattr(value, "finish_reason_class", None), _FAILED_FINISH_REASON_CLASSES
+    )
+    if reason is None:
+        return None
+    usage = dict(getattr(value, "usage", ()))
+    return {"finish_reason_class": reason, "usage": _usage(usage)}
+
+
 def build_probe_exit_result(
     *, entrypoint: InvestigationEntrypoint, trace: TraceRecord
 ) -> dict[str, object]:
@@ -223,6 +237,7 @@ def build_probe_exit_result(
             "steps_completed": steps,
             "response_observed": steps > 0,
             "usage": _usage(getattr(entrypoint, "usage", {})),
+            "failed_exchange": _failed_exchange(getattr(run, "failed_exchange", None)),
             # Only a closed adapter class; no raw provider error or header.
             "rejection_class": _known(
                 getattr(run, "provider_diagnostic", ""), _REJECTION_CLASSES

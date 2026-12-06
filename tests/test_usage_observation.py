@@ -107,4 +107,45 @@ def test_failing_observer_does_not_break_or_leak_the_model_step() -> None:
     adapter = _adapter(transport, broken)
     step = adapter.next_step(_request())
     assert step.answer is not None
+
+
+def test_truncated_exchange_preserves_only_closed_reason_and_allowlisted_usage() -> (
+    None
+):
+    seen: list[dict[str, int]] = []
+    body = dict(
+        _response(
+            usage={
+                "prompt_tokens": 13,
+                "completion_tokens": 1024,
+                "total_tokens": 1037,
+                "cost": 1.25,
+            }
+        ).body
+    )
+    body["choices"] = [
+        {
+            "message": {"content": f"private response {SECRET}"},
+            "finish_reason": "length",
+        }
+    ]
+    adapter = _adapter(ScriptedTransport(TransportResponse(200, body)), seen.append)
+
+    try:
+        adapter.next_step(_request())
+    except ModelStepFailed as error:
+        assert error.label == "OUTPUT_TRUNCATED"
+        assert error.exchange is not None
+        assert error.exchange.finish_reason_class == "LENGTH"
+        assert error.exchange.usage == (
+            ("input_tokens", 13),
+            ("output_tokens", 1024),
+            ("total_tokens", 1037),
+        )
+        assert SECRET not in str(error)
+        assert "private response" not in str(error)
+    else:
+        raise AssertionError("length finish reason must fail the model step")
+
+    assert seen == []
     assert SECRET not in repr(adapter)

@@ -26,6 +26,10 @@ from incident_investigation import (
     build_probe_exit_result,
     redact_span,
 )
+from incident_investigation.opencode_go_adapter import (
+    OpenCodeGoChatAdapter,
+    TransportResponse,
+)
 from incident_investigation.retrieval_tool import SearchReadConfig
 from incident_investigation.safe_trace import ExportPermit, InMemoryTraceSink
 from incident_investigation.tool_loop import ModelStepFailed
@@ -253,6 +257,63 @@ def _guard_snippet() -> str:
         if 'dbutils.notebook.exit(json.dumps({"stop": "BLOCKED"' in line
     )
     return "\n".join(lines[start : end + 1])
+
+
+class _ResponseTransport:
+    def __init__(self, response: TransportResponse) -> None:
+        self.response = response
+
+    def post(self, **_kwargs: object) -> TransportResponse:
+        return self.response
+
+
+def test_probe_result_separates_truncated_exchange_from_completed_steps() -> None:
+    secret = "PRIVATE_RESPONSE_SENTINEL"
+    adapter = OpenCodeGoChatAdapter(
+        credential=lambda: "synthetic-secret",
+        transport=_ResponseTransport(
+            TransportResponse(
+                status_code=200,
+                body={
+                    "choices": [
+                        {
+                            "message": {"content": f"response {secret}"},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 13,
+                        "completion_tokens": 1024,
+                        "total_tokens": 1037,
+                        "cost": 5.0,
+                    },
+                },
+            )
+        ),  # type: ignore[arg-type]
+        session_id="ses_truncated",
+    )
+    entrypoint = _entrypoint(_config(), adapter)  # type: ignore[arg-type]
+    turn = entrypoint.ask("What can be observed?")
+    payload = build_probe_exit_result(
+        entrypoint=entrypoint, trace=entrypoint.project_trace()
+    )
+    provider = payload["provider"]
+    assert isinstance(provider, dict)
+
+    assert turn.run.stop is StopStatus.ERROR
+    assert turn.run.detail == "OUTPUT_TRUNCATED"
+    assert turn.run.rounds == provider["steps_completed"] == 0
+    assert provider["response_observed"] is False
+    assert provider["usage"] == {}
+    assert provider["failed_exchange"] == {
+        "finish_reason_class": "LENGTH",
+        "usage": {
+            "input_tokens": 13,
+            "output_tokens": 1024,
+            "total_tokens": 1037,
+        },
+    }
+    assert secret not in json.dumps(payload)
 
 
 def test_notebook_exit_cell_returns_actual_sanitized_probe_result() -> None:

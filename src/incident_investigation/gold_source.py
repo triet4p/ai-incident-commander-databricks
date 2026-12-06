@@ -24,6 +24,11 @@ from .gold_query import (
     render_snapshot_identity_sql,
     render_timeline_sql,
 )
+from .spark_timestamp import (
+    TimestampContextError,
+    spark_value_to_utc,
+    verify_utc_context,
+)
 
 
 class TimelineSourceError(RuntimeError):
@@ -46,6 +51,12 @@ class SourcePermissionDenied(TimelineSourceError):
 
 class SourceTimedOut(TimelineSourceError):
     error_class = "TIMEOUT"
+
+
+class SourceTimestampContextError(TimelineSourceError):
+    """Naive Spark timestamps cannot be interpreted without a verified zone."""
+
+    error_class = "TIMEZONE_UNVERIFIED"
 
 
 class TimelineSource(Protocol):
@@ -169,19 +180,31 @@ class SparkTimelineSource:
             raise ValueError("Snapshot identity row cap must be between 1 and 1000")
         self._session = session
         self._max_identity_rows = max_snapshot_identity_rows
+        self._context_verified = False
 
     def _query(
         self, statement: str, parameters: Mapping[str, object]
     ) -> list[dict[str, object]]:
+        if not self._context_verified:
+            try:
+                verify_utc_context(self._session)
+            except TimestampContextError as error:
+                raise SourceTimestampContextError(
+                    "Spark timestamp context is not verified as UTC"
+                ) from error
+            self._context_verified = True
         sql = self._session.sql  # type: ignore[attr-defined]
         result = sql(statement, args=dict(parameters))
         collected = result.collect()
         rows: list[dict[str, object]] = []
         for item in collected:
             if hasattr(item, "asDict"):
-                rows.append(dict(item.asDict()))  # type: ignore[attr-defined]
+                values = dict(item.asDict())  # type: ignore[attr-defined]
             else:
-                rows.append(dict(cast(Mapping[str, object], item)))
+                values = dict(cast(Mapping[str, object], item))
+            rows.append(
+                {name: spark_value_to_utc(value) for name, value in values.items()}
+            )
         return rows
 
     def snapshot_state(

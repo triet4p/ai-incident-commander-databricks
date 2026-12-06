@@ -11,6 +11,7 @@ Tài liệu này giải thích cách agent đọc **một lát cắt Gold** đ�
 | `src/incident_investigation/envelope.py` | `HIT/EMPTY/PARTIAL/ERROR`, enum lý do, số đếm, hạn mức và hash chiếu `env1_`. | Chứa nhãn, root cause, prompt hay quyền. |
 | `src/incident_investigation/gold_query.py` | Một template SQL cố định, cột cố định, tham số ràng buộc và cursor opaque gắn scope. | Nhận chuỗi SQL, tên bảng, LIMIT hay offset từ caller. |
 | `src/incident_investigation/gold_source.py` | Protocol nguồn chỉ đọc; fixture in-memory và nguồn Spark của notebook. | Ghi bảng, đổi grant, tạo index, đọc link hay tài liệu. |
+| `src/incident_investigation/spark_timestamp.py` | Chứng minh session/driver UTC-equivalent rồi mới gán nhãn UTC cho timestamp naive; value aware đổi theo instant. | Giả driver là UTC chỉ vì session đã đặt UTC; sửa policy UTC chung hay đọc bảng. |
 | `src/incident_investigation/timeline_tool.py` | Validate args đóng, kiểm snapshot, áp bất biến as-of, đóng gói envelope. | Gọi model, quyết định policy hay mint citation. |
 
 ## Luồng một lần đọc
@@ -36,6 +37,19 @@ Tài liệu này giải thích cách agent đọc **một lát cắt Gold** đ�
 
 Args sai hoặc ngoài scope trả tool result lỗi mà **không** gọi nguồn: `ARGS_INVALID`, `SCOPE_DENIED`. Văn bản trong observation (kể cả chuỗi giả chỉ dẫn) chỉ là dữ liệu; nó không đổi scope, tool, kênh hay cutoff.
 
+## Timestamp Spark và múi giờ chạy
+
+PySpark `TimestampType.fromInternal` tạo `datetime.datetime` **naive theo giờ local của driver** bằng `datetime.fromtimestamp(...)`; `spark.sql.session.timeZone` điều khiển cách Spark diễn giải TIMESTAMP trong SQL nhưng không tự làm giá trị Python thành aware ([mã nguồn PySpark](https://spark.apache.org/docs/latest/api/python/_modules/pyspark/sql/types.html), [TIMESTAMP Databricks](https://docs.databricks.com/aws/en/sql/language-manual/data-types/timestamp-type), [TIMEZONE](https://docs.databricks.com/aws/en/sql/language-manual/parameters/timezone)). Notebook đặt session `UTC`, nhưng điều đó không chứng minh driver cũng UTC.
+
+`SparkTimelineSource` chỉ gán `tzinfo=UTC` cho giá trị naive sau khi đã kiểm:
+
+- session `spark.sql.session.timeZone` tương đương UTC (hoặc vùng có offset 0 tại các mốc thử);
+- driver có giờ local khớp UTC tại các mốc thử rải trong năm.
+
+Giá trị aware được đổi theo instant bằng `astimezone(UTC)`; mọi giá trị không phải timestamp giữ nguyên. Nếu một trong hai điều kiện trên không chứng minh được, nguồn ném lỗi và adapter trả `ERROR`/`READ_FAILED` với `error_class=TIMEZONE_UNVERIFIED`, **không** đọc thêm hàng và không gán nhãn UTC tùy tiện. `format_utc` vẫn từ chối naive ở mọi biên khác.
+
+Cùng một instant thì `event_time_utc`, `source_available_at_utc`, cutoff, `obs1_`, `sn1_` và `env1_` không đổi dù Spark trả naive, aware `+00:00` hay aware `+02:00`; lineage `ingested_at_utc` vẫn chỉ để truy nguồn.
+
 ## Tự chạy và kiểm lại
 
 Từ gốc repo:
@@ -51,6 +65,7 @@ Bộ test dùng fixture synthetic inline, không đọc `data/`, không gọi Da
 - Phạm vi: incident, environment, service khác bị loại ngay cả khi nguồn trả hàng sai; service ngoài `service_scope` bị từ chối trước I/O.
 - Trạng thái: telemetry rỗng là gap, snapshot chưa công bố/drift là lỗi, lỗi quyền và timeout được lọc message, args/cursor sai không gọi nguồn.
 - SQL và phân trang: chỉ cột cố định, mọi giá trị nằm ở tham số, LIMIT có giới hạn, cursor không dùng lại được ở scope khác.
+- Timestamp Spark: fixture naive/aware `+02:00` cùng instant cho cùng snapshot/key; session hoặc driver không chứng minh UTC thì `READ_FAILED`/`TIMEZONE_UNVERIFIED`, không có SQL hay evidence; giá trị không phải timestamp giữ nguyên.
 
 Để tự thử với fixture của riêng bạn, dùng cấu trúc hàng đúng 22 cột Gold trong `tests/test_gold_observation_adapter.py` và khởi tạo:
 
@@ -76,6 +91,7 @@ print(envelope.status.value, envelope.counts.to_mapping(), envelope.result_envel
 ## Giới hạn hiện tại
 
 - Chưa đọc Gold live từ notebook và chưa đối chiếu fixture với snapshot workspace; mọi bằng chứng ở đây là local, deterministic.
+- Chưa đo lại session và driver thật của notebook sau sửa này; kiểm local dùng session/driver giả không thay thế probe runtime của T14.
 - Chưa có vòng tool calling, model, secret, egress, streaming hay trace sink; adapter không mint citation và không kiểm policy runtime.
 - Nhánh retrieval native và hai guard as-of của nó nằm ngoài module này; mặc định tắt theo hợp đồng.
 - Nguồn Spark dùng fingerprint từ khóa và hash integrity của đúng lát cắt incident/cutoff, có trần số hàng; vượt trần là lỗi, không "best effort".

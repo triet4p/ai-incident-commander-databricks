@@ -65,3 +65,5 @@
 
 - Fixed the six retrieval notebooks so their first cell exports as Databricks markdown instead of Python; the shared `dbutils`/`ruff` header comments now sit at the top of the first code cell.
 - Fixed the retrieval filters and ranking notebooks to honor the declared `project_src_path` widget, search the working directory and its parents, and fail with a clear message when the `synthetic_incidents` package is missing.
+
+- Fixed read-only Gold observations failing with `READ_FAILED` on Spark's naive timestamps: the adapter now verifies the session and driver timezones before labelling a value UTC, preserves the same instant for aware offsets, and fails closed when the timezone cannot be established.

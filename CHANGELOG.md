@@ -42,6 +42,7 @@
 - Added bounded token-counter observation to the model adapter for a later honest probe; cost and allowance are not inferred or enforced as a spend ceiling.
 - Added a closed HTTP/status error-class diagnostic in the probe result so a rejected provider turn can be classified without exposing raw error text, bodies, headers or credentials.
 - Added sanitized `OUTPUT_TRUNCATED` probe diagnostics with a closed finish-reason class and available token counters kept separate from completed exchanges.
+- Added a privacy-safe answer-validation subtype and closed response metadata to notebook probe summaries; raw answer content and provider messages remain excluded.
 
 ### Changed
 

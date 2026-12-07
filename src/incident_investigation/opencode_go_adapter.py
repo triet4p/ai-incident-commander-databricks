@@ -47,10 +47,14 @@ from .citation_gate import Claim, FinalAnswer
 from .dispatcher import ProposedToolCall
 from .runtime_policy import Channel, Message
 from .tool_loop import (
+    AnswerContentJsonType,
+    AnswerRejectionSubtype,
+    FailedAnswerDiagnostic,
     FailedModelExchange,
     ModelRequest,
     ModelStepFailed,
     ModelStepResult,
+    ResponseFinishReasonClass,
 )
 
 GO_CHAT_COMPLETIONS_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
@@ -489,7 +493,7 @@ def _step_from_response(response: TransportResponse) -> ModelStepResult:
     content = message.get("content")
     if not isinstance(content, str):
         raise ModelStepFailed("INVALID_RESPONSE")
-    return ModelStepResult(answer=_answer(content))
+    return ModelStepResult(answer=_answer(content, finish_reason))
 
 
 def _usage_counts(body: Mapping[str, object]) -> dict[str, int]:
@@ -581,37 +585,104 @@ def _proposals(
     return tuple(proposals), tuple(echoed)
 
 
-def _answer(content: str) -> FinalAnswer:
+def _answer(
+    content: str, finish_reason: object
+) -> FinalAnswer:
+    finish_class = _finish_reason_class(finish_reason)
     try:
         payload = json.loads(content)
     except json.JSONDecodeError:
-        raise ModelStepFailed("INVALID_ANSWER") from None
+        raise _invalid_answer(
+            AnswerRejectionSubtype.INVALID_JSON,
+            finish_class,
+            AnswerContentJsonType.INVALID_JSON,
+        ) from None
+
+    content_type = _json_type(payload)
     if not isinstance(payload, dict):
-        raise ModelStepFailed("INVALID_ANSWER")
+        raise _invalid_answer(
+            AnswerRejectionSubtype.ROOT_NOT_OBJECT, finish_class, content_type
+        )
     sections: dict[str, tuple[Claim, ...]] = {}
     for section in _ANSWER_SECTIONS:
         raw = payload.get(section, [])
         if raw is None:
             raw = []
         if not isinstance(raw, list):
-            raise ModelStepFailed("INVALID_ANSWER")
+            raise _invalid_answer(
+                AnswerRejectionSubtype.SECTION_NOT_ARRAY, finish_class, content_type
+            )
         claims: list[Claim] = []
         for item in raw:
             if not isinstance(item, Mapping):
-                raise ModelStepFailed("INVALID_ANSWER")
+                raise _invalid_answer(
+                    AnswerRejectionSubtype.CLAIM_NOT_OBJECT, finish_class, content_type
+                )
             text = item.get("text")
             citations = item.get("citations", [])
             scope = item.get("scope_sha256")
-            if (
-                not isinstance(text, str)
-                or not text.strip()
-                or not isinstance(citations, list)
-                or not all(isinstance(value, str) for value in citations)
-                or (scope is not None and not isinstance(scope, str))
+            if not isinstance(text, str) or not text.strip():
+                raise _invalid_answer(
+                    AnswerRejectionSubtype.CLAIM_TEXT_INVALID,
+                    finish_class,
+                    content_type,
+                )
+            if not isinstance(citations, list) or not all(
+                isinstance(value, str) for value in citations
             ):
-                raise ModelStepFailed("INVALID_ANSWER")
+                raise _invalid_answer(
+                    AnswerRejectionSubtype.CLAIM_CITATIONS_INVALID,
+                    finish_class,
+                    content_type,
+                )
+            if scope is not None and not isinstance(scope, str):
+                raise _invalid_answer(
+                    AnswerRejectionSubtype.CLAIM_SCOPE_INVALID,
+                    finish_class,
+                    content_type,
+                )
             claims.append(
                 Claim(text=text, citations=tuple(citations), scope_sha256=scope)
             )
         sections[section] = tuple(claims)
     return FinalAnswer(**sections)
+
+
+def _finish_reason_class(value: object) -> ResponseFinishReasonClass:
+    if not isinstance(value, str):
+        return ResponseFinishReasonClass.MISSING
+    return {
+        "stop": ResponseFinishReasonClass.STOP,
+        "tool_calls": ResponseFinishReasonClass.TOOL_CALLS,
+        "length": ResponseFinishReasonClass.LENGTH,
+        "content_filter": ResponseFinishReasonClass.CONTENT_FILTER,
+    }.get(value, ResponseFinishReasonClass.OTHER)
+
+
+def _json_type(value: object) -> AnswerContentJsonType:
+    if value is None:
+        return AnswerContentJsonType.NULL
+    if isinstance(value, bool):
+        return AnswerContentJsonType.BOOLEAN
+    if isinstance(value, (int, float)):
+        return AnswerContentJsonType.NUMBER
+    if isinstance(value, str):
+        return AnswerContentJsonType.STRING
+    if isinstance(value, list):
+        return AnswerContentJsonType.ARRAY
+    return AnswerContentJsonType.OBJECT
+
+
+def _invalid_answer(
+    subtype: AnswerRejectionSubtype,
+    finish_class: ResponseFinishReasonClass,
+    content_type: AnswerContentJsonType,
+) -> ModelStepFailed:
+    return ModelStepFailed(
+        "INVALID_ANSWER",
+        answer_diagnostic=FailedAnswerDiagnostic(
+            rejection_subtype=subtype,
+            finish_reason_class=finish_class,
+            content_json_type=content_type,
+        ),
+    )

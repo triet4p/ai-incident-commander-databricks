@@ -414,6 +414,49 @@ def test_probe_result_separates_truncated_exchange_from_completed_steps() -> Non
     assert secret not in json.dumps(payload)
 
 
+
+def test_probe_exit_projects_failed_answer_subtype_without_raw_response() -> None:
+    secret = "PRIVATE_ANSWER_SENTINEL"
+    content = json.dumps(
+        {
+            "observed": [{"text": " "}],
+            "unrecognized": secret,
+        }
+    )
+    adapter = OpenCodeGoChatAdapter(
+        credential=lambda: "synthetic-secret",
+        transport=_ResponseTransport(
+            TransportResponse(
+                status_code=200,
+                body={
+                    "choices": [
+                        {
+                            "message": {"content": content},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+            )
+        ),  # type: ignore[arg-type]
+        session_id="ses_invalid_answer",
+    )
+    entrypoint = _entrypoint(_config(), adapter)  # type: ignore[arg-type]
+
+    turn = entrypoint.ask("What can be observed?")
+    trace = entrypoint.project_trace()
+    payload = build_probe_exit_result(entrypoint=entrypoint, trace=trace)
+
+    assert turn.run.stop is StopStatus.ERROR
+    assert turn.run.detail == "INVALID_ANSWER"
+    assert payload["provider"]["answer_validation"] == {
+        "rejection_subtype": "CLAIM_TEXT_INVALID",
+        "finish_reason_class": "STOP",
+        "content_json_type": "OBJECT",
+    }
+    assert "answer_validation" not in trace.to_json()
+    assert secret not in trace.to_json()
+    assert secret not in json.dumps(payload)
+
 def test_notebook_exit_cell_returns_actual_sanitized_probe_result() -> None:
     config = _config()
     entrypoint = _entrypoint(config, ScriptedModel([propose(), cited_answer()]))

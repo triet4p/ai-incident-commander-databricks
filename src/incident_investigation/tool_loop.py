@@ -46,6 +46,51 @@ class StopStatus(StrEnum):
     ERROR = "ERROR"
 
 
+
+class AnswerRejectionSubtype(StrEnum):
+    """Closed answer-contract checks used only for a safe failed-answer summary."""
+
+    INVALID_JSON = "INVALID_JSON"
+    ROOT_NOT_OBJECT = "ROOT_NOT_OBJECT"
+    SECTION_NOT_ARRAY = "SECTION_NOT_ARRAY"
+    CLAIM_NOT_OBJECT = "CLAIM_NOT_OBJECT"
+    CLAIM_TEXT_INVALID = "CLAIM_TEXT_INVALID"
+    CLAIM_CITATIONS_INVALID = "CLAIM_CITATIONS_INVALID"
+    CLAIM_SCOPE_INVALID = "CLAIM_SCOPE_INVALID"
+
+
+class ResponseFinishReasonClass(StrEnum):
+    """Closed classes for the response finish-reason field."""
+
+    MISSING = "MISSING"
+    STOP = "STOP"
+    TOOL_CALLS = "TOOL_CALLS"
+    LENGTH = "LENGTH"
+    CONTENT_FILTER = "CONTENT_FILTER"
+    OTHER = "OTHER"
+
+
+class AnswerContentJsonType(StrEnum):
+    """JSON value category, never the value itself."""
+
+    INVALID_JSON = "INVALID_JSON"
+    OBJECT = "OBJECT"
+    ARRAY = "ARRAY"
+    STRING = "STRING"
+    NUMBER = "NUMBER"
+    BOOLEAN = "BOOLEAN"
+    NULL = "NULL"
+
+
+@dataclass(frozen=True)
+class FailedAnswerDiagnostic:
+    """Body-free metadata explaining one rejected answer contract."""
+
+    rejection_subtype: AnswerRejectionSubtype
+    finish_reason_class: ResponseFinishReasonClass
+    content_json_type: AnswerContentJsonType
+
+
 @dataclass(frozen=True)
 class FailedModelExchange:
     """Body-free counters and a closed finish-reason class for one failure."""
@@ -63,6 +108,7 @@ class ModelStepFailed(Exception):
         *,
         diagnostic: str = "",
         exchange: FailedModelExchange | None = None,
+        answer_diagnostic: FailedAnswerDiagnostic | None = None,
     ) -> None:
         super().__init__(label)
         self.label = label
@@ -70,6 +116,7 @@ class ModelStepFailed(Exception):
         # message, header, body or credential.
         self.diagnostic = diagnostic
         self.exchange = exchange
+        self.answer_diagnostic = answer_diagnostic
 
 
 @dataclass(frozen=True)
@@ -157,6 +204,7 @@ class RunResult:
     # contains a raw provider message, header or credential.
     provider_diagnostic: str = ""
     failed_exchange: FailedModelExchange | None = None
+    answer_diagnostic: FailedAnswerDiagnostic | None = None
 
 
 class ToolLoop:
@@ -265,6 +313,7 @@ class ToolLoop:
                     error.label,
                     diagnostic=error.diagnostic,
                     failed_exchange=error.exchange,
+                    answer_diagnostic=error.answer_diagnostic,
                 )
             invalid = self._register_assistant_calls(step)
             if invalid is not None:
@@ -442,6 +491,7 @@ class ToolLoop:
         check: CitationCheck | None = None,
         diagnostic: str = "",
         failed_exchange: FailedModelExchange | None = None,
+        answer_diagnostic: FailedAnswerDiagnostic | None = None,
     ) -> RunResult:
         return RunResult(
             stop=stop,
@@ -456,5 +506,6 @@ class ToolLoop:
             source_calls=self._dispatcher.source_calls,
             elapsed_s=max(0.0, self._clock() - self._start),
             provider_diagnostic=diagnostic,
+            answer_diagnostic=answer_diagnostic,
             failed_exchange=failed_exchange,
         )

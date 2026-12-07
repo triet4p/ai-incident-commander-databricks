@@ -1,6 +1,6 @@
 # Tái tạo điều tra sự cố từ notebook Databricks
 
-> **Trạng thái hiện tại:** T14 chưa đạt kiểm chứng end-to-end vì runtime đã dừng fail-closed trước khi có câu trả lời cuối cùng được kiểm tra citation. Kết quả vượt giới hạn payload phải dừng với `BUDGET_EXHAUSTED` / `PAYLOAD_LIMIT`, không giao một phần và không suy đoán câu trả lời. T15 giữ native retrieval **tắt**; `ONLINE`/`ready` không chứng minh cutoff/as-of. Demo hai ca present/missing, follow-up, mở lại trace và UI evidence chưa được xác minh hoàn tất. Hướng dẫn mô tả code và cách tự làm lại; không thay bằng chứng runtime.
+> **Trạng thái hiện tại:** T14 chưa đạt kiểm chứng end-to-end vì evidence sanitized mới nhất ghi nhận một Gold `HIT` đã giao, sau đó `ERROR` / `INVALID_ANSWER`; không có câu trả lời được publish hay citation pass. Các probe trước đó từng dừng ở `OUTPUT_TRUNCATED` hoặc `PAYLOAD_LIMIT`; không gộp các phân loại khác nhau thành một nguyên nhân. T15 giữ native retrieval **tắt**; `ONLINE`/`ready` không chứng minh cutoff/as-of. Demo hai ca present/missing, follow-up, mở lại trace và UI evidence chưa được xác minh hoàn tất. Hướng dẫn mô tả code và cách tự làm lại; không thay bằng chứng runtime.
 >
 > Hãy phân biệt **Đã quan sát** (được hồ sơ sanitized xác nhận), **Có trong code** (chưa chứng minh chạy ở runtime), **Hướng dẫn** (cần tự làm lại) và **Chưa xác minh**. Một notebook/job `SUCCESS` tự nó không chứng minh đã gọi model, dùng tool, đọc đúng dữ liệu hay ghi trace.
 
@@ -144,7 +144,33 @@ config cần được giữ lại để có thể tái lập run đã duyệt.
 
 Notebook mặc định chỉ hiển thị summary đã allowlist và kết thúc bằng `dbutils.notebook.exit(...)`. Với Jobs API, đọc `notebook_output.result`; cell `print()` không phải output API. `TERMINATED/SUCCESS` chỉ mô tả trạng thái task, không chứng minh provider response, tool call/result, citation hay answer. Đối chiếu cùng call ID, stop/reason, evidence/citation ID và scope hash từ summary; nếu thiếu/không khớp, dừng và báo gap, không đọc hoặc xuất payload thô.
 
-T14 chưa đạt end-to-end: runtime đã thực hiện đọc Gold trong scope được chọn, nhưng payload guard từ chối giao một kết quả quá lớn trước khi có answer/citation cuối cùng. Không diễn giải một phần HIT thành câu trả lời; dừng, xem mã stop đã lọc và yêu cầu owner review giới hạn trước khi chạy lại. Điều này là trạng thái hiện tại, không phải tuyên bố route thành công hay bằng chứng có answer.
+`INVALID_ANSWER` là nhãn từ parser/validator cục bộ sau khi nhận message hoàn tất,
+không phải mã lỗi provider và cũng không phải citation rejection. Summary probe
+đã lọc hiện có thể thêm `provider.answer_validation` với ba giá trị đóng:
+`rejection_subtype`, lớp `finish_reason` và kiểu JSON của content. Trường này chỉ
+xác định điều kiện contract bị từ chối; nó không tiết lộ nội dung, citation,
+prompt, evidence hay provider message. Nếu thiếu hoặc không hợp lệ, projection
+trả `null`, không suy đoán subtype. Xem giá trị này trong
+`notebook_output.result` chỉ sau khi candidate được review/checkpoint và probe
+được cho phép; không in hoặc thu thập response body để chẩn đoán.
+
+Trước thiết kế, đối chiếu tài liệu chính thức Databricks về
+[Chat Completions response](https://docs.databricks.com/aws/en/machine-learning/model-serving/query-chat-models)
+và
+[structured outputs](https://docs.databricks.com/aws/en/machine-learning/model-serving/structured-outputs).
+Databricks mô tả response envelope và có structured-output API, nhưng envelope
+không định nghĩa schema năm phần của ứng dụng. Chưa xác minh route/model của
+probe hỗ trợ schema đó; structured output cũng có giới hạn với tools/tool choice
+ở một số route/model. Vì vậy diagnostic chỉ đo chính xác nhánh validator hiện
+có, không tự bật `response_format` hay đổi hành vi model.
+
+T14 chưa đạt end-to-end: lỗi `INVALID_ANSWER` mới nhất xuất hiện sau khi một
+Gold `HIT` được giao, nhưng record sanitized không có subtype, response content
+hay finish metadata. Không kết luận citation gate thất bại: nó chạy sau khi
+adapter trả được `FinalAnswer`, trong khi probe này chưa có answer. Diagnostic
+candidate chỉ thêm lớp phân loại kín cho lần probe tương lai; chưa có subtype
+runtime được quan sát, chưa có câu trả lời/citation hợp lệ, và không có job mới
+được chạy trong task này.
 
 ## 6. Xem trace và provenance — chỉ sau T17
 
@@ -163,7 +189,7 @@ Trong lần tự thực hiện có UI, capture theo đúng thứ tự xảy ra: 
 Từ gốc repo, lệnh focused được ghi cho notebook entrypoint:
 
 ```powershell
-uv run pytest tests/test_notebook_entrypoint.py tests/test_safe_trace.py tests/test_smoke_scenarios.py tests/test_runtime_trust_dispatcher.py tests/test_tool_calling_orchestration.py tests/test_context_delivery_session.py -q
+uv run pytest tests/test_notebook_entrypoint.py tests/test_safe_trace.py tests/test_smoke_scenarios.py tests/test_runtime_trust_dispatcher.py tests/test_tool_calling_orchestration.py tests/test_context_delivery_session.py tests/test_opencode_go_adapter.py -q
 ```
 
 `tests/test_responses_agent.py` có thể skip nếu MLflow chưa cài; ghi skip đúng như đã quan sát, không suy runtime compatibility từ local test. [Smoke scenario guide](smoke-scenario-preparation.md) có targeted test `uv run pytest tests/test_smoke_scenarios.py -q`; [trace guide](safe-trace-recording.md) liệt kê thêm test trace/session/orchestration. Chạy đúng test concern đang thay đổi; local tests không gọi model, secret, Databricks hoặc trace sink.

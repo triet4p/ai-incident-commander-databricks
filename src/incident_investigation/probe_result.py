@@ -17,7 +17,7 @@ payload, not the job state, is the evidence about the investigation outcome.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping
 
 from .envelope import ReasonCode, ToolStatus
 from .notebook_entrypoint import InvestigationEntrypoint
@@ -35,6 +35,23 @@ _TOOL_STATUSES = frozenset(item.value for item in ToolStatus)
 _REASONS = frozenset(item.value for item in ReasonCode)
 _USAGE_KEYS = ("input_tokens", "output_tokens", "total_tokens")
 _FAILED_FINISH_REASON_CLASSES = frozenset({"LENGTH"})
+_ANSWER_REJECTION_SUBTYPES = frozenset(
+    {
+        "INVALID_JSON",
+        "ROOT_NOT_OBJECT",
+        "SECTION_NOT_ARRAY",
+        "CLAIM_NOT_OBJECT",
+        "CLAIM_TEXT_INVALID",
+        "CLAIM_CITATIONS_INVALID",
+        "CLAIM_SCOPE_INVALID",
+    }
+)
+_ANSWER_FINISH_REASON_CLASSES = frozenset(
+    {"MISSING", "STOP", "TOOL_CALLS", "LENGTH", "CONTENT_FILTER", "OTHER"}
+)
+_ANSWER_CONTENT_JSON_TYPES = frozenset(
+    {"INVALID_JSON", "OBJECT", "ARRAY", "STRING", "NUMBER", "BOOLEAN", "NULL"}
+)
 _REJECTION_STATUSES = frozenset({"HTTP_400", "HTTP_402"})
 _REJECTION_ERROR_TYPES = frozenset(
     {
@@ -121,7 +138,7 @@ def _count(value: object) -> int:
     return 0
 
 
-def _items(value: object) -> Sequence[object]:
+def _items(value: object) -> Collection[object]:
     return value if isinstance(value, (tuple, list, frozenset, set)) else ()
 
 
@@ -153,6 +170,28 @@ def _failed_exchange(value: object) -> dict[str, object] | None:
         return None
     usage = dict(getattr(value, "usage", ()))
     return {"finish_reason_class": reason, "usage": _usage(usage)}
+
+
+def _failed_answer_diagnostic(value: object) -> dict[str, str] | None:
+    """Project only the closed answer rejection and response metadata classes."""
+    if value is None:
+        return None
+    subtype = _known(
+        getattr(value, "rejection_subtype", None), _ANSWER_REJECTION_SUBTYPES
+    )
+    finish_reason = _known(
+        getattr(value, "finish_reason_class", None), _ANSWER_FINISH_REASON_CLASSES
+    )
+    content_type = _known(
+        getattr(value, "content_json_type", None), _ANSWER_CONTENT_JSON_TYPES
+    )
+    if subtype is None or finish_reason is None or content_type is None:
+        return None
+    return {
+        "rejection_subtype": subtype,
+        "finish_reason_class": finish_reason,
+        "content_json_type": content_type,
+    }
 
 
 def build_probe_exit_result(
@@ -243,6 +282,9 @@ def build_probe_exit_result(
                 getattr(run, "provider_diagnostic", ""), _REJECTION_CLASSES
             )
             or "",
+            "answer_validation": _failed_answer_diagnostic(
+                getattr(run, "answer_diagnostic", None)
+            ),
         },
         "tool": {"calls": calls},
         "result": {"by_call_id": by_call_id},

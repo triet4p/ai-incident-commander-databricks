@@ -383,6 +383,78 @@ def test_final_answer_sections_become_contract_claims() -> None:
     )
 
 
+
+@pytest.mark.parametrize(
+    ("content", "expected_subtype", "expected_json_type"),
+    [
+        ("not JSON", "INVALID_JSON", "INVALID_JSON"),
+        ("[]", "ROOT_NOT_OBJECT", "ARRAY"),
+        (json.dumps({"observed": "not-an-array"}), "SECTION_NOT_ARRAY", "OBJECT"),
+        (json.dumps({"observed": [None]}), "CLAIM_NOT_OBJECT", "OBJECT"),
+        (
+            json.dumps({"observed": [{"text": " " }]}),
+            "CLAIM_TEXT_INVALID",
+            "OBJECT",
+        ),
+        (
+            json.dumps({"observed": [{"text": "fact", "citations": [None]}]}),
+            "CLAIM_CITATIONS_INVALID",
+            "OBJECT",
+        ),
+        (
+            json.dumps({"observed": [{"text": "fact", "scope_sha256": 1}]}),
+            "CLAIM_SCOPE_INVALID",
+            "OBJECT",
+        ),
+    ],
+)
+def test_invalid_answer_reports_exact_closed_contract_subtype(
+    content: str, expected_subtype: str, expected_json_type: str
+) -> None:
+    transport = FakeTransport([_chat_response(content=content)])
+
+    with pytest.raises(ModelStepFailed) as raised:
+        _adapter(transport).next_step(_request())
+
+    assert raised.value.label == "INVALID_ANSWER"
+    diagnostic = raised.value.answer_diagnostic
+    assert diagnostic is not None
+    assert diagnostic.rejection_subtype == expected_subtype
+    assert diagnostic.finish_reason_class == "STOP"
+    assert diagnostic.content_json_type == expected_json_type
+
+
+def test_invalid_answer_diagnostic_never_retains_response_or_unknown_metadata() -> None:
+    response_secret = "PRIVATE_ANSWER_SENTINEL"
+    content = json.dumps(
+        {
+            "observed": [{"text": " "}],
+            "unrecognized": response_secret,
+        }
+    )
+    transport = FakeTransport(
+        [
+            _chat_response(
+                body={
+                    "choices": [
+                        {
+                            "message": {"content": content},
+                            "finish_reason": response_secret,
+                        }
+                    ]
+                }
+            )
+        ]
+    )
+
+    with pytest.raises(ModelStepFailed) as raised:
+        _adapter(transport).next_step(_request())
+
+    assert raised.value.answer_diagnostic is not None
+    assert raised.value.answer_diagnostic.finish_reason_class == "OTHER"
+    assert response_secret not in str(raised.value)
+    assert response_secret not in repr(raised.value.__dict__)
+
 @pytest.mark.parametrize(
     "credential",
     [

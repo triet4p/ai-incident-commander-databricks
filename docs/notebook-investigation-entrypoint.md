@@ -169,6 +169,10 @@ Payload `investigation-probe-result/v1` gồm:
 - `provider`: tên config route, số model step hoàn thành và `response_observed`
   (có step trả kết quả), cộng usage số nếu adapter có trả; **không** suy
   auth/egress/quota từ `SUCCESS` hay từ số step.
+- `provider.answer_validation`: với answer cuối bị từ chối, projection gồm ba
+  giá trị đóng `rejection_subtype`, `finish_reason_class` và `content_json_type`;
+  nếu không có diagnostic thì là `null`. Giá trị lạ bị lọc thành `null`. Đây là
+  chẩn đoán riêng trong probe output, không thuộc `TraceRecord` hay trace export.
 - `tool.calls` và `result.by_call_id`: call ID runtime, protocol ID, tên tool,
   vòng, status, mã lý do, hash envelope, số evidence key, byte và cờ
   `delivered`/`gated_in`, ghép theo cùng call ID; không có body hay snippet.
@@ -176,6 +180,26 @@ Payload `investigation-probe-result/v1` gồm:
   citation ID; **không** có text câu hỏi hay câu trả lời.
 - `trace`: schema/run/scope hash, số turn, dropped field và state projection;
   không tuyên bố đã export.
+
+For `INVALID_ANSWER`, `rejection_subtype` identifies the first rejected
+validation check (in source order):
+
+| Subtype | Rejected condition |
+| --- | --- |
+| `INVALID_JSON` | Content could not be parsed as JSON. |
+| `ROOT_NOT_OBJECT` | Parsed JSON root was not an object. |
+| `SECTION_NOT_ARRAY` | A present answer section was neither an array nor `null`. |
+| `CLAIM_NOT_OBJECT` | A section item was not an object. |
+| `CLAIM_TEXT_INVALID` | A claim had missing, non-string, or blank `text`. |
+| `CLAIM_CITATIONS_INVALID` | `citations` was not a string array. |
+| `CLAIM_SCOPE_INVALID` | Present `scope_sha256` was not a string. |
+
+`finish_reason_class` is one of `MISSING`, `STOP`, `TOOL_CALLS`, `LENGTH`,
+`CONTENT_FILTER`, or `OTHER`. `content_json_type` is one of `INVALID_JSON`,
+`OBJECT`, `ARRAY`, `STRING`, `NUMBER`, `BOOLEAN`, or `NULL`; these categories
+never include the parsed value. This summary is downstream of the local
+validation path. Citation-gate failures remain distinct and retain their existing
+`CITATION_REJECTED` status.
 
 Mọi giá trị được lọc lại theo vocabulary/định dạng cố định; giá trị lạ trở thành
 chuỗi rỗng hoặc `UNCLASSIFIED`. Payload này là nơi quan sát kết quả probe có

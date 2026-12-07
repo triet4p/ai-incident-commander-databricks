@@ -8,7 +8,7 @@ turns use an inline scripted model and fixture sources only.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +33,16 @@ from incident_investigation import (
     build_proof_projection,
     redact_span,
 )
+
+from incident_investigation import FixtureTimelineSource
+from incident_investigation.evidence import SnapshotState
+from incident_investigation.probe_proof import (
+    ProbeScopeNotPublished,
+    _matches_expected_arguments,
+    require_published_probe_snapshot,
+)
+
+from incident_investigation.timeline_tool import TimelineReadConfig
 from incident_investigation.opencode_go_adapter import (
     OpenCodeGoChatAdapter,
     TransportResponse,
@@ -47,6 +57,7 @@ from tests._investigation_fixtures import (
     cited_answer,
     config_values,
     dispatcher,
+    gold_row,
     propose,
     scope,
 )
@@ -66,12 +77,22 @@ def _entrypoint(
     config: NotebookConfig,
     model: ScriptedModel,
     proof_tracker: ProbeProofTracker | None = None,
+    timeline_rows: Sequence[Mapping[str, object]] | None = None,
+    expected_snapshot_sha256: str | None = None,
 ) -> InvestigationEntrypoint:
     return InvestigationEntrypoint(
         config=config,
         dispatcher=dispatcher(
             current_scope=config.scope,
             max_tool_calls=config.budget.max_session_tool_calls,
+            timeline_rows=timeline_rows,
+            timeline_config=(
+                TimelineReadConfig(
+                    expected_snapshot_sha256=expected_snapshot_sha256
+                )
+                if expected_snapshot_sha256 is not None
+                else None
+            ),
         ),
         model=model,
         proof_tracker=proof_tracker,
@@ -687,27 +708,35 @@ def test_probe_result_filters_injected_sensitive_values() -> None:
     assert payload["answer"]["published"] is False
 
 
-def test_probe_proof_tracks_real_dispatch_and_synthetic_value_privately() -> None:
+def test_probe_proof_tracks_published_non_neutral_scope_privately() -> None:
+    service_id = "payments-db"
+    proof_scope = scope(affected_service_id=service_id)
+    rows = (gold_row(service_id=service_id),)
+    snapshot_source = FixtureTimelineSource(rows)
+    proof_snapshot_sha256 = require_published_probe_snapshot(
+        proof_scope, snapshot_source
+    )
     contract = ProbeProofContract(
         expected_tool_name="read_incident_timeline",
         expected_arguments={
             "evidence_types": ["ALERT_EVENT"],
-            "service_ids": ["checkout-api"],
+            "service_ids": [service_id],
             "page_size": 1,
         },
     )
     tracker = ProbeProofTracker(contract)
+    tracker.observe_scope_verified(proof_snapshot_sha256)
     proposal = ProposedToolCall(
         "read_incident_timeline",
         {
             "evidence_types": ["ALERT_EVENT"],
-            "service_ids": ["checkout-api"],
+            "service_ids": [service_id],
             "page_size": 1,
         },
         "public-proof-call",
     )
     entrypoint = _entrypoint(
-        _config(),
+        _config(scope=proof_scope),
         ScriptedModel(
             [
                 lambda _request: ModelStepResult(tool_calls=(proposal,)),
@@ -715,6 +744,8 @@ def test_probe_proof_tracks_real_dispatch_and_synthetic_value_privately() -> Non
             ]
         ),
         proof_tracker=tracker,
+        timeline_rows=rows,
+        expected_snapshot_sha256=proof_snapshot_sha256,
     )
     turn = entrypoint.ask("Read one public alert and report its observed summary.")
     payload = build_probe_exit_result(
@@ -723,21 +754,95 @@ def test_probe_proof_tracks_real_dispatch_and_synthetic_value_privately() -> Non
     assert turn.run.stop is StopStatus.COMPLETED
     assert payload["proof"]["valid_expected_args"] == "MATCH"
     assert payload["proof"]["synthetic_value_match"] == "MATCH"
+    assert payload["proof"]["published_scope"] == "MATCH"
     assert payload["proof"]["runtime_identity"] == "UNKNOWN"
     assert (
         payload["proof"]["runtime_identity_reason"]
         == "COMPARISON_SOURCE_NOT_AUTHORIZED"
     )
     rendered = json.dumps(payload["proof"])
-    assert "state = FIRING" not in rendered
-    assert "checkout-api" not in rendered
-    assert "public-proof-call" not in rendered
+    for private_value in (
+        "state = FIRING",
+        service_id,
+        "public-proof-call",
+        proof_snapshot_sha256,
+    ):
+        assert private_value not in rendered
     assert set(payload["proof"]["dependencies"]) == {"pydantic", "mlflow"}
     assert all(
         isinstance(value["imported"], bool)
         and isinstance(value["installed_version"], str)
         for value in payload["proof"]["dependencies"].values()
     )
+
+def test_probe_scope_requires_a_nonempty_published_snapshot() -> None:
+    published_source = FixtureTimelineSource((gold_row(),))
+    snapshot_sha256 = require_published_probe_snapshot(scope(), published_source)
+    assert snapshot_sha256
+    assert published_source.snapshot_calls == 1
+
+    private_incident = "PRIVATE_SCOPE_SENTINEL"
+    for state in (SnapshotState.NOT_PUBLISHED, SnapshotState.PUBLISHED):
+        source = FixtureTimelineSource((), state=state)
+        with pytest.raises(ProbeScopeNotPublished) as caught:
+            require_published_probe_snapshot(scope(incident_id=private_incident), source)
+        assert caught.value.code == "PROOF_REQUIRES_PUBLISHED_SCOPE"
+        assert private_incident not in str(caught.value)
+        assert source.snapshot_calls == 1
+
+
+def test_probe_argument_proof_reports_safe_key_and_type_differences() -> None:
+    expected = {
+        "evidence_types": ("ALERT_EVENT",),
+        "service_ids": ("checkout-api",),
+        "page_size": 1,
+    }
+    actual = {
+        "evidence_types": ["ALERT_EVENT"],
+        "service_ids": ["PRIVATE_SCOPE_SENTINEL"],
+        "page_size": True,
+        "private_argument_name": "PRIVATE_VALUE_SENTINEL",
+    }
+    assert not _matches_expected_arguments(actual, expected)
+
+    tracker = ProbeProofTracker(
+        ProbeProofContract(
+            "read_incident_timeline",
+            {
+                "evidence_types": ["ALERT_EVENT"],
+                "service_ids": ["checkout-api"],
+                "page_size": 1,
+            },
+        )
+    )
+    tracker.observe_call(
+        SimpleNamespace(tool_name="read_incident_timeline", arguments=actual),
+        SimpleNamespace(
+            tool_name="read_incident_timeline",
+            gated_in=False,
+        ),
+        (),
+        delivered=False,
+    )
+    projection = tracker.projection()
+    diagnostics = projection["argument_checks"]
+    assert projection["valid_expected_args"] == "MISMATCH"
+    assert diagnostics["service_ids"] == {
+        "expected_type": "array[string]",
+        "actual_type": "array[string]",
+        "state": "VALUE_MISMATCH",
+    }
+    assert diagnostics["page_size"] == {
+        "expected_type": "integer",
+        "actual_type": "boolean",
+        "state": "TYPE_MISMATCH",
+    }
+    assert diagnostics["unexpected_keys"] == "PRESENT"
+    assert diagnostics["gated_in"] == "MISMATCH"
+    rendered = json.dumps(projection)
+    assert "PRIVATE_SCOPE_SENTINEL" not in rendered
+    assert "PRIVATE_VALUE_SENTINEL" not in rendered
+    assert "private_argument_name" not in rendered
 
 
 def test_probe_proof_keeps_negative_and_unobserved_checks_distinct() -> None:
@@ -771,6 +876,9 @@ def test_probe_proof_keeps_negative_and_unobserved_checks_distinct() -> None:
     )
     entrypoint.ask("Read one public alert.")
     assert tracker.projection()["valid_expected_args"] == "MISMATCH"
+    assert tracker.projection()["argument_checks"]["page_size"]["state"] == (
+        "VALUE_MISMATCH"
+    )
     assert tracker.projection()["synthetic_value_match"] == "UNKNOWN"
 
     repeated_value_tracker = ProbeProofTracker(contract)
@@ -818,16 +926,9 @@ def test_probe_identity_comparison_emits_only_state_and_reason() -> None:
     assert tracker.projection()["runtime_identity"] == "UNKNOWN"
 
 
-def test_notebook_proof_guard_rejects_wrong_scope_or_preloaded_strategy() -> None:
+def test_notebook_proof_guard_requires_on_demand_strategy_not_neutral_fixture() -> None:
     snippet = _guard_snippet()
-    public_scope = SimpleNamespace(
-        incident_id="incident-neutral-present",
-        affected_service_id="checkout-api",
-        service_scope=("checkout-api", "inventory-service", "payments-adapter"),
-    )
-    scenario = SimpleNamespace(
-        comparison=SimpleNamespace(scope=public_scope)
-    )
+    scenario = SimpleNamespace(comparison=SimpleNamespace(scope=scope()))
     base = {
         "json": json,
         "prove_public_read": True,
@@ -847,7 +948,7 @@ def test_notebook_proof_guard_rejects_wrong_scope_or_preloaded_strategy() -> Non
         {
             **base,
             "dbutils": preloaded_dbutils,
-            "scope": public_scope,
+            "scope": scope(),
             "strategy": ContextMode.PRELOADED,
             "ContextMode": ContextMode,
         },
@@ -856,26 +957,22 @@ def test_notebook_proof_guard_rejects_wrong_scope_or_preloaded_strategy() -> Non
         "PROOF_REQUIRES_ON_DEMAND"
     )
 
-    unrelated_scope = SimpleNamespace(
-        incident_id="unrelated-incident",
-        affected_service_id="checkout-api",
-        service_scope=public_scope.service_scope,
+    published_scope = scope(
+        incident_id="generated-synthetic-incident",
+        affected_service_id="payments-db",
     )
-    unrelated_dbutils = _DbutilsStub()
+    on_demand_dbutils = _DbutilsStub()
     exec(
         snippet,
         {
             **base,
-            "dbutils": unrelated_dbutils,
-            "scope": unrelated_scope,
+            "dbutils": on_demand_dbutils,
+            "scope": published_scope,
             "strategy": ContextMode.ON_DEMAND,
             "ContextMode": ContextMode,
         },
     )
-    assert json.loads(unrelated_dbutils.notebook.result or "")["reason"] == (
-        "PROOF_REQUIRES_NEUTRAL_PUBLIC_SCOPE"
-    )
-
+    assert on_demand_dbutils.notebook.result is None
 
 def test_proof_tracker_requires_on_demand_context() -> None:
     config = NotebookConfig(**config_values(strategy=ContextMode.PRELOADED))

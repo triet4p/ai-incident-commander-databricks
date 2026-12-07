@@ -8,7 +8,7 @@ own scope without trusting a workspace lookup.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,6 +31,8 @@ from incident_investigation.retrieval_tool import (
 from synthetic_incidents.retrieval_baseline import RANKING_CONFIG_SHA256
 from synthetic_incidents.retrieval_chunking import ChunkConfig
 from synthetic_incidents.retrieval_snapshot import SnapshotSelector, read_snapshot
+
+from incident_investigation.timeline_tool import TimelineReadConfig
 
 BATCH = "batch-demo-01"
 MANIFEST = "retrieval-v1"
@@ -140,14 +142,21 @@ def scope(**changes: object) -> InvestigationScope:
 
 
 def dispatcher(
-    *, current_scope: InvestigationScope | None = None, max_tool_calls: int = 4
+    *,
+    current_scope: InvestigationScope | None = None,
+    max_tool_calls: int = 4,
+    timeline_rows: Sequence[Mapping[str, object]] | None = None,
+    timeline_config: TimelineReadConfig | None = None,
 ) -> ToolDispatcher:
     return ToolDispatcher(
         scope=current_scope or scope(),
-        timeline_source=FixtureTimelineSource((gold_row(),)),
+        timeline_source=FixtureTimelineSource(
+            tuple(timeline_rows) if timeline_rows is not None else (gold_row(),)
+        ),
         retrieval_source=FixtureRetrievalSource(
             [PAIR[0]], {str(PAIR[0]["uri"]): PAIR[1]}
         ),
+        timeline_config=timeline_config,
         max_tool_calls=max_tool_calls,
         search_config=SearchReadConfig(),
         now=lambda: CREATED,

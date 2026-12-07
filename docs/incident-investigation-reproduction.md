@@ -89,6 +89,27 @@ Notebook dò `src/` đồng thời với file notebook; `project_src_path` chỉ
 
 `scope_config_json` rỗng dùng fixture neutral có sẵn trong notebook; đó là cấu hình synthetic để kiểm bootstrap, **không phải snapshot Gold live**. Một lần điều tra live cần truyền scope mapping đã được xác minh, pin tường minh `batch_id`, `manifest_version`, `diagnostic_cutoff_utc`, cửa sổ, fingerprint và các cấu hình retrieval theo contract. Không chọn "latest" và không sửa scope giữa các chiến lược context hoặc follow-up.
 
+Khi bật `prove_public_read`, chọn một scope synthetic **đã được pipeline
+publish** thay vì giả định fixture neutral có snapshot live. Xác minh incident
+và cutoff chính xác bằng truy vấn đọc; ví dụ CLI giới hạn số hàng:
+
+```powershell
+uv run python -m synthetic_incidents query-gold `
+  --profile AI-Incident-Commander `
+  --warehouse-id <approved-warehouse-id> `
+  --incident-id <published-incident-id> `
+  --diagnostic-cutoff-utc <exact-ISO-8601-cutoff>
+```
+
+`query-gold` trả observation rows; chỉ dùng dữ liệu synthetic được phép và không
+chép observation/raw logs vào artifact. Khi chỉ cần xác nhận publication, dùng
+SQL aggregate `COUNT(*)` cùng `source_name`/`source_batch_id` trên cùng bảng
+`ai_incident_commander.gold_layer.incident_timeline`, với đúng `incident_id` và
+cutoff; không chọn “latest” hoặc thử cutoff rộng hơn. Notebook tự kiểm tra cùng
+exact pair trước model, pin fingerprint và chặn nếu snapshot vắng mặt; thay đổi
+snapshot giữa preflight và call tạo `SNAPSHOT_DRIFT`. Không có thao tác publish
+hoặc sửa dữ liệu trong probe.
+
 Các widget hiện có trong `notebooks/agent_investigation.py`:
 
 | Widget | Mặc định | Cách dùng / ranh giới |
@@ -96,7 +117,7 @@ Các widget hiện có trong `notebooks/agent_investigation.py`:
 | `run_probe` | `false` | Công tắc rõ ràng; `false` chỉ kiểm cấu hình và trả `PROBE_NOT_RUN`, không gọi model. Chỉ bật sau khi toàn bộ điều kiện ở §1–3 đạt. |
 | `run_follow_up` | `false` | Chỉ bật cho follow-up cùng phiên sau probe đã chạy; không đổi incident, scope, cutoff hay session. |
 | `context_strategy` | `PRELOADED` | Chọn `PRELOADED` hoặc `ON_DEMAND`; phép so sánh giữ nguyên scope, snapshot, cutoff, cấu hình và budget, chỉ khác thời điểm giao context. |
-| `budget_profile` | `probe` | `probe` dùng giới hạn thử nghiệm nhỏ tường minh; `custom` dùng sáu setting có thể chỉnh bên dưới. |
+| `budget_profile` | `probe` | Preset nhỏ 2 rounds/2 calls mỗi turn/4 calls mỗi session; `custom` dùng sáu giới hạn có thể chỉnh bên dưới. Không ép cap 1/1. |
 | `max_rounds` | `12` | Chỉ dùng với `custom`; 1–64 bước model mỗi turn. |
 | `max_tool_calls` | `24` | Chỉ dùng với `custom`; 1–256 tool call mỗi turn. |
 | `max_session_tool_calls` | `48` | Chỉ dùng với `custom`; trần tích lũy của dispatcher cho turn đầu và follow-up, 1–1.024, tối thiểu bằng `max_tool_calls`. |
@@ -118,6 +139,19 @@ nhưng vẫn có trần; hãy điều chỉnh theo thử nghiệm đã duyệt, 
 mục tiêu chung cho mọi workload. `run_follow_up=true` dùng chung session cap nên
 cần để đủ call cho cả hai turn. Giới hạn cao không đảm bảo có câu trả lời cuối:
 payload, citation, provider và timeout guard vẫn dừng run khi chạm trần.
+
+`max_tool_calls` và `max_session_tool_calls` chỉ có hiệu lực ở profile `custom`;
+chọn cap theo probe đã duyệt và giữ tổng session không nhỏ hơn mỗi turn. Không
+đổi production limits để bù cho scope chưa publish.
+
+Trước khi gửi run, xác nhận người vận hành đọc được Jobs `get-run` và
+`get-run-output` trên profile/identity đã duyệt. Sau run, lưu run/task IDs,
+start/end times, trạng thái, exact closed `reason_codes`, paired call ID,
+`gated_in`/`delivered`, số source calls và projection proof; so sánh arguments
+trong bộ nhớ theo key/type/value rồi chỉ giữ `argument_checks` (type và kết quả
+per-key) đã redacted, không ghi argument values. Không lưu credentials, raw
+answer/evidence hoặc payload model. Nếu output/log endpoint không truy cập được,
+dừng trước lần probe tiếp theo.
 
 `native_retrieval` không phải widget bật/tắt ở notebook: scope notebook giữ native off. Không thêm native bằng tay, không coi index readiness là as-of evidence.
 

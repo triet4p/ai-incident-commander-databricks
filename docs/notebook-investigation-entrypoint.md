@@ -187,19 +187,30 @@ Payload `investigation-probe-result/v1` gồm:
   metadata thực tế của `pydantic`/`mlflow` trong interpreter; không bịa phiên bản
   kỳ vọng hay khẳng định lệnh cài đặt đã chạy.
 
-Để chạy check tổng hợp tùy chọn trong notebook, chỉ dùng case `neutral-present`
-đã có scope công khai, bật `run_probe=true`, đặt `context_strategy=ON_DEMAND` và
-`prove_public_read=true`. Nếu incident/service scope khác case đó hoặc strategy
-không phải `ON_DEMAND`, notebook dừng trước model/source I/O với nhãn cố định.
-Contract yêu cầu đúng `read_incident_timeline` với `evidence_types=[ALERT_EVENT]`,
-`service_ids=[affected_service_id]`, `page_size=1`. Hook trong `ToolLoop` so sánh
-proposal thực với contract sau dispatch; cùng call phải trả `HIT`, được gửi về
-model, và trường `observation_summary` phải không có trong message trước call.
-Sau đó answer phải chứa đúng giá trị này trong claim có citation từ cùng paired
-call và qua citation gate. Chỉ kết quả trạng thái đi vào exit payload; giá trị
-được giữ tạm trong bộ nhớ của lượt điều tra và xóa sau đối chiếu. Điều này chứng
-minh literal echo/citation của fixture, không chứng minh entailment hay tính đúng
-của phần ngữ nghĩa rộng hơn.
+Tùy chọn `prove_public_read=true` dành cho một lần đọc timeline thật trên snapshot
+synthetic đã publish. `scope_config_json` rỗng chỉ dùng scope neutral để kiểm
+bootstrap; không mặc định scope đó có hàng Gold. Với mapping khác, notebook vẫn
+giữ `scope` đã validate và yêu cầu `context_strategy=ON_DEMAND`, nhưng trước khi
+gọi model nó kiểm tra snapshot chính xác theo incident/cutoff, tạo fingerprint
+cấu trúc và chặn trước model với `PROOF_REQUIRES_PUBLISHED_SCOPE` nếu chưa có
+snapshot không rỗng. Fingerprint được pin vào `TimelineReadConfig`; call thật
+phải thấy cùng snapshot, nếu không sẽ bị `SNAPSHOT_DRIFT`.
+
+Contract không nhận tool/evidence/service tùy ý: chỉ
+`read_incident_timeline`, `evidence_types=[ALERT_EVENT]`, đúng một
+`service_ids=[scope.affected_service_id]` và `page_size=1`. Dispatcher vẫn kiểm
+schema, membership theo service scope, cutoff/window và fixed Gold source. Proof
+so sánh proposal thực với các giá trị trên; chỉ cùng call phải trả `HIT`, được
+gửi về model, và trường `observation_summary` phải không có trong message trước
+call. Sau đó answer phải chứa đúng giá trị ấy trong claim có citation từ cùng
+paired call và qua citation gate. `published_scope` trong projection ghi trạng
+thái preflight; `argument_checks` ghi theo từng key contract loại expected/observed
+và trạng thái `MATCH`/`TYPE_MISMATCH`/`VALUE_MISMATCH`/`MISSING`, kèm việc có key
+lạ hay không. Giá trị tham số, tên key lạ, ID, fingerprint, observation và answer
+không được xuất vào projection. `valid_expected_args` và `synthetic_value_match`
+vẫn chỉ là `MATCH`/`MISMATCH`/`UNKNOWN`. Đây là bằng chứng literal echo/citation
+của một call đã đọc; không chứng minh entailment rộng hơn hay tính đúng của toàn
+bộ câu trả lời.
 
 Không có nguồn so sánh identity operator nào được duyệt nên không truy vấn hoặc
 xuất `session_user()` trong check này; status là `UNKNOWN` kèm reason, không thay

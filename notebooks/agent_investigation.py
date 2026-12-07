@@ -114,6 +114,11 @@ from incident_investigation import (
     build_neutral_scenarios,
     build_probe_exit_result,
 )
+from incident_investigation.probe_proof import (
+    ProbeScopeNotPublished,
+    require_published_probe_snapshot,
+)
+from incident_investigation.timeline_tool import TimelineReadConfig
 from synthetic_incidents.databricks_retrieval_snapshot import DatabricksSnapshotReader
 
 spark.conf.set("spark.sql.session.timeZone", "UTC")
@@ -190,12 +195,6 @@ proof_tracker = (
 # Fail closed before any source read or model request. The preview run id is
 # valid for inspection only; probe_enabled still defaults to false.
 blocked = None
-if prove_public_read and (
-    scope.incident_id != scenario.comparison.scope.incident_id
-    or scope.affected_service_id != scenario.comparison.scope.affected_service_id
-    or scope.service_scope != scenario.comparison.scope.service_scope
-):
-    blocked = "PROOF_REQUIRES_NEUTRAL_PUBLIC_SCOPE"
 if prove_public_read and strategy is not ContextMode.ON_DEMAND:
     blocked = "PROOF_REQUIRES_ON_DEMAND"
 if config.probe_enabled:
@@ -208,16 +207,35 @@ if config.probe_enabled:
 if blocked is not None:
     dbutils.notebook.exit(json.dumps({"stop": "BLOCKED", "reason": blocked}))
 
+# Pin the optional proof to one verified published Gold slice before any model
+# request. The timeline adapter repeats this fingerprint check on the real call.
+timeline_source = SparkTimelineSource(spark)
+timeline_config = None
+if prove_public_read and config.probe_enabled:
+    try:
+        proof_snapshot_sha256 = require_published_probe_snapshot(
+            scope, timeline_source
+        )
+    except ProbeScopeNotPublished as error:
+        dbutils.notebook.exit(
+            json.dumps({"stop": "BLOCKED", "reason": error.code})
+        )
+    proof_tracker.observe_scope_verified(proof_snapshot_sha256)
+    timeline_config = TimelineReadConfig(
+        expected_snapshot_sha256=proof_snapshot_sha256
+    )
+
 # COMMAND ----------
 
 # Real read sources under notebook identity: fixed SQL for Gold, exact verified
 # snapshot bytes for retrieval. Neither source can be widened by request text.
 dispatcher = ToolDispatcher(
     scope=scope,
-    timeline_source=SparkTimelineSource(spark),
+    timeline_source=timeline_source,
     retrieval_source=NotebookRetrievalSource(
         DatabricksSnapshotReader(spark, dbutils.fs), dbutils.fs
     ),
+    timeline_config=timeline_config,
     max_tool_calls=budget.max_session_tool_calls,
 )
 

@@ -53,6 +53,8 @@
 - Changed the investigation adapter to omit the application-imposed output-token ceiling while retaining provider limits, response-size bounds, timeout and loop safety; truncated responses remain sanitized.
 - Changed final investigation responses to request one JSON-only object with all five answer sections; runtime JSON parsing and citation validation remain in force.
 
+- Enabled the public-read proof for any validated scope whose exact synthetic Gold snapshot is currently published; preflight pins its structural fingerprint to the real tool read, while tool/evidence/page-size and scope-membership guards remain fixed.
+
 ### Removed
 
 - Removed the local `run-pipeline` command and its status-file resume path; the notebook entry point derives progress from durable project tables instead.

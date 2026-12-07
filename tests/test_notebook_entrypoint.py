@@ -23,11 +23,14 @@ from incident_investigation import (
     ModelRequest,
     ModelStepResult,
     NotebookConfig,
+    ProbeProofContract,
+    ProbeProofTracker,
     ProposedToolCall,
     RunBudget,
     StopStatus,
     TraceBridgeConfig,
     build_probe_exit_result,
+    build_proof_projection,
     redact_span,
 )
 from incident_investigation.opencode_go_adapter import (
@@ -60,7 +63,9 @@ def _config(**changes: object) -> NotebookConfig:
 
 
 def _entrypoint(
-    config: NotebookConfig, model: ScriptedModel
+    config: NotebookConfig,
+    model: ScriptedModel,
+    proof_tracker: ProbeProofTracker | None = None,
 ) -> InvestigationEntrypoint:
     return InvestigationEntrypoint(
         config=config,
@@ -69,6 +74,7 @@ def _entrypoint(
             max_tool_calls=config.budget.max_session_tool_calls,
         ),
         model=model,
+        proof_tracker=proof_tracker,
     )
 
 
@@ -501,6 +507,14 @@ def test_notebook_exit_cell_returns_actual_sanitized_probe_result() -> None:
         "granted_citations": list(summary.granted_citations),
     }
     assert payload["trace"]["turn_count"] == 1
+    assert payload["proof"]["valid_expected_args"] == "UNKNOWN"
+    assert payload["proof"]["synthetic_value_match"] == "UNKNOWN"
+    assert payload["proof"]["runtime_identity"] == "UNKNOWN"
+    assert (
+        payload["proof"]["runtime_identity_reason"]
+        == "COMPARISON_SOURCE_NOT_AUTHORIZED"
+    )
+    assert set(payload["proof"]["dependencies"]) == {"pydantic", "mlflow"}
     assert payload["trace"]["state"] == "PROJECTED_ONLY_EXPORT_DISABLED"
     assert payload["job_success_meaning"] == (
         "NOTEBOOK_COMPLETED_ONLY_NOT_TOOL_OR_MODEL_PROOF"
@@ -529,6 +543,7 @@ def test_notebook_blocked_exit_cell_only_returns_fixed_labels() -> None:
             snippet,
             {
                 "json": json,
+                "prove_public_read": False,
                 "dbutils": dbutils,
                 "MLFLOW_AVAILABLE": reason != "MLFLOW_UNAVAILABLE",
                 "config": SimpleNamespace(
@@ -553,6 +568,7 @@ def test_notebook_blocked_exit_cell_only_returns_fixed_labels() -> None:
         snippet,
         {
             "json": json,
+            "prove_public_read": False,
             "dbutils": dbutils,
             "MLFLOW_AVAILABLE": True,
             "config": SimpleNamespace(probe_enabled=False),
@@ -669,3 +685,210 @@ def test_probe_result_filters_injected_sensitive_values() -> None:
     assert payload["tool"]["calls"] == []
     assert payload["result"]["by_call_id"] == {}
     assert payload["answer"]["published"] is False
+
+
+def test_probe_proof_tracks_real_dispatch_and_synthetic_value_privately() -> None:
+    contract = ProbeProofContract(
+        expected_tool_name="read_incident_timeline",
+        expected_arguments={
+            "evidence_types": ["ALERT_EVENT"],
+            "service_ids": ["checkout-api"],
+            "page_size": 1,
+        },
+    )
+    tracker = ProbeProofTracker(contract)
+    proposal = ProposedToolCall(
+        "read_incident_timeline",
+        {
+            "evidence_types": ["ALERT_EVENT"],
+            "service_ids": ["checkout-api"],
+            "page_size": 1,
+        },
+        "public-proof-call",
+    )
+    entrypoint = _entrypoint(
+        _config(),
+        ScriptedModel(
+            [
+                lambda _request: ModelStepResult(tool_calls=(proposal,)),
+                cited_answer(),
+            ]
+        ),
+        proof_tracker=tracker,
+    )
+    turn = entrypoint.ask("Read one public alert and report its observed summary.")
+    payload = build_probe_exit_result(
+        entrypoint=entrypoint, trace=entrypoint.project_trace()
+    )
+    assert turn.run.stop is StopStatus.COMPLETED
+    assert payload["proof"]["valid_expected_args"] == "MATCH"
+    assert payload["proof"]["synthetic_value_match"] == "MATCH"
+    assert payload["proof"]["runtime_identity"] == "UNKNOWN"
+    assert (
+        payload["proof"]["runtime_identity_reason"]
+        == "COMPARISON_SOURCE_NOT_AUTHORIZED"
+    )
+    rendered = json.dumps(payload["proof"])
+    assert "state = FIRING" not in rendered
+    assert "checkout-api" not in rendered
+    assert "public-proof-call" not in rendered
+    assert set(payload["proof"]["dependencies"]) == {"pydantic", "mlflow"}
+    assert all(
+        isinstance(value["imported"], bool)
+        and isinstance(value["installed_version"], str)
+        for value in payload["proof"]["dependencies"].values()
+    )
+
+
+def test_probe_proof_keeps_negative_and_unobserved_checks_distinct() -> None:
+    contract = ProbeProofContract(
+        expected_tool_name="read_incident_timeline",
+        expected_arguments={
+            "evidence_types": ["ALERT_EVENT"],
+            "service_ids": ["checkout-api"],
+            "page_size": 1,
+        },
+    )
+    wrong = ProposedToolCall(
+        "read_incident_timeline",
+        {
+            "evidence_types": ["ALERT_EVENT"],
+            "service_ids": ["checkout-api"],
+            "page_size": 2,
+        },
+        "wrong-but-valid-call",
+    )
+    tracker = ProbeProofTracker(contract)
+    entrypoint = _entrypoint(
+        _config(),
+        ScriptedModel(
+            [
+                lambda _request: ModelStepResult(tool_calls=(wrong,)),
+                cited_answer(),
+            ]
+        ),
+        proof_tracker=tracker,
+    )
+    entrypoint.ask("Read one public alert.")
+    assert tracker.projection()["valid_expected_args"] == "MISMATCH"
+    assert tracker.projection()["synthetic_value_match"] == "UNKNOWN"
+
+    repeated_value_tracker = ProbeProofTracker(contract)
+    proposal = ProposedToolCall(
+        "read_incident_timeline",
+        {
+            "evidence_types": ["ALERT_EVENT"],
+            "service_ids": ["checkout-api"],
+            "page_size": 1,
+        },
+        "repeated-value-call",
+    )
+    repeated_entrypoint = _entrypoint(
+        _config(),
+        ScriptedModel(
+            [
+                lambda _request: ModelStepResult(tool_calls=(proposal,)),
+                cited_answer(),
+            ]
+        ),
+        proof_tracker=repeated_value_tracker,
+    )
+    repeated_entrypoint.ask("The value state = FIRING was already known.")
+    assert repeated_value_tracker.projection()["synthetic_value_match"] == "MISMATCH"
+    assert build_proof_projection()["valid_expected_args"] == "UNKNOWN"
+
+
+def test_probe_identity_comparison_emits_only_state_and_reason() -> None:
+    tracker = ProbeProofTracker(
+        ProbeProofContract(
+            "read_incident_timeline",
+            {
+                "evidence_types": ["ALERT_EVENT"],
+                "service_ids": ["checkout-api"],
+                "page_size": 1,
+            },
+        )
+    )
+    tracker.observe_identity("PRIVATE_RUNTIME_ID", "PRIVATE_RUNTIME_ID")
+    assert tracker.projection()["runtime_identity"] == "MATCH"
+    assert "PRIVATE_RUNTIME_ID" not in json.dumps(tracker.projection())
+    tracker.observe_identity("different-private-id", "expected-private-id")
+    assert tracker.projection()["runtime_identity"] == "MISMATCH"
+    tracker.observe_identity("observed-private-id", None)
+    assert tracker.projection()["runtime_identity"] == "UNKNOWN"
+
+
+def test_notebook_proof_guard_rejects_wrong_scope_or_preloaded_strategy() -> None:
+    snippet = _guard_snippet()
+    public_scope = SimpleNamespace(
+        incident_id="incident-neutral-present",
+        affected_service_id="checkout-api",
+        service_scope=("checkout-api", "inventory-service", "payments-adapter"),
+    )
+    scenario = SimpleNamespace(
+        comparison=SimpleNamespace(scope=public_scope)
+    )
+    base = {
+        "json": json,
+        "prove_public_read": True,
+        "scenario": scenario,
+        "MLFLOW_AVAILABLE": True,
+        "config": SimpleNamespace(
+            probe_enabled=True,
+            secret_scope="approved-scope",
+            secret_key="approved-key",
+            model_adapter_config_id="adapter-demo",
+        ),
+    }
+
+    preloaded_dbutils = _DbutilsStub()
+    exec(
+        snippet,
+        {
+            **base,
+            "dbutils": preloaded_dbutils,
+            "scope": public_scope,
+            "strategy": ContextMode.PRELOADED,
+            "ContextMode": ContextMode,
+        },
+    )
+    assert json.loads(preloaded_dbutils.notebook.result or "")["reason"] == (
+        "PROOF_REQUIRES_ON_DEMAND"
+    )
+
+    unrelated_scope = SimpleNamespace(
+        incident_id="unrelated-incident",
+        affected_service_id="checkout-api",
+        service_scope=public_scope.service_scope,
+    )
+    unrelated_dbutils = _DbutilsStub()
+    exec(
+        snippet,
+        {
+            **base,
+            "dbutils": unrelated_dbutils,
+            "scope": unrelated_scope,
+            "strategy": ContextMode.ON_DEMAND,
+            "ContextMode": ContextMode,
+        },
+    )
+    assert json.loads(unrelated_dbutils.notebook.result or "")["reason"] == (
+        "PROOF_REQUIRES_NEUTRAL_PUBLIC_SCOPE"
+    )
+
+
+def test_proof_tracker_requires_on_demand_context() -> None:
+    config = NotebookConfig(**config_values(strategy=ContextMode.PRELOADED))
+    tracker = ProbeProofTracker(
+        ProbeProofContract(
+            "read_incident_timeline",
+            {
+                "evidence_types": ["ALERT_EVENT"],
+                "service_ids": ["checkout-api"],
+                "page_size": 1,
+            },
+        )
+    )
+    with pytest.raises(EntrypointRejected) as caught:
+        _entrypoint(config, ScriptedModel([]), proof_tracker=tracker)
+    assert caught.value.code == "PROOF_REQUIRES_ON_DEMAND"

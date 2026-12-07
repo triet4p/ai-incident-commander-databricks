@@ -60,6 +60,9 @@ dbutils.widgets.text(
 )
 dbutils.widgets.text("question", "", "Neutral question; empty uses the fixture prompt")
 dbutils.widgets.text(
+    "prove_public_read", "false", "Optional one-row synthetic proof projection"
+)
+dbutils.widgets.text(
     "scope_config_json", "", "Optional validated scope mapping; empty uses fixture"
 )
 dbutils.widgets.text(
@@ -106,6 +109,8 @@ from incident_investigation import (
     RunBudget,
     SparkTimelineSource,
     ToolDispatcher,
+    ProbeProofContract,
+    ProbeProofTracker,
     build_neutral_scenarios,
     build_probe_exit_result,
 )
@@ -124,6 +129,15 @@ else:
     scope = scenario.comparison.scope
 strategy = ContextMode(dbutils.widgets.get("context_strategy").strip().upper())
 question = dbutils.widgets.get("question").strip() or scenario.case.agent_input.question
+prove_public_read = dbutils.widgets.get("prove_public_read").strip().lower() == "true"
+if prove_public_read:
+    question = (
+        "Read exactly one ALERT_EVENT for the in-scope service using "
+        "evidence_types=[ALERT_EVENT], service_ids=[the in-scope service], "
+        "and page_size=1. After the read, report its observation_summary "
+        "verbatim as an observed claim and cite that read. Do not infer "
+        "additional facts."
+    )
 
 # COMMAND ----------
 
@@ -158,10 +172,32 @@ config = NotebookConfig(
     ),
     probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
 )
+proof_tracker = (
+    ProbeProofTracker(
+        ProbeProofContract(
+            expected_tool_name="read_incident_timeline",
+            expected_arguments={
+                "evidence_types": ["ALERT_EVENT"],
+                "service_ids": [scope.affected_service_id],
+                "page_size": 1,
+            },
+        )
+    )
+    if prove_public_read
+    else None
+)
 
 # Fail closed before any source read or model request. The preview run id is
 # valid for inspection only; probe_enabled still defaults to false.
 blocked = None
+if prove_public_read and (
+    scope.incident_id != scenario.comparison.scope.incident_id
+    or scope.affected_service_id != scenario.comparison.scope.affected_service_id
+    or scope.service_scope != scenario.comparison.scope.service_scope
+):
+    blocked = "PROOF_REQUIRES_NEUTRAL_PUBLIC_SCOPE"
+if prove_public_read and strategy is not ContextMode.ON_DEMAND:
+    blocked = "PROOF_REQUIRES_ON_DEMAND"
 if config.probe_enabled:
     if not MLFLOW_AVAILABLE:
         blocked = "MLFLOW_UNAVAILABLE"
@@ -209,7 +245,12 @@ model = OpenCodeGoChatAdapter(
     credential=resolve_credential,
     timeout_s=budget.model_request_timeout_s,
 )
-entrypoint = InvestigationEntrypoint(config=config, dispatcher=dispatcher, model=model)
+entrypoint = InvestigationEntrypoint(
+    config=config,
+    dispatcher=dispatcher,
+    model=model,
+    proof_tracker=proof_tracker,
+)
 agent = InvestigationResponsesAgent(entrypoint=entrypoint)
 
 # MLflow auto-wraps subclass predict/predict_stream with tracing. With no

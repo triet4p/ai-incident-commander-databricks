@@ -22,6 +22,7 @@ from .citation_gate import FinalAnswer
 from .dispatcher import ProposedToolCall, ToolDispatcher
 from .investigation_session import InvestigationSession, SessionTurn
 from .native_context import ContextMode
+from .probe_proof import ProbeProofTracker
 from .run_budget import RunBudget
 from .safe_trace import (
     ExportPermit,
@@ -172,14 +173,18 @@ class InvestigationEntrypoint:
         dispatcher: ToolDispatcher,
         model: object,
         recorder: TraceRecorder | None = None,
+        proof_tracker: ProbeProofTracker | None = None,
     ) -> None:
         if dispatcher.scope_sha256 != config.scope.scope_sha256:
             raise EntrypointRejected("SCOPE_MISMATCH")
         if config.probe_enabled and (not config.secret_scope or not config.secret_key):
             raise EntrypointRejected("SECRET_REF_MISSING")
+        if proof_tracker is not None and config.strategy is not ContextMode.ON_DEMAND:
+            raise EntrypointRejected("PROOF_REQUIRES_ON_DEMAND")
         self._config = config
         self._usage: dict[str, int] = {}
         self._recorder = recorder or TraceRecorder()
+        self._proof_tracker = proof_tracker
         self._session = InvestigationSession(
             session_id=config.session_id,
             scope=config.scope,
@@ -188,6 +193,7 @@ class InvestigationEntrypoint:
             strategy=config.strategy,
             budget=config.budget,
             preload_plan=config.preload_plan,
+            proof_tracker=proof_tracker,
         )
 
     @property
@@ -197,6 +203,10 @@ class InvestigationEntrypoint:
     @property
     def session(self) -> InvestigationSession:
         return self._session
+
+    @property
+    def proof_tracker(self) -> ProbeProofTracker | None:
+        return self._proof_tracker
 
     @property
     def usage(self) -> dict[str, int]:

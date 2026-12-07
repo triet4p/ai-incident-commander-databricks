@@ -27,6 +27,7 @@ from synthetic_incidents.serialization import canonical_json
 from .citation_gate import CitationCheck, FinalAnswer, check_answer
 from .dispatcher import ProposedToolCall, ToolDispatcher
 from .envelope import CONTRACT_VERSION, ReasonCode, ToolStatus
+from .probe_proof import ProbeProofTracker
 from .run_budget import RunBudget
 from .runtime_policy import Message, UntrustedContent
 
@@ -217,12 +218,14 @@ class ToolLoop:
         model: ModelStep,
         budget: RunBudget | None = None,
         clock: Callable[[], float] | None = None,
+        proof_tracker: ProbeProofTracker | None = None,
     ) -> None:
         self._prior: tuple[PairedToolResult, ...] = ()
         self._prior_delivered: frozenset[str] = frozenset()
         self._dispatcher = dispatcher
         self._model = model
         self._budget = budget or RunBudget()
+        self._proof_tracker = proof_tracker
         self._clock = clock or time.monotonic
         self._start = 0.0
         self._rounds = 0
@@ -324,6 +327,10 @@ class ToolLoop:
                 if step.tool_calls:
                     return self._finish(StopStatus.ERROR, (), "MIXED_STEP")
                 check = self._check_answer(step.answer)
+                if self._proof_tracker is not None:
+                    self._proof_tracker.observe_answer(
+                        step.answer, citation_passed=check.passed
+                    )
                 if not check.passed:
                     reasons = tuple(
                         dict.fromkeys(item.reason for item in check.findings)
@@ -360,10 +367,24 @@ class ToolLoop:
                 paired = self._pair(proposal, protocol_id, round_index=self._rounds - 1)
                 stop = self._stop_for_result(paired, proposal, protocol_id)
                 if stop is not None:
+                    if self._proof_tracker is not None:
+                        self._proof_tracker.observe_call(
+                            proposal,
+                            paired,
+                            request.messages,
+                            delivered=False,
+                        )
                     return stop
                 # Even a denied proposal receives its error result on the same
                 # call, so the model can correct it; no fabricated result exists.
                 self._delivered.add(paired.call_id)
+                if self._proof_tracker is not None:
+                    self._proof_tracker.observe_call(
+                        proposal,
+                        paired,
+                        request.messages,
+                        delivered=paired.call_id in self._delivered,
+                    )
                 messages.append(paired.message)
 
     def _timed_out(self) -> bool:

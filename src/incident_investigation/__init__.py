@@ -71,6 +71,12 @@ from .notebook_entrypoint import (
     TraceState,
 )
 from .opencode_go_adapter import OpenCodeGoChatAdapter, UsageObserver
+from .probe_proof import (
+    ProbeProofContract,
+    ProbeProofTracker,
+    build_proof_projection,
+    observe_runtime_dependencies,
+)
 from .probe_result import PROBE_RESULT_SCHEMA, build_probe_exit_result
 from .responses_agent import (
     MLFLOW_AVAILABLE,
@@ -277,6 +283,10 @@ __all__ = [
     "build_conversation",
     "build_neutral_scenarios",
     "build_probe_exit_result",
+    "ProbeProofContract",
+    "ProbeProofTracker",
+    "build_proof_projection",
+    "observe_runtime_dependencies",
     "build_trace_record",
     "check_readiness",
     "citation_id_for",

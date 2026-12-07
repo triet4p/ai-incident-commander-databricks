@@ -21,6 +21,7 @@ from collections.abc import Collection, Mapping
 
 from .envelope import ReasonCode, ToolStatus
 from .notebook_entrypoint import InvestigationEntrypoint
+from .probe_proof import build_proof_projection
 from .safe_trace import TraceRecord
 from .tool_loop import StopStatus
 
@@ -197,7 +198,7 @@ def _failed_answer_diagnostic(value: object) -> dict[str, str] | None:
 def build_probe_exit_result(
     *, entrypoint: InvestigationEntrypoint, trace: TraceRecord
 ) -> dict[str, object]:
-    """Project observed turns only; never infer a tool, result or answer."""
+    """Project observed turns and the in-memory proof observations."""
     config = entrypoint.config
     turns = tuple(entrypoint.session.turns)
     last = turns[-1] if turns else None
@@ -295,8 +296,8 @@ def build_probe_exit_result(
             "citation_passed": getattr(check, "passed", False) is True,
             "granted_citations": grant_ids,
         },
+        "proof": build_proof_projection(getattr(entrypoint, "proof_tracker", None)),
         "trace": {
-            "schema_version": _version(getattr(trace, "schema_version", "")),
             "run_id": _identifier(getattr(trace, "run_id", "")),
             "turn_count": len(_items(getattr(trace, "turns", ()))),
             "dropped_field_count": _count(getattr(trace, "dropped_field_count", 0)),

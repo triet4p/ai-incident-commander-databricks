@@ -24,6 +24,7 @@ from .tool_loop import (
     RunResult,
     ToolLoop,
 )
+from .probe_proof import ProbeProofTracker
 
 
 class SessionEvidenceRejected(ValueError):
@@ -58,6 +59,7 @@ class InvestigationSession:
         strategy: ContextMode,
         budget: RunBudget | None = None,
         preload_plan: Sequence[ProposedToolCall] = (),
+        proof_tracker: ProbeProofTracker | None = None,
     ) -> None:
         if not session_id.strip():
             raise ValueError("session_id must be a non-empty string")
@@ -65,6 +67,8 @@ class InvestigationSession:
             raise ValueError("the dispatcher must use the session's frozen scope")
         if strategy is ContextMode.ON_DEMAND and preload_plan:
             raise ValueError("ON_DEMAND cannot preload evidence before a call")
+        if proof_tracker is not None and strategy is not ContextMode.ON_DEMAND:
+            raise ValueError("proof tracking requires ON_DEMAND context")
         self._session_id = session_id
         self._scope = scope
         self._dispatcher = dispatcher
@@ -78,6 +82,7 @@ class InvestigationSession:
             scope_sha256=scope.scope_sha256,
             caps=self._caps,
         )
+        self._proof_tracker = proof_tracker
         self._turns: list[SessionTurn] = []
 
     @property
@@ -171,6 +176,7 @@ class InvestigationSession:
             dispatcher=self._dispatcher,
             model=self._model,
             budget=self._budget,
+            proof_tracker=self._proof_tracker,
         )
         run = loop.run(
             question,

@@ -180,6 +180,43 @@ Payload `investigation-probe-result/v1` gồm:
   citation ID; **không** có text câu hỏi hay câu trả lời.
 - `trace`: schema/run/scope hash, số turn, dropped field và state projection;
   không tuyên bố đã export.
+- `proof`: `valid_expected_args` và `synthetic_value_match` chỉ là
+  `MATCH`/`MISMATCH`/`UNKNOWN`; `runtime_identity` giữ `UNKNOWN` cùng
+  `runtime_identity_reason: COMPARISON_SOURCE_NOT_AUTHORIZED` vì chưa có nguồn
+  so sánh identity được duyệt. `dependencies` chỉ ghi `imported` và phiên bản
+  metadata thực tế của `pydantic`/`mlflow` trong interpreter; không bịa phiên bản
+  kỳ vọng hay khẳng định lệnh cài đặt đã chạy.
+
+Để chạy check tổng hợp tùy chọn trong notebook, chỉ dùng case `neutral-present`
+đã có scope công khai, bật `run_probe=true`, đặt `context_strategy=ON_DEMAND` và
+`prove_public_read=true`. Nếu incident/service scope khác case đó hoặc strategy
+không phải `ON_DEMAND`, notebook dừng trước model/source I/O với nhãn cố định.
+Contract yêu cầu đúng `read_incident_timeline` với `evidence_types=[ALERT_EVENT]`,
+`service_ids=[affected_service_id]`, `page_size=1`. Hook trong `ToolLoop` so sánh
+proposal thực với contract sau dispatch; cùng call phải trả `HIT`, được gửi về
+model, và trường `observation_summary` phải không có trong message trước call.
+Sau đó answer phải chứa đúng giá trị này trong claim có citation từ cùng paired
+call và qua citation gate. Chỉ kết quả trạng thái đi vào exit payload; giá trị
+được giữ tạm trong bộ nhớ của lượt điều tra và xóa sau đối chiếu. Điều này chứng
+minh literal echo/citation của fixture, không chứng minh entailment hay tính đúng
+của phần ngữ nghĩa rộng hơn.
+
+Không có nguồn so sánh identity operator nào được duyệt nên không truy vấn hoặc
+xuất `session_user()` trong check này; status là `UNKNOWN` kèm reason, không thay
+bằng OS/process user. Dependency observations đọc import presence và installed
+version từ interpreter đang chạy, nhưng không nhận version kỳ vọng vì
+`requirements.txt` khai báo range; các quan sát này không chứng minh installer
+đã chạy ở lượt hiện tại. Khi không bật proof check, argument/value/identity vẫn
+`UNKNOWN`; metadata dependency chỉ phản ánh interpreter tại thời điểm projection.
+
+Kiểm tra cục bộ thực thi dispatcher/loop/entrypoint với fixture tổng hợp, gồm
+argument đúng, argument sai nhưng schema-valid, value đã có trước call, unknown
+và kiểm không lộ operand:
+
+```powershell
+uv run pytest tests/test_notebook_entrypoint.py tests/test_tool_calling_orchestration.py -q
+```
+
 
 For `INVALID_ANSWER`, `rejection_subtype` identifies the first rejected
 validation check (in source order):

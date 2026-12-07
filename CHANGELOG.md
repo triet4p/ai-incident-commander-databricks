@@ -43,6 +43,7 @@
 - Added a closed HTTP/status error-class diagnostic in the probe result so a rejected provider turn can be classified without exposing raw error text, bodies, headers or credentials.
 - Added sanitized `OUTPUT_TRUNCATED` probe diagnostics with a closed finish-reason class and available token counters kept separate from completed exchanges.
 - Added a privacy-safe answer-validation subtype and closed response metadata to notebook probe summaries; raw answer content and provider messages remain excluded.
+- Added an opt-in public synthetic probe that compares actual timeline arguments and same-call exact-value citation without retaining payload operands; exit results record import presence and installed dependency versions.
 
 ### Changed
 

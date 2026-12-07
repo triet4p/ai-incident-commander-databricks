@@ -53,11 +53,13 @@ chỉ ghi artifact JSON trong run caller-owned thuộc đúng experiment; không
 file hay đường egress khác và không tự đặt retention.
 
 Đường nối tại `src/incident_investigation/trace_bridge.py` lọc ở client trước
-export MLflow: input/output thành `[REDACTED]`, xóa toàn bộ attribute/event/link và
-attachment tùy ý, chuẩn hóa span name và mô tả lỗi. Filter dừng với mã cố định nếu
-không thể xóa các cấu trúc SDK bên dưới; nó không cho phép tên hay giá trị tùy chỉnh
-được mang qua export. Thời gian và cấu trúc span MLflow còn dùng được để chẩn đoán,
-nhưng call/result/evidence/citation không được suy từ span SDK.
+export MLflow: input/output thành `[REDACTED]`; chỉ giữ `mlflow.traceRequestId`
+do SDK span context sinh ra để deserializer của MLflow có thể mở lại span. Giá
+trị này được dựng lại từ context, không lấy từ attribute map có thể bị đầu vào
+tùy ý sửa. MLflow setter lưu lại hai trường inputs/outputs chỉ với marker cố
+định trên; mọi attribute khác, event/link và attachment bị xóa. Tên span và mô
+tả lỗi được chuẩn hóa. Nếu không thể lấy ID từ context hoặc xóa cấu trúc SDK,
+filter dừng với mã cố định. Call/result/evidence/citation không được suy từ span.
 
 Các liên kết nghiệp vụ nằm trong projection T10 đã allowlist. `MlflowExperimentTraceSink`
 ghi đúng JSON đó thành artifact `investigation-trace.json` trong run hiện hành của
@@ -133,6 +135,7 @@ khi runtime route, quyền và các gate T12/T13/T17 đã mở.
 Từ gốc repo:
 
 ```powershell
+uv run --with "mlflow>=3,<4" pytest tests/test_trace_bridge.py tests/test_notebook_entrypoint.py tests/test_responses_agent.py -q
 uv run pytest tests/test_safe_trace.py tests/test_trace_bridge.py tests/test_notebook_entrypoint.py tests/test_responses_agent.py tests/test_context_delivery_session.py tests/test_tool_calling_orchestration.py -q
 uvx ruff check src/incident_investigation/safe_trace.py tests/test_safe_trace.py --output-format concise
 uvx ruff format --check src/incident_investigation/safe_trace.py tests/test_safe_trace.py
@@ -141,10 +144,11 @@ uvx pyright --pythonpath .venv/Scripts/python.exe src/incident_investigation/saf
 
 Bộ kiểm dùng sentinel synthetic vô hại đặt trên span inputs/outputs, attribute
 tùy ý, event/exception, links, attachments, tên/status, response/request và T10
-projection; nó kiểm mọi span surface bị lọc, log artifact chỉ nhận JSON allowlist,
-experiment/run binding chính xác, mã lỗi cố định, quyền export mặc định tắt và link
-T10 call/result/evidence/citation còn đầy đủ. Không đọc `data/`, không gọi Databricks
-hay model, không ghi trace/artifact workspace.
+projection. Kiểm riêng gọi processor runner của MLflow với `LiveSpan` thật, sau
+đó serialize và deserialize bằng SDK; không ghi backend. Các kiểm tra khác xác
+nhận bề mặt span bị lọc, artifact chỉ nhận JSON allowlist, experiment/run binding,
+mã lỗi cố định, quyền export mặc định tắt và link T10 còn đầy đủ. Không gọi
+Databricks hay model.
 
 ## Giới hạn hiện tại
 

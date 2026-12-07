@@ -80,3 +80,5 @@
 
 - Fixed read-only Gold observations failing with `READ_FAILED` on Spark's naive timestamps: the adapter now verifies the session and driver timezones before labelling a value UTC, preserves the same instant for aware offsets, and fails closed when the timezone cannot be established.
 - Fixed timeline reads that could exhaust the tool-result payload fence: a runtime-owned page cap now rejects oversized proposals before any read, and an oversized result is denied without evidence or citations instead of being silently truncated.
+
+- Fixed MLflow trace readback by retaining the context-derived request ID and fixed redaction markers while continuing to remove arbitrary span content.

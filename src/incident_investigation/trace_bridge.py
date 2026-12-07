@@ -16,6 +16,7 @@ from .safe_trace import ExportPermit, ExportRejected, TraceRecord, TraceSink
 _REDACTED = "[REDACTED]"
 _SAFE_EXPERIMENT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")
 _SINK_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}\Z")
+_MLFLOW_REQUEST_ID_ATTRIBUTE = "mlflow.traceRequestId"
 APPROVED_TRACE_EXPERIMENT_ID = "3151670112221752"
 
 _READY_EXPORT_SINK_ID: str | None = None
@@ -75,33 +76,51 @@ def _clear_mutable_collection(value: object, *, code: str) -> None:
         raise TraceBridgeRejected(code)
     clear()
 
+def _clear_otel_collection(raw_span: Any, name: str, *, code: str) -> None:
+    collection = getattr(raw_span, name)
+    clear = getattr(collection, "clear", None)
+    if callable(clear):
+        clear()
+        return
+    try:
+        # OpenTelemetry's SDK BoundedList is read-only through its public API.
+        setattr(raw_span, name, [])
+    except Exception:
+        raise TraceBridgeRejected(code) from None
+    if type(getattr(raw_span, name)) is not list or getattr(raw_span, name):
+        raise TraceBridgeRejected(code)
+
 
 def redact_span(span: Any) -> None:
-    """Remove untrusted content before MLflow serializes or exports a span.
+    """Remove untrusted content while retaining the SDK-derived trace ID.
 
-    MLflow's event property is a copy, so clear the underlying OpenTelemetry
-    collections and MLflow's attachment/link sidecars too. If the SDK shape
-    changes, fail closed rather than exporting content through an unfiltered
-    surface.
+    MLflow requires its request ID to deserialize a span. Derive that value
+    from the SDK span context, never from the mutable attributes map. Events
+    expose copies, so clear the underlying OpenTelemetry collections and
+    MLflow sidecars too. Fail closed if the SDK shape cannot be sanitized.
     """
     try:
         raw_span = span._span
+        request_id = getattr(span, "_trace_id", None)
+        if not isinstance(request_id, str) or not request_id:
+            raise TraceBridgeRejected("SPAN_REQUEST_ID_INVALID")
+        _clear_mutable_collection(raw_span._attributes, code="SPAN_ATTRIBUTES_UNFILTERABLE")
+        span.set_attribute(_MLFLOW_REQUEST_ID_ATTRIBUTE, request_id)
         span.set_inputs(_REDACTED)
         span.set_outputs(_REDACTED)
-        _clear_mutable_collection(raw_span._attributes, code="SPAN_ATTRIBUTES_UNFILTERABLE")
-        _clear_mutable_collection(raw_span._events, code="SPAN_EVENTS_UNFILTERABLE")
-        _clear_mutable_collection(raw_span._links, code="SPAN_LINKS_UNFILTERABLE")
+        _clear_otel_collection(raw_span, "_events", code="SPAN_EVENTS_UNFILTERABLE")
+        _clear_otel_collection(raw_span, "_links", code="SPAN_LINKS_UNFILTERABLE")
         _clear_mutable_collection(span._attachments, code="SPAN_ATTACHMENTS_UNFILTERABLE")
         _clear_mutable_collection(span._links, code="SPAN_LINKS_UNFILTERABLE")
         raw_span.update_name("filtered_span")
         current_status = raw_span.status
         description = "TRACE_ERROR" if current_status.status_code.name == "ERROR" else ""
-        raw_span.set_status(
-            type(current_status)(
-                status_code=current_status.status_code,
-                description=description,
-            )
+        raw_span._status = type(current_status)(
+            status_code=current_status.status_code,
+            description=description,
         )
+        if raw_span.status.description != description:
+            raise TraceBridgeRejected("SPAN_STATUS_UNFILTERABLE")
     except TraceBridgeRejected:
         raise
     except Exception:

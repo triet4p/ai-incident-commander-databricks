@@ -346,19 +346,22 @@ def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:
             self._attributes = {"mlflow.spanInputs": SENTINEL, "other": SENTINEL}
             self._events = [SimpleNamespace(attributes={"exception": SENTINEL})]
             self._links = [SimpleNamespace(attributes={"private": SENTINEL})]
-            self.status = SimpleNamespace(
+            self._status = SimpleNamespace(
                 status_code=SimpleNamespace(name="ERROR"),
                 description=SENTINEL,
             )
             self.name = SENTINEL
 
+        @property
+        def status(self) -> object:
+            return self._status
+
         def update_name(self, name: str) -> None:
             self.name = name
 
-        def set_status(self, status: object) -> None:
-            self.status = status
-
     class FakeSpan:
+        _trace_id = "sdk-context-trace-id"
+
         def __init__(self) -> None:
             self._span = RawSpan()
             self._attachments = {"attachment": SENTINEL}
@@ -368,15 +371,24 @@ def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:
 
         def set_inputs(self, value: object) -> None:
             self.inputs = value
+            self._span._attributes["mlflow.spanInputs"] = value
 
         def set_outputs(self, value: object) -> None:
             self.outputs = value
+            self._span._attributes["mlflow.spanOutputs"] = value
+
+        def set_attribute(self, key: str, value: str) -> None:
+            self._span._attributes[key] = value
 
     span = FakeSpan()
     redact_span(span)
     assert span.inputs == "[REDACTED]"
     assert span.outputs == "[REDACTED]"
-    assert span._span._attributes == {}
+    assert span._span._attributes == {
+        "mlflow.traceRequestId": "sdk-context-trace-id",
+        "mlflow.spanInputs": "[REDACTED]",
+        "mlflow.spanOutputs": "[REDACTED]",
+    }
     assert span._span._events == []
     assert span._span._links == []
     assert span._attachments == {}

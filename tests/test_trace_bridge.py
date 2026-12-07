@@ -60,11 +60,14 @@ def _record() -> object:
 
 
 def test_span_processor_removes_every_untrusted_sdk_surface() -> None:
+    sdk_trace_id = "sdk-context-trace-id"
+
     class RawSpan:
         def __init__(self) -> None:
             self._attributes = {
                 "custom": f"{SENTINEL}-attribute",
                 "mlflow.spanInputs": f"{SENTINEL}-autolog",
+                "mlflow.traceRequestId": f"{SENTINEL}-forged-request-id",
             }
             self._events = [
                 SimpleNamespace(
@@ -74,18 +77,21 @@ def test_span_processor_removes_every_untrusted_sdk_surface() -> None:
             ]
             self._links = [SimpleNamespace(attributes={"link": f"{SENTINEL}-link"})]
             self.name = f"{SENTINEL}-name"
-            self.status = SimpleNamespace(
+            self._status = SimpleNamespace(
                 status_code=SimpleNamespace(name="ERROR"),
                 description=f"{SENTINEL}-diagnostic",
             )
 
+        @property
+        def status(self) -> object:
+            return self._status
+
         def update_name(self, name: str) -> None:
             self.name = name
 
-        def set_status(self, status: object) -> None:
-            self.status = status
-
     class Span:
+        _trace_id = sdk_trace_id
+
         def __init__(self) -> None:
             self._span = RawSpan()
             self.inputs = f"{SENTINEL}-input"
@@ -97,9 +103,14 @@ def test_span_processor_removes_every_untrusted_sdk_surface() -> None:
 
         def set_inputs(self, value: object) -> None:
             self.inputs = value
+            self._span._attributes["mlflow.spanInputs"] = value
 
         def set_outputs(self, value: object) -> None:
             self.outputs = value
+            self._span._attributes["mlflow.spanOutputs"] = value
+
+        def set_attribute(self, key: str, value: str) -> None:
+            self._span._attributes[key] = value
 
     span = Span()
     redact_span(span)
@@ -120,7 +131,11 @@ def test_span_processor_removes_every_untrusted_sdk_surface() -> None:
     assert span.inputs == "[REDACTED]"
     assert span.outputs == "[REDACTED]"
     assert span._span.name == "filtered_span"
-    assert span._span._attributes == {}
+    assert span._span._attributes == {
+        "mlflow.traceRequestId": sdk_trace_id,
+        "mlflow.spanInputs": "[REDACTED]",
+        "mlflow.spanOutputs": "[REDACTED]",
+    }
     assert span._span._events == []
     assert span._span._links == []
     assert span._attachments == {}
@@ -128,16 +143,60 @@ def test_span_processor_removes_every_untrusted_sdk_surface() -> None:
     assert span._span.status.description == "TRACE_ERROR"
 
 
-def test_span_processor_fails_closed_when_sdk_events_cannot_be_cleared() -> None:
-    class RawSpan:
-        _attributes: dict[str, str] = {}
-        _events = ()
+def test_real_mlflow_callback_serializes_and_deserializes_with_sdk_id() -> None:
+    mlflow = pytest.importorskip("mlflow")
+    from mlflow.entities.span import LiveSpan, Span as MlflowSpan
+    from mlflow.tracing.utils.processor import apply_span_processors
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace import Link, SpanContext, Status, StatusCode
 
-        def update_name(self, name: str) -> None:
-            raise AssertionError("unreachable")
+    provider = TracerProvider()
+    tracer = provider.get_tracer("trace-bridge-test")
+    otel_span = tracer.start_span(
+        "unsafe span",
+        links=[
+            Link(
+                SpanContext(trace_id=0x1234, span_id=0x5678, is_remote=True),
+                attributes={"private": f"{SENTINEL}-link"},
+            )
+        ],
+    )
+    live_span = LiveSpan(otel_span, trace_id="sdk-generated-request-id")
+    live_span.set_inputs({"prompt": f"{SENTINEL}-input"})
+    live_span.set_outputs({"answer": f"{SENTINEL}-output"})
+    live_span.set_attribute("custom", f"{SENTINEL}-attribute")
+    live_span.set_attribute("mlflow.traceRequestId", f"{SENTINEL}-forged-id")
+    otel_span.add_event(
+        f"{SENTINEL}-event",
+        attributes={"exception.message": f"{SENTINEL}-exception"},
+    )
+    otel_span.set_status(Status(StatusCode.ERROR, f"{SENTINEL}-status"))
+    expected_request_id = live_span._trace_id
+    with mlflow.tracing.configure(span_processors=[redact_span]):
+        apply_span_processors(live_span)
+    serialized = live_span.to_dict()
+    decoded = MlflowSpan.from_dict(serialized)
+    otel_span.end()
 
+    assert decoded.trace_id == expected_request_id
+    assert decoded.inputs == "[REDACTED]"
+    assert decoded.outputs == "[REDACTED]"
+    assert decoded.attributes == {
+        "mlflow.traceRequestId": expected_request_id,
+        "mlflow.spanInputs": "[REDACTED]",
+        "mlflow.spanOutputs": "[REDACTED]",
+    }
+    assert decoded.events == []
+    assert decoded.links == []
+    assert decoded.name == "filtered_span"
+    assert decoded.status.description == "TRACE_ERROR"
+    assert SENTINEL not in repr(serialized)
+    assert SENTINEL not in repr(decoded.to_dict())
+
+
+def test_span_processor_fails_closed_when_sdk_request_id_is_unavailable() -> None:
     class Span:
-        _span = RawSpan()
+        _span = SimpleNamespace()
 
         def set_inputs(self, value: object) -> None:
             pass
@@ -147,7 +206,40 @@ def test_span_processor_fails_closed_when_sdk_events_cannot_be_cleared() -> None
 
     with pytest.raises(TraceBridgeRejected) as caught:
         redact_span(Span())
+    assert caught.value.code == "SPAN_REQUEST_ID_INVALID"
+
+
+def test_span_processor_fails_closed_when_sdk_events_cannot_be_cleared() -> None:
+    class RawSpan:
+        _attributes: dict[str, str] = {}
+
+        @property
+        def _events(self) -> tuple[object, ...]:
+            return ()
+
+        def update_name(self, name: str) -> None:
+            raise AssertionError("unreachable")
+
+    class Span:
+        _trace_id = "sdk-context-trace-id"
+        _span = RawSpan()
+        _attachments: dict[str, str] = {}
+        _links: list[object] = []
+
+        def set_inputs(self, value: object) -> None:
+            pass
+
+        def set_outputs(self, value: object) -> None:
+            pass
+
+        def set_attribute(self, key: str, value: str) -> None:
+            self._span._attributes[key] = value
+
+    with pytest.raises(TraceBridgeRejected) as caught:
+        redact_span(Span())
     assert caught.value.code == "SPAN_EVENTS_UNFILTERABLE"
+
+
 
 
 def test_span_export_selects_experiment_only_after_processor_install(

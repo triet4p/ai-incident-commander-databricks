@@ -1,10 +1,7 @@
-"""Optional, fail-closed bridge from the allowlisted T10 record to a sink.
+"""Fail-closed MLflow bridge for allowlisted investigation traces.
 
-No sink is approved in this sprint.  Therefore this module never installs an
-exporter, never calls MLflow tracing and never writes a record unless a runtime
-explicitly supplies both an approved permit and a matching sink.  The span
-processor is prepared from the documented client-side masking API so the
-sentinel check can be run locally *before* any export is considered.
+The MLflow span processor strips SDK payloads before export. The separate T10
+projection remains the only source of investigation call/evidence linkage.
 """
 
 from __future__ import annotations
@@ -17,15 +14,17 @@ from typing import Any
 from .safe_trace import ExportPermit, ExportRejected, TraceRecord, TraceSink
 
 _REDACTED = "[REDACTED]"
-_RAW_ATTRIBUTE_KEYS = (
-    "mlflow.spanInputs",
-    "mlflow.spanOutputs",
-    "mlflow.trace.intermediate_outputs",
-    "mlflow.chat.tools",
-    "mlflow.linkedPrompts",
-    "mlflow.llm.cost",
-)
+_SAFE_EXPERIMENT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")
 _SINK_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}\Z")
+APPROVED_TRACE_EXPERIMENT_ID = "3151670112221752"
+
+_READY_EXPORT_SINK_ID: str | None = None
+
+
+def mlflow_export_ready_for(sink_id: str) -> bool:
+    """Whether this process installed the filter for this exact MLflow sink."""
+    return _READY_EXPORT_SINK_ID == sink_id
+
 
 
 class TraceBridgeRejected(ValueError):
@@ -44,6 +43,7 @@ class TraceBridgeConfig:
     sink_id: str = ""
     autolog_disabled: bool = False
     raw_dump_disabled: bool = False
+    experiment_id: str = ""
 
     def permit(self) -> ExportPermit | None:
         """Return an explicit permit only when all confirmations are present."""
@@ -61,41 +61,142 @@ class TraceBridgeConfig:
             debug_raw_dump_disabled=True,
         )
 
+    def experiment_is_bound(self) -> bool:
+        """Allow only the owner-approved experiment and matching sink token."""
+        return (
+            self.experiment_id == APPROVED_TRACE_EXPERIMENT_ID
+            and self.sink_id == f"mlflow-experiment:{self.experiment_id}"
+        )
+
+
+def _clear_mutable_collection(value: object, *, code: str) -> None:
+    clear = getattr(value, "clear", None)
+    if not callable(clear):
+        raise TraceBridgeRejected(code)
+    clear()
+
 
 def redact_span(span: Any) -> None:
-    """Client-side processor: replace raw payloads before any export.
+    """Remove untrusted content before MLflow serializes or exports a span.
 
-    Only keys are inspected; no attribute value, event body or exception text
-    is ever copied or logged.  Custom attributes and events outside this small
-    list are a residual gap, which is why export stays off without an approved
-    sink whose behaviour has been checked separately.
+    MLflow's event property is a copy, so clear the underlying OpenTelemetry
+    collections and MLflow's attachment/link sidecars too. If the SDK shape
+    changes, fail closed rather than exporting content through an unfiltered
+    surface.
     """
-    span.set_inputs(_REDACTED)
-    span.set_outputs(_REDACTED)
-    attributes: object = getattr(span, "attributes", None)
-    if isinstance(attributes, Mapping):
-        for key in attributes:
-            if key in _RAW_ATTRIBUTE_KEYS:
-                span.set_attribute(key, _REDACTED)
+    try:
+        raw_span = span._span
+        span.set_inputs(_REDACTED)
+        span.set_outputs(_REDACTED)
+        _clear_mutable_collection(raw_span._attributes, code="SPAN_ATTRIBUTES_UNFILTERABLE")
+        _clear_mutable_collection(raw_span._events, code="SPAN_EVENTS_UNFILTERABLE")
+        _clear_mutable_collection(raw_span._links, code="SPAN_LINKS_UNFILTERABLE")
+        _clear_mutable_collection(span._attachments, code="SPAN_ATTACHMENTS_UNFILTERABLE")
+        _clear_mutable_collection(span._links, code="SPAN_LINKS_UNFILTERABLE")
+        raw_span.update_name("filtered_span")
+        current_status = raw_span.status
+        description = "TRACE_ERROR" if current_status.status_code.name == "ERROR" else ""
+        raw_span.set_status(
+            type(current_status)(
+                status_code=current_status.status_code,
+                description=description,
+            )
+        )
+    except TraceBridgeRejected:
+        raise
+    except Exception:
+        # SDK errors can embed the original payload; never propagate their text.
+        raise TraceBridgeRejected("SPAN_FILTER_FAILED") from None
 
 
 def install_span_redactor(config: TraceBridgeConfig) -> bool:
-    """Install the processor only for an explicitly approved configuration."""
+    """Filter spans, select the approved experiment, then enable tracing."""
+    global _READY_EXPORT_SINK_ID
+    _READY_EXPORT_SINK_ID = None
     permit = config.permit()
-    if permit is None:
-        return False
+    if permit is not None and not config.experiment_is_bound():
+        raise TraceBridgeRejected("EXPERIMENT_NOT_APPROVED")
     try:
         import mlflow
     except ImportError as error:
+        if permit is None:
+            return False
         raise TraceBridgeRejected("MLFLOW_UNAVAILABLE") from error
-    mlflow.tracing.configure(span_processors=[redact_span])
+
+    try:
+        # Disable first: a setup failure cannot leave raw spans on a default sink.
+        mlflow.tracing.disable()
+    except Exception:
+        raise TraceBridgeRejected("TRACE_EXPORT_SETUP_FAILED") from None
+    if permit is None:
+        return False
+
+    try:
+        mlflow.tracing.configure(span_processors=[redact_span])
+        mlflow.set_experiment(experiment_id=config.experiment_id)
+        mlflow.tracing.enable()
+    except Exception:
+        try:
+            mlflow.tracing.disable()
+        except Exception:
+            pass
+        raise TraceBridgeRejected("TRACE_EXPORT_SETUP_FAILED") from None
+    _READY_EXPORT_SINK_ID = config.sink_id
     return True
+
+
+def install_approved_mlflow_export(
+    *, sink_id: str, sdk_logging_disabled: bool, raw_dump_disabled: bool
+) -> TraceBridgeConfig:
+    """Build and install the owner-approved export configuration."""
+    config = TraceBridgeConfig(
+        enabled=True,
+        sink_id=sink_id,
+        experiment_id=APPROVED_TRACE_EXPERIMENT_ID,
+        autolog_disabled=sdk_logging_disabled,
+        raw_dump_disabled=raw_dump_disabled,
+    )
+    if not install_span_redactor(config):
+        raise TraceBridgeRejected("TRACE_EXPORT_NOT_APPROVED")
+    return config
+
+
+class MlflowExperimentTraceSink:
+    """Store one filtered T10 projection as an artifact in an active MLflow run."""
+
+    def __init__(self, experiment_id: str) -> None:
+        if experiment_id != APPROVED_TRACE_EXPERIMENT_ID:
+            raise TraceBridgeRejected("EXPERIMENT_NOT_APPROVED")
+        self._experiment_id = experiment_id
+        self.sink_id = f"mlflow-experiment:{experiment_id}"
+
+    def write(self, line: str) -> None:
+        """Log only to a caller-owned run in the configured experiment."""
+        try:
+            import mlflow
+        except ImportError as error:
+            raise TraceBridgeRejected("MLFLOW_UNAVAILABLE") from error
+
+        try:
+            run = mlflow.active_run()
+            if run is None or run.info.experiment_id != self._experiment_id:
+                raise ExportRejected("EXPERIMENT_MISMATCH")
+            mlflow.log_text(
+                line,
+                "investigation-trace.json",
+                run_id=run.info.run_id,
+            )
+        except ExportRejected:
+            raise
+        except Exception:
+            # SDK diagnostics may contain artifact or request details.
+            raise TraceBridgeRejected("TRACE_ARTIFACT_WRITE_FAILED") from None
 
 
 def export_filtered(
     record: TraceRecord, *, config: TraceBridgeConfig, sink: TraceSink
 ) -> None:
-    """Write an already-filtered JSON line, and nothing else, to a named sink."""
+    """Write the allowlisted T10 JSON, retaining its verified linkage edges."""
     permit = config.permit()
     if permit is None or not permit.allows(sink):
         raise ExportRejected("SINK_NOT_APPROVED")

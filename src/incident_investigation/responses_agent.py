@@ -22,6 +22,7 @@ from typing import Any
 from .citation_gate import FinalAnswer
 from .notebook_entrypoint import EntrypointSummary, InvestigationEntrypoint
 from .safe_trace import TraceRecord
+from .trace_bridge import mlflow_export_ready_for
 
 try:
     from mlflow.pyfunc import ResponsesAgent as _MlflowResponsesAgent
@@ -76,16 +77,15 @@ def _render_answer(answer: FinalAnswer | None) -> str:
 
 
 def _disable_tracing_for_non_export(entrypoint: InvestigationEntrypoint) -> None:
-    """Enforce the capture configuration before any auto-traced method runs.
+    """Disable auto-captured raw request spans unless the filter is installed.
 
-    MLflow 3.18's ``ResponsesAgent.__init_subclass__`` wraps every subclass
-    ``predict``/``predict_stream`` with ``mlflow.trace`` at class creation.
-    With no approved sink that would export raw request inputs to the default
-    experiment, bypassing the T10 projection.  The runtime therefore disables
-    tracing at construction and at every call; the T10 projection is the only
-    capture surface until a reviewed sink exists.
+    A permit alone is an operator assertion, not proof that the client-side
+    processor is active for its exact sink.
     """
-    if not MLFLOW_AVAILABLE or entrypoint.config.export_permit() is not None:
+    if not MLFLOW_AVAILABLE:
+        return
+    permit = entrypoint.config.export_permit()
+    if permit is not None and mlflow_export_ready_for(permit.sink_id):
         return
     import mlflow
 

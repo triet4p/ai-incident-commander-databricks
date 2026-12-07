@@ -1,6 +1,8 @@
 # Trace tối thiểu cho một lần điều tra
 
-Trang này giải thích cách runtime chiếu một phiên điều tra thành **một bản ghi trace chỉ chứa allowlist**, trước khi ghi hoặc export. Đây là phần quan sát của [hợp đồng điều tra](agent-investigation-contract.md), tiêu thụ [vòng điều phối](tool-calling-orchestration.md) và [chế độ cấp context/phiên](context-delivery-session.md). Mã trong repo **không gọi model, Databricks, mạng hay SDK trace nào**; nó định nghĩa ranh giới chiếu mà một runtime được phép dùng sau này.
+Trang này mô tả projection trace allowlist trước khi ghi/export. Mặc định code
+không gọi model, Databricks hay mạng; bridge chỉ gọi MLflow khi operator bật rõ
+đúng experiment sau khi filter client-side đã cài.
 
 Nguyên tắc dẫn quyết định: trace dùng để **tái lập đường đi của identifier**, không phải để lưu lại nội dung. Muốn biết câu hỏi, đoạn tài liệu hay header đã gửi đi thì đọc ở nguồn được phép, không đọc trong trace.
 
@@ -11,7 +13,8 @@ Nguyên tắc dẫn quyết định: trace dùng để **tái lập đường đ
 | `src/incident_investigation/safe_trace.py` | Định nghĩa schema allowlist, kiểm hình dạng giá trị, nối run/turn/call/result/evidence/citation, serialize JSON ổn định và kiểm soát export. | Đọc nguồn, gọi model, lưu đĩa, gửi mạng, đọc nội dung message hay evidence. |
 | `InvestigationSession`, `SessionTurn`, `RunResult`, `PairedToolResult`, `ContextDelivery` | Cung cấp dữ liệu có cấu trúc do runtime tạo, đã có `call_id`, envelope hash, evidence key và citation. | Tự ghi trace hay quyết định sink. |
 | `InMemoryTraceSink` | Nhận **chuỗi JSON đã lọc** và giữ trong bộ nhớ tiến trình. | Không có file, endpoint, SDK hay đường egress nào được cài sẵn. |
-| Runtime/người vận hành | Đóng băng scope, cấp `run_id` và permit, quyết định nơi lưu có quyền/retention đã duyệt. | Không truyền prompt, body, exception thô hay object SDK vào serializer. |
+| `MlflowExperimentTraceSink` | Ghi JSON T10 đã lọc thành artifact trong active run thuộc experiment được duyệt. | Không tạo run, không ghi raw input/output và không tự đặt retention. |
+| Runtime/người vận hành | Đóng băng scope, cấp `run_id` và permit, xác nhận autolog/debug tắt, chọn nơi lưu có quyền/retention đã duyệt. | Không truyền prompt, body, exception thô hay object SDK vào serializer. |
 
 ## Allowlist của một bản ghi
 
@@ -44,18 +47,36 @@ Các metadata tùy chọn (usage, limits, reason code lạ) bị bỏ và tăng 
 
 `TraceRecorder()` không có sink: `record()` nêu `ExportRejected("EXPORT_DISABLED")`. Muốn ghi thì runtime phải đưa đồng thời sink và `ExportPermit` khớp `sink_id`, với ba xác nhận: `runtime_approved`, `sdk_autolog_disabled`, `debug_raw_dump_disabled`. Thiếu một xác nhận hoặc sink khác tên thì constructor nêu `SINK_NOT_APPROVED`; không có ghi một phần, không fallback sang sink khác.
 
-Sink chỉ nhận `record.to_json()` — một chuỗi đã lọc. Vì vậy autolog/SDK/debug gắn vào sink cũng chỉ thấy chuỗi đó; chúng không bao giờ nhận object `RunResult`, message hay envelope thô. `debug_view()` trả chính mapping đã lọc của bản ghi cuối, không phải object gốc. Module không cung cấp sink file, HTTP hay SDK nào: đường lưu bền vững phải được Runtime và quyền/retention duyệt riêng.
+Sink chỉ nhận `record.to_json()` — một chuỗi đã lọc. `debug_view()` trả cùng mapping
+allowlist, không phải object gốc. Ngoài sink trong bộ nhớ, `MlflowExperimentTraceSink`
+chỉ ghi artifact JSON trong run caller-owned thuộc đúng experiment; không tạo run,
+file hay đường egress khác và không tự đặt retention.
 
-Đường nối tùy chọn nằm ở `src/incident_investigation/trace_bridge.py`: bộ lọc span
-client-side `redact_span()` đặt inputs/outputs thành `[REDACTED]`, chỉ cài khi có
-permit và sink được duyệt, và `export_filtered()` chỉ viết chuỗi JSON đã lọc. Vì T02
-không xác nhận đích trace được duyệt, cấu hình mặc định là tắt: không processor, không
-export, không tuyên bố đã ghi MLflow. T17 mới mở lại trace thật nếu có quyền.
+Đường nối tại `src/incident_investigation/trace_bridge.py` lọc ở client trước
+export MLflow: input/output thành `[REDACTED]`, xóa toàn bộ attribute/event/link và
+attachment tùy ý, chuẩn hóa span name và mô tả lỗi. Filter dừng với mã cố định nếu
+không thể xóa các cấu trúc SDK bên dưới; nó không cho phép tên hay giá trị tùy chỉnh
+được mang qua export. Thời gian và cấu trúc span MLflow còn dùng được để chẩn đoán,
+nhưng call/result/evidence/citation không được suy từ span SDK.
 
-Lưu ý với `ResponsesAgent`: MLflow 3.18 tự bọc `predict`/`predict_stream` của lớp
-con bằng `mlflow.trace`, nên không được coi việc "không thêm decorator" là an toàn.
-`responses_agent.py` tắt tracing trên đường không export ở khởi tạo và ở mỗi lần
-gọi; permit chỉ được phép xem xét khi có sink đã kiểm ở T17.
+Các liên kết nghiệp vụ nằm trong projection T10 đã allowlist. `MlflowExperimentTraceSink`
+ghi đúng JSON đó thành artifact `investigation-trace.json` trong run hiện hành của
+experiment khớp ID; nó từ chối nếu không có run hoặc run thuộc experiment khác.
+Thiết lập `TraceBridgeConfig` phải bind `sink_id` dạng
+`mlflow-experiment:<experiment_id>` với ID số, xác nhận autolog/raw debug đã tắt,
+cài processor, chọn experiment rồi mới bật MLflow tracing. `ResponsesAgent` không
+bật auto-trace chỉ vì permit có mặt: bridge phải được cài trong process cho đúng sink.
+
+
+`autolog_disabled` và `raw_dump_disabled` là xác nhận của operator, không phải
+cơ chế tự phát hiện. Không bật SDK autolog hay debug dump khác; mọi span đi qua
+processor vẫn bị lọc trước export. Databricks/MLflow khuyến nghị lọc client-side
+trước khi lưu; redaction sau lưu không thay thế biện pháp này.
+
+Experiment workspace được duyệt có ID `3151670112221752`; quyền hiện quan sát được
+là quyền của identity hiện tại, chưa phải bằng chứng trace đã ghi/đọc lại hay reviewer
+độc lập đã có quyền. Mục tiêu lưu 30 ngày là **xóa thủ công** khi được phép; không
+có TTL hay tự động xóa được cấu hình hoặc xác minh.
 
 ### 3. Liên kết có thể đi từ citation ngược về scope
 
@@ -64,54 +85,77 @@ gọi; permit chỉ được phép xem xét khi có sink đã kiểm ở T17.
 ## Cách dùng trong runtime
 
 ```python
-from incident_investigation import (
-    ExportPermit,
-    InMemoryTraceSink,
-    TraceInputs,
-    TraceRecorder,
-)
+from incident_investigation import TraceInputs, TraceRecorder
 
-permit = ExportPermit(
-    sink_id="in-memory",
-    runtime_approved=True,
-    sdk_autolog_disabled=True,
-    debug_raw_dump_disabled=True,
-)
-recorder = TraceRecorder(sink=InMemoryTraceSink(), permit=permit)
-record = recorder.record(
+recorder = TraceRecorder()
+record = recorder.project(
     TraceInputs(
         run_id="run-demo-01",
         session=session,          # phiên có scope đã đóng băng
         scope=scope,              # cùng scope_sha256 với session
         budget=budget,            # khớp caps của session
         model_adapter_config_id="adapter-demo-01",
-        usage={},                 # chỉ số nhật được từ route; để trống nếu không có
+        usage={},                 # để trống nếu route không báo số
     )
 )
 print(record.to_json())
 ```
 
-`record.to_json()` là dữ liệu để người có quyền xem lại; nó **không phải bằng chứng trace runtime**. Chưa có route model, sink được duyệt hay phiên notebook thật trong bước này, nên mở lại trace thật và kiểm ranh giới lưu/chia sẻ vẫn là bước riêng.
+```python
+import mlflow
+from incident_investigation import (
+    MlflowExperimentTraceSink,
+    TraceBridgeConfig,
+    export_filtered,
+    install_span_redactor,
+)
+
+experiment_id = "3151670112221752"  # experiment riêng đã được duyệt
+bridge = TraceBridgeConfig(
+    enabled=True,
+    sink_id=f"mlflow-experiment:{experiment_id}",
+    experiment_id=experiment_id,
+    autolog_disabled=True,
+    raw_dump_disabled=True,
+)
+install_span_redactor(bridge)  # filter được cài trước khi tracing bật
+sink = MlflowExperimentTraceSink(experiment_id)
+# Reuse `record`, projected with TraceRecorder from the preceding section.
+with mlflow.start_run(experiment_id=experiment_id):
+    export_filtered(record, config=bridge, sink=sink)
+```
+`record.to_json()` là projection để người có quyền xem lại; bản thân nó không chứng
+minh trace runtime đã chạy. Để gửi projection vào experiment, dùng ví dụ kế tiếp sau
+khi runtime route, quyền và các gate T12/T13/T17 đã mở.
 
 ## Tự chạy và kiểm lại
 
 Từ gốc repo:
 
 ```powershell
-uv run pytest tests/test_safe_trace.py tests/test_context_delivery_session.py tests/test_tool_calling_orchestration.py -q
+uv run pytest tests/test_safe_trace.py tests/test_trace_bridge.py tests/test_notebook_entrypoint.py tests/test_responses_agent.py tests/test_context_delivery_session.py tests/test_tool_calling_orchestration.py -q
 uvx ruff check src/incident_investigation/safe_trace.py tests/test_safe_trace.py --output-format concise
 uvx ruff format --check src/incident_investigation/safe_trace.py tests/test_safe_trace.py
 uvx pyright --pythonpath .venv/Scripts/python.exe src/incident_investigation/safe_trace.py tests/test_safe_trace.py
 ```
 
-Bộ kiểm dùng sentinel synthetic vô hại đặt ở prompt, body evidence, header, chain-of-thought, ground truth, khóa usage lạ và detail lạ; kiểm chúng không xuất hiện trong JSON, allowlist trường, tính ổn định của serialization, sáu loại cạnh liên kết, scope/budget lệch bị từ chối, mã lỗi cố định không lộ giá trị, và các đường export bị chặn khi thiếu permit hoặc sai sink. Không đọc `data/`, không gọi Databricks hay model.
+Bộ kiểm dùng sentinel synthetic vô hại đặt trên span inputs/outputs, attribute
+tùy ý, event/exception, links, attachments, tên/status, response/request và T10
+projection; nó kiểm mọi span surface bị lọc, log artifact chỉ nhận JSON allowlist,
+experiment/run binding chính xác, mã lỗi cố định, quyền export mặc định tắt và link
+T10 call/result/evidence/citation còn đầy đủ. Không đọc `data/`, không gọi Databricks
+hay model, không ghi trace/artifact workspace.
 
 ## Giới hạn hiện tại
 
-- Chưa có sink bền vững hay quyền đọc trace được phê duyệt; `InMemoryTraceSink` chỉ phục vụ kiểm và hiển thị trong tiến trình.
-- Usage/timing chỉ ghi lại khi runtime transmit số quan sát được; không bịa số, không suy chi phí từ token.
-- Auto reproduction của SDK là giả định do permit xác nhận, không phải kiểm phát hiện tự động; runtime phải bảo đảm autolog/debug thô tắt trước khi cấp permit.
+- Chưa có trace/artifact runtime được ghi hoặc mở lại; local sentinel test không thay thế kiểm tra trên workspace.
+- Quyền experiment được kiểm tra ở mức metadata/ACL cho identity hiện tại; quyền reader độc lập và readback thực tế còn phải xác minh.
+- Mục tiêu 30 ngày là xóa thủ công khi được phê duyệt; không có enforcement hoặc tự động xóa.
+- Usage/timing chỉ ghi lại khi runtime truyền số quan sát được; không bịa số, không suy chi phí từ token.
+- `InMemoryTraceSink` chỉ phục vụ kiểm trong tiến trình; artifact sink chỉ hoạt động khi run do caller mở nằm đúng experiment.
 - Trace local không thay thế đối chiếu trên trace thật của notebook đích.
+- MLflow client-side masking: <https://mlflow.org/docs/latest/genai/tracing/observe-with-traces/masking/>.
+- Databricks trace governance: <https://docs.databricks.com/aws/en/mlflow3/genai/tracing/govern-redact>.
 
 ## Tài liệu liên quan
 

@@ -305,6 +305,26 @@ def test_multiple_tool_rounds_and_follow_up_share_configured_session_cap() -> No
     assert len(active_dispatcher.history) == 4
 
 
+
+
+def test_notebook_trace_permit_requires_the_approved_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from incident_investigation import trace_bridge
+
+    sink_id = "mlflow-experiment:3151670112221752"
+    config = _config(trace_sink_id=sink_id, trace_export_approved=True)
+    monkeypatch.setattr(trace_bridge, "_READY_EXPORT_SINK_ID", None)
+    assert config.export_permit() is None
+    monkeypatch.setattr(trace_bridge, "_READY_EXPORT_SINK_ID", sink_id)
+    assert config.export_permit() is not None
+
+    with pytest.raises(EntrypointRejected) as caught:
+        _config(
+            trace_sink_id="mlflow-experiment:3151670112221753",
+            trace_export_approved=True,
+        )
+    assert caught.value.args == ("TRACE_SINK_NOT_APPROVED",)
 def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:
     config = _config()
     assert config.export_permit() is None
@@ -321,9 +341,28 @@ def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:
         debug_raw_dump_disabled=True,
     )
 
+    class RawSpan:
+        def __init__(self) -> None:
+            self._attributes = {"mlflow.spanInputs": SENTINEL, "other": SENTINEL}
+            self._events = [SimpleNamespace(attributes={"exception": SENTINEL})]
+            self._links = [SimpleNamespace(attributes={"private": SENTINEL})]
+            self.status = SimpleNamespace(
+                status_code=SimpleNamespace(name="ERROR"),
+                description=SENTINEL,
+            )
+            self.name = SENTINEL
+
+        def update_name(self, name: str) -> None:
+            self.name = name
+
+        def set_status(self, status: object) -> None:
+            self.status = status
+
     class FakeSpan:
         def __init__(self) -> None:
-            self.attributes = {"mlflow.spanInputs": SENTINEL, "other": SENTINEL}
+            self._span = RawSpan()
+            self._attachments = {"attachment": SENTINEL}
+            self._links = [SimpleNamespace(attributes={"custom": SENTINEL})]
             self.inputs: object = SENTINEL
             self.outputs: object = SENTINEL
 
@@ -333,16 +372,17 @@ def test_export_stays_disabled_and_span_redaction_is_client_side() -> None:
         def set_outputs(self, value: object) -> None:
             self.outputs = value
 
-        def set_attribute(self, key: str, value: object) -> None:
-            self.attributes[key] = value
-
     span = FakeSpan()
     redact_span(span)
     assert span.inputs == "[REDACTED]"
     assert span.outputs == "[REDACTED]"
-    assert span.attributes["mlflow.spanInputs"] == "[REDACTED]"
-    assert span.attributes["other"] == SENTINEL
-
+    assert span._span._attributes == {}
+    assert span._span._events == []
+    assert span._span._links == []
+    assert span._attachments == {}
+    assert span._links == []
+    assert span._span.name == "filtered_span"
+    assert span._span.status.description == "TRACE_ERROR"
 
 def test_responses_agent_class_is_importable_without_a_model_call() -> None:
     assert InvestigationResponsesAgent is not None

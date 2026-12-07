@@ -14,11 +14,11 @@
 # MAGIC key names). The value is resolved from Databricks secrets only at request
 # MAGIC time and is never printed, stored in a widget or sent through chat.
 # MAGIC
-# MAGIC Native retrieval stays off. Trace capture is projected locally with the T10
-# MAGIC allowlist and is **not exported**: no MLflow sink, retention or read path has
-# MAGIC been approved for this project. `trace_export_approved` alone cannot turn on
-# MAGIC export; the prepared bridge still requires a matching approved sink. Live
-# MAGIC egress, quota, tool calling and reopened traces belong to T14/T17.
+# MAGIC Native retrieval stays off. Trace capture is projected locally by default;
+# MAGIC export is opt-in and only uses the owner-approved experiment after the client
+# MAGIC filter is installed and SDK logging/debug raw dumps are confirmed off. This
+# MAGIC change does not perform a trace write/readback. Do not enable export until T12
+# MAGIC review, checkpoint, sync and the later T17 authorization are complete.
 # MAGIC Jobs API ``get-run-output`` returns a notebook task's
 # MAGIC ``dbutils.notebook.exit`` value, not cell ``print()`` output. The last
 # MAGIC cell therefore exits with an allowlisted summary of the turns that
@@ -56,7 +56,13 @@ dbutils.widgets.text("secret_scope", "", "Secret scope name, never a value")
 dbutils.widgets.text("secret_key", "", "Secret key name, never a value")
 dbutils.widgets.text("trace_sink_id", "", "Approved trace sink name, or empty")
 dbutils.widgets.text(
-    "trace_export_approved", "false", "Operator assertion only; sink still required"
+    "trace_export_approved", "false", "Operator assertion; requires approved sink and safety confirmations"
+)
+dbutils.widgets.text(
+    "trace_sdk_logging_disabled", "false", "Confirm automatic SDK logging integrations are off"
+)
+dbutils.widgets.text(
+    "trace_raw_dump_disabled", "false", "Confirm SDK/debug raw dumps are off"
 )
 dbutils.widgets.text("question", "", "Neutral question; empty uses the fixture prompt")
 dbutils.widgets.text(
@@ -103,6 +109,7 @@ from incident_investigation import (
     InvestigationEntrypoint,
     InvestigationResponsesAgent,
     InvestigationScope,
+    MlflowExperimentTraceSink,
     NotebookConfig,
     NotebookRetrievalSource,
     OpenCodeGoChatAdapter,
@@ -111,8 +118,11 @@ from incident_investigation import (
     ToolDispatcher,
     ProbeProofContract,
     ProbeProofTracker,
+    TraceBridgeRejected,
     build_neutral_scenarios,
     build_probe_exit_result,
+    export_filtered,
+    install_approved_mlflow_export,
 )
 from incident_investigation.probe_proof import (
     ProbeScopeNotPublished,
@@ -177,6 +187,22 @@ config = NotebookConfig(
     ),
     probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
 )
+trace_bridge = None
+if config.trace_export_approved:
+    try:
+        trace_bridge = install_approved_mlflow_export(
+            sink_id=config.trace_sink_id,
+            sdk_logging_disabled=(
+                dbutils.widgets.get("trace_sdk_logging_disabled").strip().lower()
+                == "true"
+            ),
+            raw_dump_disabled=(
+                dbutils.widgets.get("trace_raw_dump_disabled").strip().lower()
+                == "true"
+            ),
+        )
+    except TraceBridgeRejected as error:
+        dbutils.notebook.exit(json.dumps({"stop": "BLOCKED", "reason": error.code}))
 proof_tracker = (
     ProbeProofTracker(
         ProbeProofContract(
@@ -304,13 +330,29 @@ else:
 
 # COMMAND ----------
 
-# Capture only. T17 reopens a written trace separately; this notebook never
-# sends a span or a record to a sink that has not been approved and verified.
-# The Jobs API cannot read cell stdout, so return the allowlisted summary as
-# the notebook exit result. SUCCESS alone is not evidence of a tool or model
-# outcome; the projected fields below are the observable probe result.
+# Capture the body-free projection; export only through the protected bridge.
+trace_bridge = globals().get("trace_bridge")
 probe_exit = build_probe_exit_result(
     entrypoint=entrypoint,
     trace=entrypoint.project_trace(),
 )
+if trace_bridge is None:
+    probe_exit["trace"]["export_state"] = "EXPORT_DISABLED"
+elif not entrypoint.session.turns:
+    probe_exit["trace"]["export_state"] = "NO_TRACE_TO_EXPORT"
+else:
+    try:
+        import mlflow
+
+        trace_sink = MlflowExperimentTraceSink(trace_bridge.experiment_id)
+        with mlflow.start_run(experiment_id=trace_bridge.experiment_id):
+            export_filtered(
+                entrypoint.project_trace(), config=trace_bridge, sink=trace_sink
+            )
+        probe_exit["trace"]["export_state"] = "FILTERED_ARTIFACT_EXPORTED"
+    except TraceBridgeRejected as error:
+        probe_exit["trace"]["export_state"] = error.code
+    except Exception:
+        # Avoid SDK exceptions containing artifact paths or payload context.
+        probe_exit["trace"]["export_state"] = "TRACE_EXPORT_FAILED"
 dbutils.notebook.exit(json.dumps(probe_exit, sort_keys=True))

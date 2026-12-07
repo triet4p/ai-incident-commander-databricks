@@ -127,11 +127,21 @@ Các widget hiện có trong `notebooks/agent_investigation.py`:
 | `run_id` | rỗng | ID run được cấp trước khi chạy, không chứa dữ liệu riêng. |
 | `model_adapter_config_id` | rỗng | Tên cấu hình route đã duyệt, không phải credential. |
 | `secret_scope`, `secret_key` | rỗng | Tên tham chiếu Databricks Secret; không bao giờ truyền secret value. |
-| `trace_sink_id` | rỗng | Để trống khi không có sink được duyệt. |
-| `trace_export_approved` | `false` | Assertion vận hành, không tự cấp phép; sink và quyền đã duyệt vẫn bắt buộc. Giữ `false` nếu T17 chưa cho phép export. |
+| `trace_sink_id` | rỗng | Khi bật bridge đã duyệt, phải là `mlflow-experiment:3151670112221752`; sink khác bị từ chối. |
+| `trace_export_approved` | `false` | Assertion vận hành, không tự bật filter hay cấp quyền; chỉ bật sau T12 PASS/checkpoint, sync và ủy quyền T17. |
+| `trace_sdk_logging_disabled` | `false` | Chỉ xác nhận `true` khi mọi MLflow SDK/autolog tích hợp đã tắt. |
+| `trace_raw_dump_disabled` | `false` | Chỉ xác nhận `true` khi debug/raw dump đã tắt; thiếu xác nhận thì bridge dừng. |
 | `question` | rỗng | Câu hỏi user; rỗng dùng câu neutral synthetic. Câu hỏi là dữ liệu không tin cậy, không thể đổi scope. |
 | `scope_config_json` | rỗng | Mapping scope đã validate; rỗng dùng fixture synthetic, không đại diện dữ liệu live. |
 | `project_src_path` | rỗng | Override tùy chọn tới `src/` trong Git folder khi autodiscovery không tìm được package. |
+
+Trace export chỉ được cấu hình sau khi `install_approved_mlflow_export()` đã cài
+filter client-side cho experiment `3151670112221752` và bật MLflow tracing. Chỉ bật
+các cờ export sau T12 review PASS, exact-snapshot checkpoint, sync T13 và ủy quyền
+T17; local test không ghi trace/artifact lên workspace. Export projection T10 dùng
+`MlflowExperimentTraceSink` trong run caller-owned ở đúng experiment; artifact giữ
+liên kết call/result/evidence/citation nhưng không có body. Mục tiêu 30 ngày là xóa
+thủ công khi được phép; không có TTL tự động.
 
 Để tái tạo điều tra, chọn `custom` và ghi lại đủ sáu giá trị cùng scope/snapshot
 đã pin và adapter config. Mặc định hiển thị cho phép nhiều vòng hơn preset probe

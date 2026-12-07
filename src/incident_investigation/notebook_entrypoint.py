@@ -24,6 +24,10 @@ from .investigation_session import InvestigationSession, SessionTurn
 from .native_context import ContextMode
 from .probe_proof import ProbeProofTracker
 from .run_budget import RunBudget
+from .trace_bridge import (
+    APPROVED_TRACE_EXPERIMENT_ID,
+    mlflow_export_ready_for,
+)
 from .safe_trace import (
     ExportPermit,
     TraceInputs,
@@ -89,6 +93,10 @@ class NotebookConfig:
             raise EntrypointRejected("TRACE_SINK_MISSING")
         if self.trace_sink_id and _TOKEN.fullmatch(self.trace_sink_id) is None:
             raise EntrypointRejected("TRACE_SINK_INVALID")
+        if self.trace_export_approved and self.trace_sink_id != (
+            f"mlflow-experiment:{APPROVED_TRACE_EXPERIMENT_ID}"
+        ):
+            raise EntrypointRejected("TRACE_SINK_NOT_APPROVED")
         object.__setattr__(self, "preload_plan", tuple(self.preload_plan))
 
     @property
@@ -97,14 +105,14 @@ class NotebookConfig:
         return f"session-{self.run_id}"
 
     def export_permit(self) -> ExportPermit | None:
-        """Return a permit only for an explicitly approved, named sink."""
-        if not self.trace_export_approved or not self.trace_sink_id:
+        """Return a permit only after the approved bridge is ready in-process."""
+        if not self.trace_export_approved or not mlflow_export_ready_for(
+            self.trace_sink_id
+        ):
             return None
         return ExportPermit(
             sink_id=self.trace_sink_id,
             runtime_approved=True,
-            # These two assertions are operator confirmations, not detected
-            # facts.  No exporter is installed by this module.
             sdk_autolog_disabled=True,
             debug_raw_dump_disabled=True,
         )

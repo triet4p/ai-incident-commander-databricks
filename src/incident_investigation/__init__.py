@@ -157,9 +157,11 @@ from .tool_registry import (
     validate_arguments,
 )
 from .trace_bridge import (
+    MlflowExperimentTraceSink,
     TraceBridgeConfig,
     TraceBridgeRejected,
     export_filtered,
+    install_approved_mlflow_export,
     install_span_redactor,
     redact_span,
     sentinel_absent,
@@ -261,6 +263,8 @@ __all__ = [
     "ToolRegistry",
     "ToolSpec",
     "ToolStatus",
+    "install_approved_mlflow_export",
+    "MlflowExperimentTraceSink",
     "TraceBridgeConfig",
     "TraceBridgeRejected",
     "TraceInputs",

@@ -286,6 +286,25 @@ def test_policy_channel_never_carries_untrusted_text() -> None:
         UntrustedContent(SENTINEL, "EVIDENCE").as_message()
 
 
+def test_runtime_policy_requests_json_only_answer_with_five_sections() -> None:
+    messages = build_conversation(
+        TrustedPolicy(), question="What is known?", tool_results=[]
+    )
+
+    policy = "\n".join(
+        item.content for item in messages if item.channel is Channel.POLICY
+    )
+    user = [item.content for item in messages if item.channel is Channel.USER]
+    assert "exactly one valid JSON object and nothing else" in policy
+    assert "`observed`, `timeline`, `hypotheses`, `gaps`, `next_reads`" in policy
+    assert "each mapped to an array" in policy
+    assert "non-empty `text` string" in policy
+    assert "citation IDs delivered in this investigation" in policy
+    assert "Observed and timeline claims require delivered citation IDs" in policy
+    assert "State unknowns as unknown and uncertainty as uncertainty" in policy
+    assert user == ["What is known?"]
+
+
 def test_dispatcher_reads_timeline_and_mints_citations_only_for_delivered_rows() -> (
     None
 ):

@@ -50,6 +50,7 @@
 - Retained the evaluator validator and synthetic tests while moving generated outputs and actual public/private case documents to the ignored project-root `data/` directory.
 - Changed the adapter's default provider model to the approved `hy4-flash` ID without changing the OpenCode Go route or silently substituting a similar catalog entry.
 - Changed the investigation adapter to omit the application-imposed output-token ceiling while retaining provider limits, response-size bounds, timeout and loop safety; truncated responses remain sanitized.
+- Changed final investigation responses to request one JSON-only object with all five answer sections; runtime JSON parsing and citation validation remain in force.
 
 ### Removed
 

@@ -382,7 +382,7 @@ Câu trả lời cuối tách năm phần, không trộn:
 4. **Điều chưa biết/gap:** telemetry thiếu, snapshot chưa công bố, phần bị loại.
 5. **Bước đọc tiếp:** truy vấn/công bố/cutoff cần thiết, nêu điều kiện quyền.
 
-Không có citation thì không được trình bày như "đã quan sát". `HIT` không đồng nghĩa "đủ chứng cứ kết luận", và không có root cause nào được khẳng định chỉ từ một hit.
+Đầu ra model chỉ được yêu cầu dưới dạng một đối tượng JSON hợp lệ duy nhất, không có Markdown fence hay văn bản bao quanh, với đủ năm khóa `observed`, `timeline`, `hypotheses`, `gaps` và `next_reads`; mỗi khóa là một mảng (rỗng nếu không có mục). Mỗi mục có `text` không rỗng; `citations` là mảng tùy chọn chỉ chứa citation ID đã được tool result cấp trong phiên, còn `scope_sha256` là chuỗi tùy chọn cho đúng scope. Runtime vẫn kiểm tra JSON và citation độc lập; yêu cầu định dạng không thay thế citation gate.
 
 ## 7. Vai trò chỉ dẫn và ranh giới tin cậy
 

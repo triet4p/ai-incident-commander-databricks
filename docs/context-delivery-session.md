@@ -24,6 +24,8 @@ Trang này giải thích cách runtime cấp chứng cứ cho model theo hai chi
 
 Một proposal nạp trước vẫn đi qua dispatcher: tên, args, scope, hạn mức và trạng thái được kiểm như call thông thường. `ON_DEMAND` khởi tạo với `preload_plan` không rỗng bị từ chối ngay, không dispatch và không có I/O. Không chiến lược nào đưa hit chưa verify, revision xung đột hay `PARTIAL`/`ERROR` vào tập có citation.
 
+Ở notebook điều tra, plan này đến từ widget `preload_plan_json` (mặc định trống): notebook parse bằng `parse_preload_plan_json()` thành `tuple[ProposedToolCall]` và truyền vào `NotebookConfig`, không tự thêm logic dispatch riêng. Plan trống giữ hành vi on-demand; `PRELOADED` với plan trống không preload chứng cứ nào.
+
 ## Provenance trên mỗi lần giao
 
 Mỗi `ContextDelivery` ghi: `session_id`, `turn_index`, `strategy`, `scope_sha256`, `as_of_utc`, `call_id`, `tool_name`, `status`, `envelope_sha256`, `evidence_keys`, `citations`, `delivered`, `payload_bytes`, `caps` và `limits_applied` lấy từ envelope. Đây là projection chỉ identifier/số đếm: không chứa snippet, prompt, nhãn hay ground truth.

@@ -617,6 +617,7 @@ def test_notebook_blocked_exit_cell_only_returns_fixed_labels() -> None:
             {
                 "json": json,
                 "prove_public_read": False,
+                "demo_synthetic_observation": False,
                 "dbutils": dbutils,
                 "MLFLOW_AVAILABLE": reason != "MLFLOW_UNAVAILABLE",
                 "config": SimpleNamespace(
@@ -642,6 +643,7 @@ def test_notebook_blocked_exit_cell_only_returns_fixed_labels() -> None:
         {
             "json": json,
             "prove_public_read": False,
+            "demo_synthetic_observation": False,
             "dbutils": dbutils,
             "MLFLOW_AVAILABLE": True,
             "config": SimpleNamespace(probe_enabled=False),
@@ -984,6 +986,7 @@ def test_notebook_proof_guard_requires_on_demand_strategy_not_neutral_fixture() 
     base = {
         "json": json,
         "prove_public_read": True,
+        "demo_synthetic_observation": False,
         "scenario": scenario,
         "MLFLOW_AVAILABLE": True,
         "config": SimpleNamespace(
@@ -1025,6 +1028,22 @@ def test_notebook_proof_guard_requires_on_demand_strategy_not_neutral_fixture() 
         },
     )
     assert on_demand_dbutils.notebook.result is None
+
+    demo_dbutils = _DbutilsStub()
+    exec(  # noqa: S102 - run the notebook's own guard against a stub
+        snippet,
+        {
+            **base,
+            "demo_synthetic_observation": True,
+            "dbutils": demo_dbutils,
+            "scope": published_scope,
+            "strategy": ContextMode.ON_DEMAND,
+            "ContextMode": ContextMode,
+        },
+    )
+    assert json.loads(demo_dbutils.notebook.result or "")["reason"] == (
+        "DEMO_SOURCE_NOT_EVIDENCE"
+    )
 
 def test_proof_tracker_requires_on_demand_context() -> None:
     config = NotebookConfig(**config_values(strategy=ContextMode.PRELOADED))

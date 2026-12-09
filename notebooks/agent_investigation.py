@@ -33,6 +33,12 @@
 dbutils.widgets.text("run_probe", "false", "Explicit model probe switch (false/true)")
 dbutils.widgets.text("run_follow_up", "false", "Follow-up in this same session")
 dbutils.widgets.text("context_strategy", "PRELOADED", "PRELOADED or ON_DEMAND")
+dbutils.widgets.text(
+    "preload_plan_json", "", "PRELOADED only: JSON list of tool proposals; empty = no preload"
+)
+dbutils.widgets.text(
+    "demo_synthetic_observation", "false", "Demo only: synthetic sentinel timeline source"
+)
 dbutils.widgets.dropdown(
     "budget_profile", "probe", ["probe", "custom"], "Small probe or custom limits"
 )
@@ -106,6 +112,7 @@ if str(source_root) not in sys.path:
 from incident_investigation import (
     MLFLOW_AVAILABLE,
     ContextMode,
+    DemoSyntheticTimelineSource,
     InvestigationEntrypoint,
     InvestigationResponsesAgent,
     InvestigationScope,
@@ -123,6 +130,7 @@ from incident_investigation import (
     build_probe_exit_result,
     export_filtered,
     install_approved_mlflow_export,
+    parse_preload_plan_json,
 )
 from incident_investigation.probe_proof import (
     ProbeScopeNotPublished,
@@ -143,6 +151,10 @@ if raw_scope:
 else:
     scope = scenario.comparison.scope
 strategy = ContextMode(dbutils.widgets.get("context_strategy").strip().upper())
+preload_plan = parse_preload_plan_json(dbutils.widgets.get("preload_plan_json"))
+demo_synthetic_observation = (
+    dbutils.widgets.get("demo_synthetic_observation").strip().lower() == "true"
+)
 question = dbutils.widgets.get("question").strip() or scenario.case.agent_input.question
 prove_public_read = dbutils.widgets.get("prove_public_read").strip().lower() == "true"
 if prove_public_read:
@@ -186,6 +198,7 @@ config = NotebookConfig(
         dbutils.widgets.get("trace_export_approved").strip().lower() == "true"
     ),
     probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
+    preload_plan=preload_plan,
 )
 trace_bridge = None
 if config.trace_export_approved:
@@ -223,6 +236,10 @@ proof_tracker = (
 blocked = None
 if prove_public_read and strategy is not ContextMode.ON_DEMAND:
     blocked = "PROOF_REQUIRES_ON_DEMAND"
+if demo_synthetic_observation and prove_public_read:
+    # The demo source is not evidence and can never satisfy the published
+    # Gold proof; refuse both switches together before any source read.
+    blocked = "DEMO_SOURCE_NOT_EVIDENCE"
 if config.probe_enabled:
     if not MLFLOW_AVAILABLE:
         blocked = "MLFLOW_UNAVAILABLE"
@@ -235,7 +252,15 @@ if blocked is not None:
 
 # Pin the optional proof to one verified published Gold slice before any model
 # request. The timeline adapter repeats this fingerprint check on the real call.
-timeline_source = SparkTimelineSource(spark)
+# Demo only: the synthetic source replaces the timeline source solely when
+# the operator explicitly set demo_synthetic_observation=true. It performs
+# no SQL/DBFS/network access and is not an evidence source; without the
+# widget the real Spark Gold source below is always used.
+timeline_source = (
+    DemoSyntheticTimelineSource(enabled=True)
+    if demo_synthetic_observation
+    else SparkTimelineSource(spark)
+)
 timeline_config = None
 if prove_public_read and config.probe_enabled:
     try:

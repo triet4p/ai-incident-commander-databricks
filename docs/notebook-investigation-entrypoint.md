@@ -212,6 +212,12 @@ vẫn chỉ là `MATCH`/`MISMATCH`/`UNKNOWN`. Đây là bằng chứng literal e
 của một call đã đọc; không chứng minh entailment rộng hơn hay tính đúng của toàn
 bộ câu trả lời.
 
+### Chạy `PRELOADED` qua widget và nguồn giả lập demo
+
+Widget `preload_plan_json` nhận một JSON list các proposal gồm `tool_name`, `arguments` và `proposal_id` tùy chọn. Notebook parse giá trị này bằng `parse_preload_plan_json()` thành `tuple[ProposedToolCall]` rồi truyền vào `NotebookConfig(preload_plan=...)`; validation sẵn có vẫn áp dụng, gồm từ chối plan khi `context_strategy=ON_DEMAND` (`PRELOAD_NOT_ALLOWED`) và mọi kiểm tra của dispatcher tại thời điểm dispatch. Giá trị trống là mặc định và giữ nguyên hành vi on-demand; lưu ý `PRELOADED` với plan trống vẫn chưa preload chứng cứ nào, nên chỉ khác nhãn chiến lược.
+
+Widget `demo_synthetic_observation=true` là opt-in tường minh duy nhất cho nguồn timeline giả lập demo (`DemoSyntheticTimelineSource(enabled=True)`): một observation synthetic chứa sentinel vô hại đi qua đúng dispatcher, envelope, delivery và citation gate như dữ liệu kênh `TOOL` không đáng tin. Nguồn này **không phải chứng cứ thật**, không truy cập SQL/DBFS/mạng và không ghi dữ liệu; retrieval vẫn dùng nguồn thật. Kết hợp với `prove_public_read=true` bị chặn trước mọi lần đọc (`DEMO_SOURCE_NOT_EVIDENCE`) vì nguồn demo không thể thỏa mãn proof trên snapshot Gold đã publish. Không bật widget này cho điều tra thật.
+
 Không có nguồn so sánh identity operator nào được duyệt nên không truy vấn hoặc
 xuất `session_user()` trong check này; status là `UNKNOWN` kèm reason, không thay
 bằng OS/process user. Dependency observations đọc import presence và installed

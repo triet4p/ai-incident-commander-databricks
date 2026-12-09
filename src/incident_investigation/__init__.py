@@ -27,6 +27,11 @@ from .delivery import (
     citation_id_for,
     record_from_hit,
 )
+from .demo_observation_source import (
+    DEMO_SYNTHETIC_SENTINEL,
+    DemoSourceDisabled,
+    DemoSyntheticTimelineSource,
+)
 from .dispatcher import DispatchResult, ProposedToolCall, ToolDispatcher
 from .envelope import Counts, Limits, ReasonCode, TimelineEnvelope, ToolStatus
 from .evidence import EvidenceType, SnapshotMetadata, SnapshotState, TimelineObservation
@@ -69,6 +74,7 @@ from .notebook_entrypoint import (
     InvestigationEntrypoint,
     NotebookConfig,
     TraceState,
+    parse_preload_plan_json,
 )
 from .opencode_go_adapter import OpenCodeGoChatAdapter, UsageObserver
 from .probe_proof import (
@@ -187,6 +193,9 @@ __all__ = [
     "DeliveryRecord",
     "DeliveryRegistry",
     "DeliveryRejected",
+    "DEMO_SYNTHETIC_SENTINEL",
+    "DemoSourceDisabled",
+    "DemoSyntheticTimelineSource",
     "DispatchResult",
     "EligibleUnitSet",
     "EntrypointRejected",
@@ -299,6 +308,7 @@ __all__ = [
     "encode_cursor",
     "export_filtered",
     "install_span_redactor",
+    "parse_preload_plan_json",
     "record_from_hit",
     "redact_span",
     "render_timeline_sql",

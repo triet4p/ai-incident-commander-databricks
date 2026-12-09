@@ -13,6 +13,7 @@ export or a disabled probe stops before any inference or source read.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -163,6 +164,52 @@ class EntrypointSummary:
             "trace_state": self.trace_state,
             "usage": dict(sorted(self.usage.items())),
         }
+
+
+def parse_preload_plan_json(value: str) -> tuple[ProposedToolCall, ...]:
+    """Parse an operator-supplied preload plan into validated proposals.
+
+    The accepted shape is a JSON list of objects with ``tool_name`` and
+    ``arguments`` plus an optional ``proposal_id`` - exactly the fields of
+    :class:`ProposedToolCall`.  An empty or blank value yields an empty plan,
+    which keeps the on-demand behaviour unchanged.  Each entry is built
+    through ``ProposedToolCall`` so its existing validation applies; the
+    dispatcher re-validates name, arguments and scope again at dispatch.
+    Any malformed input raises :class:`EntrypointRejected` with the fixed
+    code ``PRELOAD_PLAN_INVALID`` and never echoes the rejected value.
+    """
+    if not isinstance(value, str):
+        raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+    text = value.strip()
+    if not text:
+        return ()
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        raise EntrypointRejected("PRELOAD_PLAN_INVALID") from None
+    if not isinstance(parsed, list):
+        raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+    plan: list[ProposedToolCall] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+        if not set(item) <= {"tool_name", "arguments", "proposal_id"}:
+            raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+        if "tool_name" not in item or "arguments" not in item:
+            raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+        if not isinstance(item["arguments"], dict):
+            raise EntrypointRejected("PRELOAD_PLAN_INVALID")
+        try:
+            plan.append(
+                ProposedToolCall(
+                    item["tool_name"],
+                    item["arguments"],
+                    item.get("proposal_id"),
+                )
+            )
+        except (TypeError, ValueError):
+            raise EntrypointRejected("PRELOAD_PLAN_INVALID") from None
+    return tuple(plan)
 
 
 def _answer_counts(answer: FinalAnswer | None) -> tuple[int, int]:

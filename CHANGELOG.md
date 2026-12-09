@@ -45,6 +45,8 @@
 - Added sanitized `OUTPUT_TRUNCATED` probe diagnostics with a closed finish-reason class and available token counters kept separate from completed exchanges.
 - Added a privacy-safe answer-validation subtype and closed response metadata to notebook probe summaries; raw answer content and provider messages remain excluded.
 - Added an opt-in public synthetic probe that compares actual timeline arguments and same-call exact-value citation without retaining payload operands; exit results record import presence and installed dependency versions.
+- Added an operator preload-plan widget to the investigation notebook so a `PRELOADED` run can dispatch runtime-owned tool proposals before the first model step; the empty default keeps on-demand behaviour unchanged and a plan under `ON_DEMAND` is rejected.
+- Added a strictly opt-in demo-only synthetic timeline source for the investigation notebook, used only when `demo_synthetic_observation=true` is set explicitly; it carries one harmless synthetic sentinel through the real dispatcher and citation gate as untrusted tool data, performs no SQL, DBFS or network access, and is not an evidence source.
 
 ### Changed
 

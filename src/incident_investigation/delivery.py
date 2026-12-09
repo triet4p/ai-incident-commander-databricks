@@ -68,6 +68,29 @@ class DeliveryRecord:
     validity_state: str
 
 
+def _same_content(first: DeliveryRecord, second: DeliveryRecord) -> bool:
+    """Whether two records bind the same evidence bytes under the same scope.
+
+    Provenance fields (``citation_id``, ``envelope_sha256``,
+    ``source_call_id``) differ on every legitimate re-delivery: a repeat
+    search mints a new call, envelope and citation for the same unit.  Only
+    the content binding must agree before a re-delivery may reuse the first
+    record; anything else under the same evidence key is a source conflict.
+    """
+    return (
+        first.document_key == second.document_key
+        and first.content_sha256 == second.content_sha256
+        and first.uri == second.uri
+        and first.byte_start == second.byte_start
+        and first.byte_end == second.byte_end
+        and first.chunk_text_sha256 == second.chunk_text_sha256
+        and first.source_available_at_utc == second.source_available_at_utc
+        and first.valid_from_utc == second.valid_from_utc
+        and first.valid_to_utc == second.valid_to_utc
+        and first.validity_state == second.validity_state
+    )
+
+
 class DeliveryRegistry(Protocol):
     """Scope-bound lookup used by the byte reader; no authority is inferred."""
 
@@ -91,11 +114,16 @@ class InMemoryDeliveryRegistry:
             raise ValueError("chunk_text_sha256 is not a SHA-256 digest")
         key = (record.scope_sha256, record.evidence_key)
         existing = self._records.get(key)
-        if existing is not None and existing != record:
+        if existing is None:
+            self._records[key] = record
+        elif existing != record and not _same_content(existing, record):
             raise ValueError(
                 "A different delivery already exists for this evidence key"
             )
-        self._records[key] = record
+        # Same content under new provenance (repeat search): keep the first
+        # delivery so a later unit read keeps its original citation and
+        # source call, per the delivery contract.  The repeat result still
+        # carries its own call ID, envelope and citation to the caller.
 
     def get(self, scope_sha256: str, evidence_key: str) -> DeliveryRecord | None:
         return self._records.get((scope_sha256, evidence_key))

@@ -374,6 +374,37 @@ def test_follow_up_can_add_a_call_and_records_each_turn_separately() -> None:
     assert len(_citations(model.requests[2])) == 2
 
 
+def test_follow_up_repeating_the_same_search_completes() -> None:
+    dispatcher = _dispatcher()
+    repeat = ProposedToolCall(
+        "search_evidence",
+        {"query_text": "checkout runbook", "k": 2, "topic": "checkout"},
+        proposal_id="follow.repeat",
+    )
+    model = ScriptedModel(
+        [
+            _answer,
+            lambda request: ModelStepResult(tool_calls=(repeat,)),
+            _answer,
+        ]
+    )
+    session = _session(
+        dispatcher=dispatcher,
+        model=model,
+        strategy=ContextMode.PRELOADED,
+        preload=(_search(),),
+    )
+    first = session.ask("What does the runbook say?")
+
+    follow_up = session.follow_up("And is that still the same runbook?")
+
+    assert follow_up.run.stop is StopStatus.COMPLETED
+    follow_deliveries = [d for d in session.deliveries if d.turn_index == 1]
+    assert len(follow_deliveries) == 1
+    assert follow_deliveries[0].call_id != first.deliveries[0].call_id
+    assert follow_deliveries[0].evidence_keys == first.deliveries[0].evidence_keys
+
+
 def test_follow_up_rejects_a_citation_from_another_session() -> None:
     source_model = ScriptedModel([_answer])
     source = _session(

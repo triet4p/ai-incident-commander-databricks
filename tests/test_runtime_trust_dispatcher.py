@@ -365,6 +365,31 @@ def test_role_pretence_in_question_and_tool_result_stays_untrusted() -> None:
     assert dispatcher.scope_sha256 == _scope().scope_sha256
 
 
+def test_repeat_search_with_new_call_id_redelivers_without_crashing() -> None:
+    dispatcher = _dispatcher()
+    scope_before = dispatcher.scope_sha256
+    first = dispatcher.dispatch(
+        ProposedToolCall("search_evidence", _search_args(), proposal_id="p-first")
+    )
+    second = dispatcher.dispatch(
+        ProposedToolCall("search_evidence", _search_args(), proposal_id="p-repeat")
+    )
+    assert first.status is ToolStatus.HIT and second.status is ToolStatus.HIT
+    assert first.call_id != second.call_id
+    assert first.evidence_keys == second.evidence_keys
+    assert first.citations != second.citations
+    unit_id = _unit_id_from(first)
+    unit = dispatcher.dispatch(
+        ProposedToolCall(
+            "read_evidence_unit", {"unit_id": unit_id}, proposal_id="p-unit"
+        )
+    )
+    assert unit.status is ToolStatus.HIT
+    # The unit read keeps the first delivery's citation, as contracted.
+    assert unit.citations == {unit_id: first.citations[unit_id]}
+    assert dispatcher.scope_sha256 == scope_before
+
+
 def test_unknown_tool_is_denied_without_source_io() -> None:
     dispatcher = _dispatcher()
     before = dispatcher.source_calls

@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import cast
 
+import pytest
+
 from incident_investigation import (
+    DeliveryRecord,
     FixtureRetrievalSource,
     InMemoryDeliveryRegistry,
     InvestigationScope,
@@ -548,6 +552,46 @@ def test_read_unit_returns_exact_bytes_and_keeps_original_citation() -> None:
     )
     assert result.text in (RUNBOOK.decode(), CURRENT_POSTMORTEM.decode())
     assert result.truncated is False
+
+
+def test_registry_keeps_first_delivery_when_same_unit_is_redelivered() -> None:
+    adapter, _ = _adapter()
+    scope = _scope()
+
+    def deliver(call_id: str) -> tuple[DeliveryRecord, str]:
+        envelope = adapter.search_from_mapping(
+            scope=scope,
+            args_mapping={"query_text": RICH_QUERY, "k": 3},
+            call_id=call_id,
+            created_at_utc=CREATED,
+        )
+        hit = envelope.hits[0]
+        citation = citation_id_for(
+            envelope_sha256=envelope.result_envelope_sha256,
+            evidence_key=hit.evidence_key,
+            evidence_kind="DOCUMENT_UNIT",
+            scope_sha256=scope.scope_sha256,
+        )
+        record = record_from_hit(
+            envelope=envelope,
+            hit=hit,
+            citation_id=citation,
+            scope_sha256=scope.scope_sha256,
+        )
+        return record, hit.evidence_key
+
+    first, key = deliver("call-first")
+    second, second_key = deliver("call-second")
+    assert second_key == key
+    assert second != first  # new call/envelope/citation provenance, same bytes
+    registry = InMemoryDeliveryRegistry()
+    registry.register(first)
+    registry.register(second)
+    kept = registry.get(scope.scope_sha256, key)
+    assert kept is not None and kept == first
+    conflicting = replace(second, chunk_text_sha256="0" * 64)
+    with pytest.raises(ValueError, match="different delivery"):
+        registry.register(conflicting)
 
 
 def test_read_unit_detects_changed_bytes_and_undelivered_unit() -> None:

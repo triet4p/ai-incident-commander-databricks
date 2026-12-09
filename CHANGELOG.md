@@ -84,3 +84,4 @@
 - Fixed timeline reads that could exhaust the tool-result payload fence: a runtime-owned page cap now rejects oversized proposals before any read, and an oversized result is denied without evidence or citations instead of being silently truncated.
 
 - Fixed MLflow trace readback by retaining the context-derived request ID and fixed redaction markers while continuing to remove arbitrary span content.
+- Fixed a repeated evidence search crashing the investigation session: re-delivering the same unit under a new call now returns a paired result with its own citation while the first delivery remains the unit-read binding, and conflicting content under the same evidence key is still rejected.

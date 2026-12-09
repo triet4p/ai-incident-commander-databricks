@@ -47,6 +47,7 @@
 - Added an opt-in public synthetic probe that compares actual timeline arguments and same-call exact-value citation without retaining payload operands; exit results record import presence and installed dependency versions.
 - Added an operator preload-plan widget to the investigation notebook so a `PRELOADED` run can dispatch runtime-owned tool proposals before the first model step; the empty default keeps on-demand behaviour unchanged and a plan under `ON_DEMAND` is rejected.
 - Added a strictly opt-in demo-only synthetic timeline source for the investigation notebook, used only when `demo_synthetic_observation=true` is set explicitly; it carries one harmless synthetic sentinel through the real dispatcher and citation gate as untrusted tool data, performs no SQL, DBFS or network access, and is not an evidence source.
+- Added a Vietnamese end-to-end learner guide for reproducing the single-agent baseline on notebook compute, sequencing sync, clean-environment setup, bounded probes, sufficient/insufficient/follow-up runs with the verified call budgets, citation and gap reading, filtered trace reopening, and safe stop, with observed, code-only, and unverifiable capabilities kept separate.
 
 ### Changed
 

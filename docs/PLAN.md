@@ -10,14 +10,14 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02 và S03. [S04 đã có kế hoạch chi tiết, chưa triển khai](sprint-plans/sprint-4.md).** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02, S03 và S04 (snapshot `3afc2878`; bằng chứng `artifacts/sprint-4/`; [kế hoạch](sprint-plans/sprint-4.md)).** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
 | [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
 | [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [x] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
-| [ ] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; probe đường gọi model và trace trên notebook đích (tiếp nối S01) |
+| [x] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; đã probe model/trace thật trên notebook đích (checkpoint `3afc2878`) |
 | [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |
 | [ ] | [S06 — Memory với Lakebase](#s06) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
 | [ ] | [S07 — Context compaction](#s07) | S04: baseline; S06: ranh giới giữa memory và context của lượt chạy |

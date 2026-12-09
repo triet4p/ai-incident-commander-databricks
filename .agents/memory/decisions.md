@@ -83,3 +83,17 @@
 **Alternatives considered:** Block the sprint on native availability; treat an observed online endpoint/index from another project as reusable; choose a fallback backend or create an index without an explicit resource authorization.
 **Reason:** Preflight showed no project-owned AI Search index and left quota, runtime identity, and native create/sync/query unverified. The neutral comparison still teaches provenance, as-of selection, and evaluation without crossing an unapproved write or claiming platform capability.
 **Consequences:** Local results never verify AI Search, and a blocked native branch is reported as a gap with the required permissions/resources. Index creation or sync needs separate authorization and must follow the same snapshot/provenance contract; foreign indexes stay untouched.
+
+## [2026-12-07] T16 iteration fast loop: reviewed fix, self-commit, self-sync
+
+**Decision:** For S04-T16 only, when the live acceptance run exposes a defect, the assigned worker may fix it, obtain the assigned independent review PASS, then commit its reviewed scope, push, and update the Databricks Git folder itself, without a separate Bronze exact-snapshot checkpoint agent or a separate sync task.
+**Alternatives considered:** Repeat the full T12 fix → review → checkpoint → T13 sync → rerun chain for every T16 defect; stop and escalate each finding to the owner.
+**Reason:** The remaining T16 work is a small, bounded acceptance loop whose evidence is the live rerun; serializing the checkpoint/sync agents per iteration adds latency without adding a distinct reviewer.
+**Consequences:** The fast loop applies only to T16 iterations and does not change the Full-route rule for other tasks; the worker still freezes the candidate before review, commits only reviewed files, never force-pushes, keeps `data/` and private files out of Git, and must record the commit SHA plus three-place ref equality in its evidence.
+
+## [2026-12-07] S04 A7 media requirement is vacuous when no UI step is performed
+
+**Decision:** Sprint 4 acceptance does not require screenshots or recordings, because every step (Git sync, notebook runs, trace reopening) was executed through CLI/API. The guide must state explicitly that no UI step was performed, and include instructions for a learner who chooses the UI path (which screens to capture and what must never be captured).
+**Alternatives considered:** Run artificial UI walks only to produce media; waive A7 entirely without documenting the gap; leave the gate FAIL until the owner decides.
+**Reason:** The project rule requires recording media for UI steps actually taken, not for steps avoided; fabricating or staging screenshots would misrepresent what was verified.
+**Consequences:** T18 closes with the media element explicitly vacuous; any future sprint step done through the UI must still capture ordered, redacted media, and UI still never substitutes for trace/runtime/API evidence.

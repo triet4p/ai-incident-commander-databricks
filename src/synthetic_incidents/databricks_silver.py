@@ -239,7 +239,7 @@ class DatabricksSilverStore:
         if "service" in existing:
             rows = self._executor.query(
                 "SELECT environment_id, service_id, valid_from_utc, valid_to_utc, "
-                "source_name, source_record_id, source_version "
+                "source_name, source_record_id, source_version, source_batch_id "
                 f"FROM {DEFAULT_SILVER_TARGET.table_fqn('service')}"
             )
             for row in rows:
@@ -248,12 +248,22 @@ class DatabricksSilverStore:
                 valid_to = _optional_timestamp(row.get("valid_to_utc"), "service.valid_to_utc")
                 environment = _required_string(row.get("environment_id"), "service.environment_id")
                 service_id = _required_string(row.get("service_id"), "service.service_id")
-                services.append(ServiceReference(environment, service_id, valid_from, valid_to, source))
+                services.append(
+                    ServiceReference(
+                        environment,
+                        service_id,
+                        valid_from,
+                        valid_to,
+                        source,
+                        _optional_string(row.get("source_batch_id")),
+                    )
+                )
 
         if "service_dependency" in existing:
             rows = self._executor.query(
                 "SELECT environment_id, caller_service_id, dependency_service_id, "
-                "valid_from_utc, valid_to_utc, source_name, source_record_id, source_version "
+                "valid_from_utc, valid_to_utc, source_name, source_record_id, source_version, "
+                "source_batch_id "
                 f"FROM {DEFAULT_SILVER_TARGET.table_fqn('service_dependency')}"
             )
             for row in rows:
@@ -266,6 +276,7 @@ class DatabricksSilverStore:
                         _timestamp(row.get("valid_from_utc"), "service_dependency.valid_from_utc"),
                         _optional_timestamp(row.get("valid_to_utc"), "service_dependency.valid_to_utc"),
                         source,
+                        _optional_string(row.get("source_batch_id")),
                     )
                 )
 

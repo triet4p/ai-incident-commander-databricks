@@ -99,3 +99,4 @@
 - Fixed MLflow trace readback by retaining the context-derived request ID and fixed redaction markers while continuing to remove arbitrary span content.
 - Fixed a repeated evidence search crashing the investigation session: re-delivering the same unit under a new call now returns a paired result with its own citation while the first delivery remains the unit-read binding, and conflicting content under the same evidence key is still rejected.
 - Fixed Silver normalization failing on fleet-scale batches: source-row loading now joins by subquery and every generated statement is bounded to a fixed number of rows per statement, so large batches parse and write with identical rows, keys, and hashes.
+- Fixed Silver topology validation quarantining a new batch for overlapping pre-existing batches: service and dependency interval-overlap checks are now scoped to the batch being normalized, so fleet topology validates exactly as designed alongside v1 topology.

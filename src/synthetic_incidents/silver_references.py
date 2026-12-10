@@ -44,6 +44,11 @@ def _reference(row: SilverRow) -> SourceReference:
     )
 
 
+def _batch_of(row: SilverRow) -> str | None:
+    value = row.values.get("source_batch_id")
+    return value if isinstance(value, str) and value else None
+
+
 def _service_reference(row: SilverRow) -> ServiceReference:
     return ServiceReference(
         cast(str, row.values["environment_id"]),
@@ -51,6 +56,7 @@ def _service_reference(row: SilverRow) -> ServiceReference:
         cast(datetime, row.values["valid_from_utc"]),
         cast(datetime | None, row.values["valid_to_utc"]),
         _reference(row),
+        _batch_of(row),
     )
 
 
@@ -62,6 +68,7 @@ def _dependency_reference(row: SilverRow) -> DependencyReference:
         cast(datetime, row.values["valid_from_utc"]),
         cast(datetime | None, row.values["valid_to_utc"]),
         _reference(row),
+        _batch_of(row),
     )
 
 
@@ -125,9 +132,16 @@ def _service_overlap_sources(
     rows: Sequence[SilverRow], existing: Sequence[ServiceReference]
 ) -> frozenset[SourceReference]:
     references = [_service_reference(row) for row in rows]
+    current_batch = references[0].source_batch_id if references else None
     conflicts: set[SourceReference] = set()
     for index, current in enumerate(references):
         for previous in existing:
+            if (
+                current_batch is not None
+                and previous.source_batch_id is not None
+                and previous.source_batch_id != current_batch
+            ):
+                continue
             same_key = (
                 current.environment_id,
                 current.service_id,
@@ -171,9 +185,16 @@ def _dependency_overlap_sources(
     rows: Sequence[SilverRow], existing: Sequence[DependencyReference]
 ) -> frozenset[SourceReference]:
     references = [_dependency_reference(row) for row in rows]
+    current_batch = references[0].source_batch_id if references else None
     conflicts: set[SourceReference] = set()
     for index, current in enumerate(references):
         for previous in existing:
+            if (
+                current_batch is not None
+                and previous.source_batch_id is not None
+                and previous.source_batch_id != current_batch
+            ):
+                continue
             same_key = (
                 current.environment_id,
                 current.caller_service_id,

@@ -317,6 +317,7 @@ class MemorySilverStore:
                         values["valid_from_utc"],
                         values["valid_to_utc"],
                         source,
+                        str(values["source_batch_id"]) if values.get("source_batch_id") else None,
                     )
                 )
             elif row.table_name == "service_dependency":
@@ -328,6 +329,7 @@ class MemorySilverStore:
                         values["valid_from_utc"],
                         values["valid_to_utc"],
                         source,
+                        str(values["source_batch_id"]) if values.get("source_batch_id") else None,
                     )
                 )
             elif row.table_name == "incident":
@@ -403,3 +405,26 @@ def test_silver_retry_does_not_duplicate_rows_or_change_lineage() -> None:
     assert store.rows == saved_rows
     assert store.quarantine == saved_quarantine
     assert store.status == saved_status
+
+
+def test_second_batch_topology_is_not_quarantined_against_first_batch() -> None:
+    walkthrough = generate_dataset(GeneratorConfig(scenario="walkthrough-a", seed=42))
+    fleet = generate_dataset(GeneratorConfig(scenario="fleet-v2", seed=42))
+    topology_sources = {"service", "service_dependency"}
+    walkthrough_rows = _source_rows(
+        walkthrough,
+        tuple(r for r in walkthrough.records if r.source_name in topology_sources),
+    )
+    fleet_rows = _source_rows(
+        fleet,
+        tuple(r for r in fleet.records if r.source_name in topology_sources),
+    )
+    store = MemorySilverStore(walkthrough_rows + fleet_rows)
+    normalizer = SilverNormalizer(store)
+
+    normalizer.normalize(walkthrough.batch_id)
+    result = normalizer.normalize(fleet.batch_id)
+
+    assert result.status == "SILVER_COMPLETE"
+    assert result.quarantined_count == 0
+    assert result.normalized_count == len(fleet_rows)

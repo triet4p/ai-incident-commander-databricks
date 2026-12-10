@@ -318,6 +318,7 @@ class ServiceReference:
     valid_from_utc: datetime
     valid_to_utc: datetime | None
     source: SourceReference
+    source_batch_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -328,6 +329,7 @@ class DependencyReference:
     valid_from_utc: datetime
     valid_to_utc: datetime | None
     source: SourceReference
+    source_batch_id: str | None = None
 
 
 @dataclass(frozen=True)

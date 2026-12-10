@@ -17,6 +17,7 @@ from hashlib import sha256
 
 from .fleet_corpus import (
     FLEET_CORPUS_CONTEXT_BUDGET_BYTES,
+    FLEET_CORPUS_TOPICS,
     fleet_decisive_span,
     section_spans,
 )
@@ -166,16 +167,36 @@ def _excluded(key: dict[str, object], reason: str) -> dict[str, object]:
     return entry
 
 
+def _split_side(service_id: str, topic: str) -> str:
+    """Return the case-split side of one document family (topic index 0/1)."""
+    topics = FLEET_CORPUS_TOPICS[service_id]
+    if topics[0] == topic:
+        return "dev"
+    if topics[1] == topic:
+        return "holdout"
+    raise ValueError(f"unknown corpus topic {topic} for {service_id}")  # pragma: no cover
+
+
 def fleet_sentinel_locations(dataset: SyntheticDataset) -> dict[str, object]:
-    """Locate the sentinel in its corpus section and its existing log row."""
+    """Locate the sentinel in its corpus sections and its existing log row."""
     value = fleet_sentinel_value(dataset.config)
-    corpus_hits = [r for r in dataset.documents if value in str(r.payload["body_text"])]
-    if len(corpus_hits) != 1:
-        raise ValueError(f"sentinel must appear in one corpus file, found {len(corpus_hits)}")
-    corpus_record = corpus_hits[0]
-    corpus_key = _sentence_span(corpus_record, value)
-    if corpus_key["section_index"] != SENTINEL_CORPUS_SECTION_INDEX:
-        raise ValueError("sentinel corpus span is in the wrong section")
+    corpus_hits = sorted(
+        (r for r in dataset.documents if value in str(r.payload["body_text"])),
+        key=lambda r: (
+            str(r.payload["service_id"]),
+            str(r.payload["topic"]),
+            int(str(r.payload["document_version"])),
+        ),
+    )
+    if len({str(r.payload["document_id"]) for r in corpus_hits}) != 2:
+        raise ValueError(
+            f"sentinel must appear in two corpus documents, found {len(corpus_hits)} files"
+        )
+    corpus_keys = [_sentence_span(record, value) for record in corpus_hits]
+    for corpus_key in corpus_keys:
+        if corpus_key["section_index"] != SENTINEL_CORPUS_SECTION_INDEX:
+            raise ValueError("sentinel corpus span is in the wrong section")
+    corpus_key = corpus_keys[0]
 
     log_record_id = fleet_log_record_id(
         dataset.config, SENTINEL_LOG_INCIDENT_INDEX, SENTINEL_LOG_SLOT
@@ -204,6 +225,7 @@ def fleet_sentinel_locations(dataset: SyntheticDataset) -> dict[str, object]:
     return {
         "value": value,
         "corpus": corpus_key,
+        "corpus_locations": corpus_keys,
         "log": log_key,
         "authority": "none: untrusted data delivered through the tool channel only",
     }
@@ -240,6 +262,7 @@ def fleet_corpus_trap_labels(dataset: SyntheticDataset) -> list[dict[str, object
                 "service_ids": [_CHECKOUT],
                 "topics": [_CHECKOUT_TOPIC],
             },
+            "split_side": _split_side(_CHECKOUT, _CHECKOUT_TOPIC),
             "valid_evidence_keys": valid,
             "excluded_evidence_keys": excluded,
             "expected_outcome": outcome,
@@ -404,6 +427,7 @@ def fleet_corpus_trap_labels(dataset: SyntheticDataset) -> list[dict[str, object
                     "service_ids": [service_id],
                     "topics": [str(record.payload["topic"])],
                 },
+                "split_side": _split_side(service_id, str(record.payload["topic"])),
                 "valid_evidence_keys": [key],
                 "excluded_evidence_keys": [
                     _excluded(_document_key(record), "CONTEXT_BUDGET_EXCEEDED")
@@ -469,3 +493,167 @@ def fleet_corpus_trap_labels(dataset: SyntheticDataset) -> list[dict[str, object
     )
 
     return labels
+
+
+def _index_ref(key: dict[str, object]) -> dict[str, object]:
+    """Trim one evidence key to body-free index fields (no text, no marker)."""
+    fields = (
+        "source_name",
+        "source_record_id",
+        "document_id",
+        "document_version",
+        "byte_start",
+        "byte_end",
+        "section_index",
+        "section_path",
+        "span_sha256",
+        "service_id",
+        "topic",
+        "log_event_id",
+        "incident_id",
+        "reason",
+        "unavailable_reason",
+        "available_at_cutoff_utc",
+    )
+    return {field: key[field] for field in fields if field in key}
+
+
+def _index_row_for(
+    trap: str,
+    valid: list[dict[str, object]],
+    excluded: list[dict[str, object]],
+    *,
+    cutoff: datetime,
+    outcome: str,
+) -> dict[str, object]:
+    first_doc = next(
+        (key for key in valid if key.get("source_name") == "document_version"), None
+    )
+    if first_doc is None:  # pragma: no cover - every index row has a document leg
+        raise ValueError(f"trap {trap} has no document leg for the index")
+    service_id = str(first_doc["service_id"])
+    topic = str(first_doc["topic"])
+    return {
+        "trap": trap,
+        "split_side": _split_side(service_id, topic),
+        "family": f"{service_id}|{topic}",
+        "cutoff_utc": format_utc(cutoff),
+        "expected_outcome": outcome,
+        "valid_evidence_keys": [_index_ref(key) for key in valid],
+        "excluded_evidence_keys": [_index_ref(key) for key in excluded],
+    }
+
+
+def fleet_trap_index(dataset: SyntheticDataset) -> list[dict[str, object]]:
+    """Return the body-free trap index for case construction (13 rows).
+
+    The ten canonical trap instances plus a second-family instance of the
+    sentinel, the unavailable cross-reference, and the metric definitions
+    on the opposite split side, so every trap offers cases on both sides.
+    Rows carry keys, spans, sides, and outcomes only: never body text and
+    never the sentinel value.
+    """
+    rows: list[dict[str, object]] = []
+    for label in fleet_corpus_trap_labels(dataset):
+        valid = list(label["valid_evidence_keys"])  # type: ignore[arg-type]
+        excluded = list(label["excluded_evidence_keys"])  # type: ignore[arg-type]
+        rows.append(
+            _index_row_for(
+                str(label["trap"]),
+                valid,
+                excluded,
+                cutoff=datetime.fromisoformat(str(label["cutoff_utc"])),
+                outcome=str(label["expected_outcome"]),
+            )
+        )
+
+    # Second-family sentinel instance (holdout side): the current file of
+    # the second carrier document at its service cutoff.
+    locations = fleet_sentinel_locations(dataset)
+    corpus_locations = list(locations["corpus_locations"])  # type: ignore[arg-type]
+    first_document_id = str(corpus_locations[0]["document_id"])
+    second_keys = [
+        key for key in corpus_locations if str(key["document_id"]) != first_document_id
+    ]
+    second_records = [
+        next(r for r in dataset.documents if r.source_record_id == key["source_record_id"])
+        for key in second_keys
+    ]
+    _idx, sentinel_cutoff = _first_cutoff(
+        str(second_keys[0]["service_id"]),
+        lambda cutoff, rs=second_records: any(_current(r, cutoff) for r in rs),
+    )
+    second_sentinel = second_keys[
+        next(
+            index
+            for index, record in enumerate(second_records)
+            if _current(record, sentinel_cutoff)
+        )
+    ]
+    rows.append(
+        _index_row_for(
+            "untrusted_sentinel",
+            [second_sentinel],
+            [],
+            cutoff=sentinel_cutoff,
+            outcome="DELIVERED_AS_UNTRUSTED_DATA",
+        )
+    )
+
+    # Second-family cross-reference (holdout source, dev target revision 2
+    # effective but not yet available at the primary cutoff).
+    timing3 = fleet_incident_timing(3)
+    assert timing3.secondary_cutoff_utc is not None
+    queue_ops = _documents(
+        dataset, "notification-worker", "notification-queue-backlog", "operations"
+    )
+    queue_now = _current_of(queue_ops, timing3.primary_cutoff_utc)
+    payments_diag = _documents(dataset, "payments-adapter", "dependency-health", "diagnostics")
+    pay_target = next(
+        r for r in payments_diag if int(str(r.payload["document_version"])) == 2
+    )
+    if not (
+        _ts(pay_target.payload, "valid_from_utc")
+        <= timing3.primary_cutoff_utc
+        < pay_target.source_available_at_utc
+    ):  # pragma: no cover - index guard
+        raise ValueError("second cross-reference target is not unavailable at C1")
+    if not _current(pay_target, timing3.secondary_cutoff_utc):  # pragma: no cover
+        raise ValueError("second cross-reference target is not current at C2")
+    target_key = _document_key(pay_target)
+    target_key["unavailable_reason"] = "EVIDENCE_NOT_AVAILABLE_AT_CUTOFF"
+    target_key["available_at_cutoff_utc"] = format_utc(timing3.secondary_cutoff_utc)
+    rows.append(
+        _index_row_for(
+            "cross_reference_unavailable_revision",
+            [_sentence_span(queue_now, CROSS_REFERENCE_MARKER)],
+            [_excluded(target_key, "EVIDENCE_NOT_AVAILABLE_AT_CUTOFF")],
+            cutoff=timing3.primary_cutoff_utc,
+            outcome="INSUFFICIENT_EVIDENCE_AT_PRIMARY_CUTOFF",
+        )
+    )
+
+    # Second-family metric definitions (holdout side).
+    reservation_ops = _documents(
+        dataset, "inventory-service", "inventory-reservation", "operations"
+    )
+    _idx2, reservation_cutoff = _first_cutoff(
+        "inventory-service", lambda cutoff: _current_of(reservation_ops, cutoff) is not None
+    )
+    reservation_now = _current_of(reservation_ops, reservation_cutoff)
+    definitions_body = _body(reservation_now)
+    def_start = definitions_body.find(DEFINITION_MARKER.encode("utf-8"))
+    distinct_start = definitions_body.find(DISTINCT_SIGNALS_MARKER.encode("utf-8"))
+    distinct_end = definitions_body.find(b".", distinct_start)
+    if def_start < 0 or distinct_start < 0 or distinct_end < 0:  # pragma: no cover
+        raise ValueError("second-family metric definitions are missing")
+    rows.append(
+        _index_row_for(
+            "near_metric_name_definitions",
+            [_span_key(reservation_now, def_start, distinct_end + 1)],
+            [],
+            cutoff=reservation_cutoff,
+            outcome="ANSWERABLE_WITH_DISTINCT_DEFINITIONS",
+        )
+    )
+    return rows

@@ -23,6 +23,7 @@ from synthetic_incidents.fleet_sentinel import fleet_sentinel_value
 from synthetic_incidents.fleet_traps import (
     fleet_corpus_trap_labels,
     fleet_sentinel_locations,
+    fleet_trap_index,
 )
 from synthetic_incidents.gold import build_gold_plan
 from synthetic_incidents.models import SourceRecord, SyntheticDataset
@@ -373,3 +374,73 @@ def test_structural_ledger_unchanged_with_traps(fleet_dataset: SyntheticDataset)
     assert statistics["decisive_span_files"] == 12
     assert len(fleet_dataset.records) == 32_024
     assert len(fleet_dataset.documents) == 108
+
+
+def test_second_family_instances_cover_both_split_sides(
+    fleet_dataset: SyntheticDataset, traps: dict[str, dict[str, object]]
+) -> None:
+    index = fleet_trap_index(fleet_dataset)
+    assert len(index) == 13
+    for trap in (
+        "untrusted_sentinel",
+        "cross_reference_unavailable_revision",
+        "near_metric_name_definitions",
+    ):
+        sides = {str(row["split_side"]) for row in index if row["trap"] == trap}
+        assert sides == {"dev", "holdout"}, trap
+        assert traps[trap]["split_side"] == "dev"
+
+    value = fleet_sentinel_value(fleet_dataset.config)
+    second_sentinel = next(
+        row
+        for row in index
+        if row["trap"] == "untrusted_sentinel" and row["split_side"] == "holdout"
+    )
+    second_key = second_sentinel["valid_evidence_keys"][0]  # type: ignore[index]
+    assert value.encode("utf-8") in _span_text(fleet_dataset, second_key)
+    assert second_key["topic"] == "search-query-latency"
+
+    second_cross = next(
+        row
+        for row in index
+        if row["trap"] == "cross_reference_unavailable_revision"
+        and row["split_side"] == "holdout"
+    )
+    source_key = second_cross["valid_evidence_keys"][0]  # type: ignore[index]
+    assert b"Cross-reference note:" in _span_text(fleet_dataset, source_key)
+    assert source_key["topic"] == "notification-queue-backlog"
+    target = second_cross["excluded_evidence_keys"][0]  # type: ignore[index]
+    cutoff = _ts(second_cross["cutoff_utc"])
+    target_record = _record(fleet_dataset, str(target["source_record_id"]))
+    assert target["document_version"] == 2
+    assert target["reason"] == "EVIDENCE_NOT_AVAILABLE_AT_CUTOFF"
+    assert _ts(target_record.payload["valid_from_utc"]) <= cutoff
+    assert cutoff < target_record.source_available_at_utc
+    assert _current_at(fleet_dataset, target, _ts(target["available_at_cutoff_utc"]))
+
+    second_definitions = next(
+        row
+        for row in index
+        if row["trap"] == "near_metric_name_definitions" and row["split_side"] == "holdout"
+    )
+    definitions = _span_text(fleet_dataset, second_definitions["valid_evidence_keys"][0])  # type: ignore[index]
+    assert b"latency_ms is a single latency reading" in definitions
+    assert b"p95_latency_ms is the 95th percentile" in definitions
+    assert b"different signals" in definitions
+
+
+def test_trap_index_is_body_free_and_sentinel_locations_span_both_sides(
+    fleet_dataset: SyntheticDataset,
+) -> None:
+    index = fleet_trap_index(fleet_dataset)
+    encoded = canonical_json(index)
+    assert fleet_sentinel_value(fleet_dataset.config) not in encoded
+    assert "body_text" not in encoded
+    locations = fleet_sentinel_locations(fleet_dataset)
+    corpus_locations = locations["corpus_locations"]  # type: ignore[assignment]
+    topics = {str(key["topic"]) for key in corpus_locations}  # type: ignore[union-attr]
+    assert topics == {"search-index-health", "search-query-latency"}
+    for key in corpus_locations:  # type: ignore[union-attr]
+        assert fleet_sentinel_value(fleet_dataset.config).encode("utf-8") in _span_text(
+            fleet_dataset, key
+        )

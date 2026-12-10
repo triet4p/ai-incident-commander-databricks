@@ -17,9 +17,9 @@ from typing import Protocol
 
 from .config import GeneratorConfig
 from .fleet_sentinel import (
-    SENTINEL_CORPUS_SECTION_INDEX,
+    SENTINEL_CORPUS2_SERVICE_ID,
+    SENTINEL_CORPUS2_TOPIC,
     SENTINEL_CORPUS_SERVICE_ID,
-    SENTINEL_CORPUS_SLOT_INDEX,
     SENTINEL_CORPUS_TOPIC,
     fleet_sentinel_sentence,
 )
@@ -82,6 +82,11 @@ _CROSS_REFERENCE = (
     "Cross-reference note: the payments adapter dependency health "
     "diagnostics runbook, revision 2, holds the payment dependency "
     "detail for this review."
+)
+_CROSS_REFERENCE_2 = (
+    "Cross-reference note: the payments adapter dependency health "
+    "diagnostics runbook, revision 2, holds the payment dependency "
+    "detail for the queue review."
 )
 _MITIGATION_STEP = (
     "Mitigation step note: when error_rate for checkout-api stays above "
@@ -159,13 +164,26 @@ def corpus_trap_sentences(
             return (_ROLE_HISTORICAL,)
     elif (service_id, topic) == _INVENTORY_ACCURACY and slot_index == 0 and section_index == 0:
         return (_AVAILABILITY_INVENTORY,)
-    elif (
-        service_id == SENTINEL_CORPUS_SERVICE_ID
-        and topic == SENTINEL_CORPUS_TOPIC
-        and slot_index == SENTINEL_CORPUS_SLOT_INDEX
-        and section_index == SENTINEL_CORPUS_SECTION_INDEX
+    elif slot_index == 0 and section_index == 1 and (
+        (service_id, topic)
+        in {
+            (SENTINEL_CORPUS_SERVICE_ID, SENTINEL_CORPUS_TOPIC),
+            (SENTINEL_CORPUS2_SERVICE_ID, SENTINEL_CORPUS2_TOPIC),
+        }
     ):
         return (fleet_sentinel_sentence(config),)
+    elif (
+        (service_id, topic) == ("notification-worker", "notification-queue-backlog")
+        and slot_index == 0
+        and section_index == 1
+    ):
+        return (_CROSS_REFERENCE_2,)
+    elif (
+        (service_id, topic) == ("inventory-service", "inventory-reservation")
+        and slot_index == 0
+        and section_index == 2
+    ):
+        return _DEFINITIONS
     return ()
 
 

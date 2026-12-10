@@ -1,6 +1,6 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # Fleet structured pipeline: Bronze -> replay -> Silver -> correction -> Gold x36
+# MAGIC # Fleet pipeline: Bronze -> replay -> Silver -> publish-corpus -> chunks -> correction -> Gold x36
 # MAGIC
 # MAGIC One notebook entry point for the 24-incident fleet batch. It reads the
 # MAGIC verified staged fixture for `batch_id`, then runs the guarded stages in
@@ -12,10 +12,17 @@
 # MAGIC 3. Silver normalization, accepted only as the designed `PARTIAL`:
 # MAGIC    32,000 valid rows and exactly 24 `MISSING_FOREIGN_REFERENCE`
 # MAGIC    orphan `trace_span` quarantines.
-# MAGIC 4. Correction delivery as a separate Bronze batch (24 version-2
+# MAGIC 4. Corpus publication (`publish-corpus`) of the primary batch's 108
+# MAGIC    `document_version` files under `retrieval-corpus-v2`, via the
+# MAGIC    existing `corpus_publish` notebook; every file hash and manifest
+# MAGIC    row is read back (108 files / 108 rows). V1 files are not mutated.
+# MAGIC 5. Structural chunk materialization at `section` / 600 bytes /
+# MAGIC    overlap 0 / UTF-8 (888 chunks), verified by span coverage and a
+# MAGIC    deterministic rebuild. No index is created.
+# MAGIC 6. Correction delivery as a separate Bronze batch (24 version-2
 # MAGIC    `latency_ms` records available at primary cutoff + 30 minutes),
 # MAGIC    then its own Silver normalization. The primary batch is not mutated.
-# MAGIC 5. Gold publication in a loop over all 36 `(incident_id, cutoff)`
+# MAGIC 7. Gold publication in a loop over all 36 `(incident_id, cutoff)`
 # MAGIC    pairs (24 primary + 12 secondary), each read back and recorded in
 # MAGIC    the printed ledger. A snapshot at the primary cutoff sees the
 # MAGIC    corrected sample at version 1; a secondary-cutoff snapshot sees
@@ -23,13 +30,11 @@
 # MAGIC
 # MAGIC Progress is derived from durable tables, never from a child notebook's
 # MAGIC exit value, so rerunning the same widgets resumes where a failed run
-# MAGIC stopped. The `manifest_version` widget only carries the
-# MAGIC `retrieval-corpus-v2` selector into the ledger for the corpus
-# MAGIC publication step that follows outside this notebook; this notebook
-# MAGIC publishes no corpus manifest and creates no index. Sync the
-# MAGIC repository (including `requirements.txt`) and stage the fixture to the
-# MAGIC approved Volume prefix first; see the fleet section of
-# MAGIC `docs/notebook-pipeline.md`. Evaluator/label data is never read here.
+# MAGIC stopped. The `manifest_version` widget defaults to the pinned v2
+# MAGIC selector `retrieval-corpus-v2` and enables stages 4-5; clearing it
+# MAGIC runs the structured stages only. No index is created and no
+# MAGIC evaluator/label data is read here. Sync the
+# MAGIC `docs/notebook-pipeline.md`.
 
 # COMMAND ----------
 
@@ -37,7 +42,7 @@ dbutils.widgets.text("batch_id", "", "Batch ID produced by stage-fixture (fleet 
 dbutils.widgets.text(
     "manifest_version",
     "retrieval-corpus-v2",
-    "Corpus selector carried in the ledger (not published here)",
+    "Corpus selector; retrieval-corpus-v2 enables publish-corpus + chunks, empty = structured only",
 )
 dbutils.widgets.text(
     "project_src_path",
@@ -135,8 +140,9 @@ request = FleetPipelineRequest(
     cutoffs=fleet_cutoff_plan(dataset),
     correction_keys=fleet_correction_keys(dataset),
     manifest_version=manifest_widget or None,
+    publish_corpus=bool(manifest_widget),
 )
-probe = DatabricksFleetProbe.from_notebook(spark)
+probe = DatabricksFleetProbe.from_notebook(spark, fs=dbutils.fs)
 runner = DatabricksFleetRunner(
     dbutils,
     spark,

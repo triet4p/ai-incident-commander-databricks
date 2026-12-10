@@ -13,11 +13,18 @@ step, so a run can resume after a failure without rewriting finished work:
    ``PARTIAL`` with exactly 24 ``MISSING_FOREIGN_REFERENCE`` orphan
    ``trace_span`` quarantines and 32,000 valid rows; any other count, reason,
    or source is a failure, never a success.
-4. Correction delivery as a *separate* Bronze batch (24 version-2
+4. Corpus publication (``publish-corpus``) of the primary batch's 108
+   ``document_version`` files under the ``retrieval-corpus-v2`` selector,
+   read back file-by-file and manifest row by manifest row; v1 corpus
+   files and manifest rows are never mutated.
+5. Structural chunk materialization at the pinned structural configuration
+   (``section`` / 600 bytes / overlap 0 / UTF-8), verified by span coverage
+   and a deterministic rebuild (888 chunks).
+6. Correction delivery as a *separate* Bronze batch (24 version-2
    ``latency_ms`` records, available exactly at primary cutoff + 30 minutes),
    then its own Silver normalization. The primary batch and its totals are
    never mutated; Gold lineage simply spans both batches.
-5. Gold publication in a loop over all 36 ``(incident_id, cutoff)`` pairs,
+7. Gold publication in a loop over all 36 ``(incident_id, cutoff)`` pairs,
    each read back and recorded in a per-cutoff ledger. One successful run
    never stands in for the other cutoffs.
 
@@ -26,10 +33,10 @@ as-of selection Gold applies to its context: at each primary cutoff the
 visible version of the corrected sample is 1, and at each secondary cutoff
 (30 minutes later, exactly the correction availability) it is 2.
 
-The corpus selector (``retrieval-corpus-v2``) is carried through the request
-and ledger for the later corpus task; this module publishes no corpus, index,
-or manifest. Missing telemetry stays an explicit gap in the Gold read-back,
-never a synthesized zero.
+The corpus stages run only when the request enables them (the fleet
+notebook's default ``retrieval-corpus-v2`` selector); this module creates
+no index and publishes no Gold timeline rows. Missing telemetry stays an
+explicit gap in the Gold read-back, never a synthesized zero.
 """
 
 from __future__ import annotations
@@ -40,7 +47,17 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Literal, Protocol
 
+from .fleet_corpus_publish import (
+    FLEET_CORPUS_DOCUMENT_COUNT,
+    FLEET_CORPUS_MANIFEST_VERSION,
+    FLEET_EXPECTED_CHUNK_COUNT,
+    STANDARD_CHUNK_CONFIG,
+    FleetCorpusPublishError,
+    materialize_fleet_chunks,
+)
 from .fleet_ledger import (
+    ChunkReadbackEntry,
+    CorpusReadbackEntry,
     CorrectionVisibility,
     FleetRunLedger,
     FleetRunResult,
@@ -55,6 +72,7 @@ from .generator import logical_sha256_for
 from .gold_contracts import ExpectedQuarantine
 from .models import SourceRecord, SyntheticDataset
 from .serialization import format_utc
+from .retrieval_snapshot import VerifiedSnapshot
 from .silver import parse_offset_timestamp
 from .staged_fixture import StagedFixtureError, validate_batch_id
 # Primary-batch ledger for the full v2 batch (structure, telemetry, corpus).
@@ -81,6 +99,9 @@ EXPECTED_VALID_COUNT = EXPECTED_PRIMARY_RECORD_COUNT - EXPECTED_QUARANTINED_COUN
 EXPECTED_REPLAY_COUNT = 348
 EXPECTED_CORRECTION_COUNT = 24
 EXPECTED_GOLD_PAIR_COUNT = 36
+EXPECTED_CORPUS_FILE_COUNT = FLEET_CORPUS_DOCUMENT_COUNT
+EXPECTED_MANIFEST_ROW_COUNT = FLEET_CORPUS_DOCUMENT_COUNT
+EXPECTED_CHUNK_COUNT = FLEET_EXPECTED_CHUNK_COUNT
 CORRECTION_AVAILABILITY_OFFSET = timedelta(minutes=30)
 CORRECTION_SOURCE_VERSION = 2
 
@@ -274,6 +295,13 @@ class GoldPublishOutcome:
     evidence_counts: Mapping[str, int]
 
 
+@dataclass(frozen=True)
+class CorpusPublishOutcome:
+    """Corpus publisher result before the durable manifest/file read-back."""
+
+    document_count: int
+
+
 class FleetStageProbe(Protocol):
     """Read durable stage output; never infer progress from a notebook exit."""
 
@@ -293,6 +321,10 @@ class FleetStageProbe(Protocol):
         source_record_id: str,
     ) -> int | None: ...
 
+    def corpus_snapshot(
+        self, batch_id: str, manifest_version: str
+    ) -> VerifiedSnapshot | None: ...
+
 
 class FleetStageRunner(Protocol):
     """Execute guarded stage work; the orchestrator re-reads durable state after."""
@@ -307,20 +339,26 @@ class FleetStageRunner(Protocol):
 
     def publish_gold(self, incident_id: str, cutoff_utc: datetime) -> GoldPublishOutcome: ...
 
+    def publish_corpus(
+        self, batch_id: str, manifest_version: str
+    ) -> CorpusPublishOutcome: ...
+
 
 @dataclass(frozen=True)
 class FleetPipelineRequest:
     """One fleet run identity: primary batch, 36 cutoffs, 24 correction keys.
 
-    ``manifest_version`` only carries the corpus selector through the ledger
-    for the later corpus task; the structured flow neither publishes nor
-    requires a corpus manifest.
+    ``publish_corpus`` gates the corpus/chunk stages after Silver. When it
+    is enabled, ``manifest_version`` must be the pinned v2 selector
+    (``retrieval-corpus-v2``); a structured-only run disables it and
+    carries no corpus selector requirement.
     """
 
     batch_id: str
     cutoffs: tuple[FleetCutoff, ...]
     correction_keys: tuple[FleetCorrectionKey, ...]
     manifest_version: str | None = None
+    publish_corpus: bool = True
 
     def __post_init__(self) -> None:
         try:
@@ -332,6 +370,11 @@ class FleetPipelineRequest:
             if not isinstance(self.manifest_version, str) or not self.manifest_version.strip():
                 raise FleetRequestError("manifest_version must be a non-empty string or None")
             object.__setattr__(self, "manifest_version", self.manifest_version.strip())
+        if self.publish_corpus and self.manifest_version != FLEET_CORPUS_MANIFEST_VERSION:
+            raise FleetRequestError(
+                "fleet corpus stage requires manifest_version="
+                f"{FLEET_CORPUS_MANIFEST_VERSION!r}"
+            )
         pairs = {(c.incident_id, c.cutoff_utc) for c in self.cutoffs}
         if len(self.cutoffs) != EXPECTED_GOLD_PAIR_COUNT or len(pairs) != len(self.cutoffs):
             raise FleetRequestError(
@@ -481,7 +524,7 @@ def run_fleet_pipeline(
     probe: FleetStageProbe,
     runner: FleetStageRunner,
 ) -> FleetRunResult:
-    """Run Bronze -> replay -> Silver -> correction -> Gold loop, verifying each step.
+    """Run Bronze -> replay -> Silver -> corpus -> chunks -> correction -> Gold.
 
     A step whose durable output already verifies is skipped, not rewritten;
     the probe is consulted again after every executed step, so a stage that
@@ -491,6 +534,8 @@ def run_fleet_pipeline(
     stages: list[StageLedgerEntry] = []
     gold_entries: list[GoldLedgerEntry] = []
     visibility: list[CorrectionVisibility] = []
+    corpus_entries: list[CorpusReadbackEntry] = []
+    chunk_entries: list[ChunkReadbackEntry] = []
     replay_outcome: ReplayOutcome | None = None
 
     def ledger() -> FleetRunLedger:
@@ -502,6 +547,8 @@ def run_fleet_pipeline(
             replay=replay_outcome,
             correction_visibility=tuple(visibility),
             gold=tuple(gold_entries),
+            corpus=tuple(corpus_entries),
+            chunks=tuple(chunk_entries),
         )
 
     def fail(message: str) -> FleetPipelineError:
@@ -579,6 +626,69 @@ def run_fleet_pipeline(
                 "silver", request.batch_id, "EXECUTED",
                 {"normalized_count": EXPECTED_VALID_COUNT,
                  "quarantined_count": EXPECTED_QUARANTINED_COUNT, "status": "PARTIAL"},
+            ))
+
+        # 4. Corpus publication + chunk materialization (after primary Silver).
+        # The corpus depends only on the primary batch's Silver documents, so
+        # it runs before the correction delivery and the Gold loop. Progress
+        # comes from the durable manifest/file read-back, never from the
+        # child notebook's exit payload alone.
+        if request.publish_corpus:
+            manifest_version = request.manifest_version or FLEET_CORPUS_MANIFEST_VERSION
+            snapshot = probe.corpus_snapshot(request.batch_id, manifest_version)
+            corpus_action: str = "ALREADY_COMPLETE"
+            if snapshot is None:
+                outcome = runner.publish_corpus(request.batch_id, manifest_version)
+                if outcome.document_count != EXPECTED_CORPUS_FILE_COUNT:
+                    raise fail(
+                        "corpus publish read-back count mismatch: "
+                        f"published {outcome.document_count} files, "
+                        f"expected {EXPECTED_CORPUS_FILE_COUNT}"
+                    )
+                corpus_action = "EXECUTED"
+                snapshot = probe.corpus_snapshot(request.batch_id, manifest_version)
+                if snapshot is None:
+                    raise fail(
+                        "corpus publish left no readable "
+                        f"{manifest_version} snapshot for {request.batch_id}"
+                    )
+            if (
+                snapshot.selector.batch_id != request.batch_id
+                or snapshot.selector.manifest_version != manifest_version
+            ):
+                raise fail(
+                    "corpus snapshot selector drift: expected "
+                    f"({request.batch_id}, {manifest_version}), got "
+                    f"({snapshot.selector.batch_id}, "
+                    f"{snapshot.selector.manifest_version})"
+                )
+            try:
+                materialized = materialize_fleet_chunks(snapshot)
+            except FleetCorpusPublishError as error:
+                raise fail(f"corpus/chunk read-back failed: {error}") from error
+            corpus_entries.extend(materialized.corpus_entries)
+            chunk_entries.extend(materialized.chunk_entries)
+            stages.append(StageLedgerEntry(
+                "publish_corpus", request.batch_id, corpus_action,  # type: ignore[arg-type]
+                {
+                    "manifest_version": manifest_version,
+                    "document_count": len(corpus_entries),
+                    "manifest_row_count": len(corpus_entries),
+                    "snapshot_sha256": snapshot.snapshot_sha256,
+                },
+            ))
+            stages.append(StageLedgerEntry(
+                "materialize_chunks", request.batch_id,
+                "EXECUTED" if corpus_action == "EXECUTED" else "VERIFIED_NOOP",
+                {
+                    "chunk_count": materialized.total_chunks,
+                    "document_count": len(chunk_entries),
+                    "unit_config_sha256": materialized.index.unit_config_sha256,
+                    "strategy": STANDARD_CHUNK_CONFIG.strategy,
+                    "max_bytes": STANDARD_CHUNK_CONFIG.max_bytes,
+                    "overlap_bytes": STANDARD_CHUNK_CONFIG.overlap_bytes,
+                    "boundary": STANDARD_CHUNK_CONFIG.boundary,
+                },
             ))
 
         # 4a. Correction Bronze (separate batch; primary totals untouched).

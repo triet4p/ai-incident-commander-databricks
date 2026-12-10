@@ -1,12 +1,13 @@
 """Databricks adapters for the fleet structured pipeline.
 
 ``DatabricksFleetProbe`` reads durable state from the project tables (batch
-manifests, quarantine rows, Gold snapshots and Gold context selection);
-``DatabricksFleetRunner`` executes the guarded stages: the existing Bronze
-and Silver child notebooks for whole batches, the Bronze replay/correction
-functions for deliveries, and ``GoldPublisher`` in a per-cutoff loop. Neither
-side invents progress from a notebook exit message: the orchestrator re-reads
-the probe after every executed step.
+manifests, quarantine rows, Gold snapshots, the retrieval manifest/Volume
+snapshot and Gold context selection); ``DatabricksFleetRunner`` executes
+the guarded stages: the existing Bronze and Silver child notebooks for
+whole batches, the corpus publication notebook for the v2 corpus, the
+Bronze replay/correction functions for deliveries, and ``GoldPublisher``
+in a per-cutoff loop. Neither side invents progress from a notebook exit
+message: the orchestrator re-reads the probe after every executed step.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from .bronze import DEFAULT_BRONZE_TARGET
 from .bronze_notebook import ingest_bronze_notebook
 from .bronze_records import integer_value, optional_string
 from .databricks_bronze import DatabricksBronzeNotebookStore
+from .databricks_retrieval_snapshot import DatabricksSnapshotReader, VolumeHeadReader
 from .databricks_gold import DatabricksGoldStore
 from .databricks_pipeline import NotebookStageRunner
 from .databricks_spark_sql import DatabricksSparkSqlExecutor, SparkSession
@@ -26,6 +28,7 @@ from .fleet_ledger import GoldSnapshotState, gold_snapshot_sha256
 from .fleet_pipeline import (
     BatchSourceState,
     FleetPipelineError,
+    CorpusPublishOutcome,
     GoldPublishOutcome,
     QuarantineBreakdown,
     correction_dataset,
@@ -38,22 +41,33 @@ from .gold_contracts import DEFAULT_GOLD_TARGET, TIMELINE_TABLE, GoldError
 from .gold_sql import build_snapshot_query_sql
 from .models import SyntheticDataset
 from .silver_contracts import DEFAULT_SILVER_TARGET, QUARANTINE_TABLE
+from .retrieval_snapshot import SnapshotError, SnapshotSelector, VerifiedSnapshot
 from .staged_fixture import validate_batch_id
 
 
 class DatabricksFleetProbe:
     """Derive fleet stage progress and Gold read-backs from durable tables."""
 
-    def __init__(self, executor: SqlExecutor, gold_store: DatabricksGoldStore) -> None:
+    def __init__(
+        self,
+        executor: SqlExecutor,
+        gold_store: DatabricksGoldStore,
+        snapshot_reader: DatabricksSnapshotReader | None = None,
+    ) -> None:
         self._executor = executor
         self._gold_store = gold_store
+        self._snapshot_reader = snapshot_reader
 
     @classmethod
     def from_notebook(
-        cls, spark: SparkSession, executor: SqlExecutor | None = None
+        cls,
+        spark: SparkSession,
+        executor: SqlExecutor | None = None,
+        fs: VolumeHeadReader | None = None,
     ) -> DatabricksFleetProbe:
         resolved = executor if executor is not None else DatabricksSparkSqlExecutor(spark)
-        return cls(resolved, DatabricksGoldStore(resolved))
+        reader = DatabricksSnapshotReader(spark, fs) if fs is not None else None
+        return cls(resolved, DatabricksGoldStore(resolved), reader)
 
     def batch_state(self, batch_id: str) -> tuple[BatchSourceState, ...]:
         # Re-validated at the SQL boundary: the fixed pattern is lowercase hex
@@ -141,6 +155,31 @@ class DatabricksFleetProbe:
         rows = self._gold_store.load_context_rows(incident_id, cutoff_utc, None, None)
         return visible_source_version(rows, source_name, source_record_id, cutoff_utc)
 
+    def corpus_snapshot(
+        self, batch_id: str, manifest_version: str
+    ) -> VerifiedSnapshot | None:
+        """Verified v2 snapshot for one selector, or None when not published yet.
+
+        ``SNAPSHOT_EMPTY``/``SNAPSHOT_NOT_FOUND`` mean the stage has not run
+        (the orchestrator may execute it); every other guard failure is a
+        durable read-back conflict and stops the run instead of
+        republishing over drift.
+        """
+        if self._snapshot_reader is None:
+            raise FleetPipelineError(
+                "corpus snapshot probe is not configured with a Volume reader"
+            )
+        try:
+            return self._snapshot_reader.read(
+                SnapshotSelector(batch_id=batch_id, manifest_version=manifest_version)
+            )
+        except SnapshotError as error:
+            if error.reason_code in {"SNAPSHOT_EMPTY", "SNAPSHOT_NOT_FOUND"}:
+                return None
+            raise FleetPipelineError(
+                f"corpus snapshot read-back failed ({error.reason_code}): {error}"
+            ) from error
+
 
 class DatabricksFleetRunner:
     """Execute fleet stages through the existing guarded notebooks/functions."""
@@ -167,6 +206,32 @@ class DatabricksFleetRunner:
 
     def run_silver(self, batch_id: str) -> None:
         self._notebooks.run("silver", "silver_normalize", {"batch_id": batch_id})
+
+    def publish_corpus(
+        self, batch_id: str, manifest_version: str
+    ) -> CorpusPublishOutcome:
+        """Publish via the existing guarded ``corpus_publish`` notebook entrypoint.
+
+        The child notebook owns the allowlist/hash/URI/ownership guards
+        and per-file read-back; this runner only checks that its exit
+        payload names the same batch/selector with the fleet file count.
+        The orchestrator still re-reads the durable snapshot through the
+        probe before reporting the stage complete, so a notebook exit
+        alone never proves publication.
+        """
+        if batch_id != self._dataset.batch_id:
+            raise FleetPipelineError("corpus child notebook only runs the verified primary batch")
+        payload = self._notebooks.run(
+            "corpus",
+            "corpus_publish",
+            {"batch_id": batch_id, "manifest_version": manifest_version},
+        )
+        if payload.get("batch_id") != batch_id or payload.get("manifest_version") != manifest_version:
+            raise FleetPipelineError("corpus notebook payload does not match the fleet selector")
+        count = payload.get("document_count")
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise FleetPipelineError("corpus notebook payload has no document_count")
+        return CorpusPublishOutcome(document_count=count)
 
     def ingest_replay(self) -> ReplayOutcome:
         return ingest_replay_deliveries(

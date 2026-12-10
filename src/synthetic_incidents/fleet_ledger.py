@@ -113,6 +113,49 @@ class CorrectionVisibility:
             "secondary_visible_version": self.secondary_version,
         }
 
+@dataclass(frozen=True)
+class CorpusReadbackEntry:
+    """One published corpus file verified by read-back hash (per document)."""
+
+    document_id: str
+    document_version: int
+    source_version: int
+    document_kind: str
+    content_sha256: str
+    uri: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "document_id": self.document_id,
+            "document_version": self.document_version,
+            "source_version": self.source_version,
+            "document_kind": self.document_kind,
+            "content_sha256": self.content_sha256,
+            "uri": self.uri,
+        }
+
+
+@dataclass(frozen=True)
+class ChunkReadbackEntry:
+    """Structural chunks materialized for one verified document revision."""
+
+    document_id: str
+    document_version: int
+    source_version: int
+    content_sha256: str
+    chunk_count: int
+    unit_config_sha256: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "document_id": self.document_id,
+            "document_version": self.document_version,
+            "source_version": self.source_version,
+            "content_sha256": self.content_sha256,
+            "chunk_count": self.chunk_count,
+            "unit_config_sha256": self.unit_config_sha256,
+        }
+
 
 @dataclass(frozen=True)
 class FleetRunLedger:
@@ -125,6 +168,8 @@ class FleetRunLedger:
     replay: ReplayOutcome | None = None
     correction_visibility: tuple[CorrectionVisibility, ...] = ()
     gold: tuple[GoldLedgerEntry, ...] = ()
+    corpus: tuple[CorpusReadbackEntry, ...] = ()
+    chunks: tuple[ChunkReadbackEntry, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         replay = self.replay
@@ -145,6 +190,10 @@ class FleetRunLedger:
             "correction_visibility": [entry.as_dict() for entry in self.correction_visibility],
             "gold": [entry.as_dict() for entry in self.gold],
             "gold_pair_count": len(self.gold),
+            "corpus": [entry.as_dict() for entry in self.corpus],
+            "corpus_document_count": len(self.corpus),
+            "chunks": [entry.as_dict() for entry in self.chunks],
+            "chunk_count": sum(entry.chunk_count for entry in self.chunks),
         }
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from hashlib import sha256
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -18,6 +19,7 @@ from synthetic_incidents.bronze import (
     DEFAULT_BRONZE_TARGET,
 )
 from synthetic_incidents.bronze_notebook import ingest_bronze_notebook
+from synthetic_incidents.corpus_contracts import CORPUS_VOLUME_URI
 from synthetic_incidents.config import CONTRACT_VERSION, GENERATOR_VERSION
 from synthetic_incidents.fleet_ledger import GoldSnapshotState
 from synthetic_incidents.fleet_pipeline import (
@@ -27,6 +29,7 @@ from synthetic_incidents.fleet_pipeline import (
     EXPECTED_QUARANTINED_COUNT,
     EXPECTED_RECEIVED_BY_SOURCE,
     EXPECTED_REPLAY_COUNT,
+    CorpusPublishOutcome,
     BatchSourceState,
     FleetCorrectionKey,
     FleetCutoff,
@@ -41,6 +44,11 @@ from synthetic_incidents.fleet_pipeline import (
     fleet_correction_keys,
     fleet_cutoff_plan,
     run_fleet_pipeline,
+)
+from synthetic_incidents.retrieval_snapshot import (
+    SnapshotSelector,
+    VerifiedDocument,
+    VerifiedSnapshot,
 )
 from synthetic_incidents.fleet_replay import ReplayOutcome, ingest_replay_deliveries
 from synthetic_incidents.fleet_scenario import (
@@ -82,6 +90,7 @@ class ScriptedProbe:
     def __init__(self) -> None:
         self.batches: dict[str, dict[str, BatchSourceState]] = {}
         self.breakdowns: dict[str, tuple[QuarantineBreakdown, ...]] = {}
+        self.corpus: VerifiedSnapshot | None = None
         self.snapshots: dict[tuple[str, datetime], GoldSnapshotState] = {}
         self.visible: dict[tuple[str, datetime, str], int] = {}
 
@@ -100,6 +109,18 @@ class ScriptedProbe:
         self, incident_id: str, cutoff_utc: datetime, source_name: str, source_record_id: str
     ) -> int | None:
         return self.visible.get((incident_id, cutoff_utc, source_record_id))
+
+    def corpus_snapshot(
+        self, batch_id: str, manifest_version: str
+    ) -> VerifiedSnapshot | None:
+        if self.corpus is None:
+            return None
+        if (self.corpus.selector.batch_id, self.corpus.selector.manifest_version) != (
+            batch_id,
+            manifest_version,
+        ):
+            return None
+        return self.corpus
 
     # Setup helpers (not part of the protocol).
     def set_bronze_primary(self) -> None:
@@ -204,6 +225,56 @@ class ScriptedRunner:
         return GoldPublishOutcome(5, {"METRIC": 5})
 
 
+
+    def publish_corpus(self, batch_id: str, manifest_version: str) -> CorpusPublishOutcome:
+        self.calls.append("publish_corpus")
+        self.probe.corpus = _fake_corpus_snapshot(batch_id, manifest_version)
+        return CorpusPublishOutcome(document_count=108)
+
+
+def _fake_corpus_snapshot(batch_id: str, manifest_version: str) -> VerifiedSnapshot:
+    """108 fabricated documents whose standard chunking totals exactly 888.
+
+    Each section is exactly 600 bytes (one chunk); 96 documents carry 8
+    sections and 12 carry 10, so the materialized total is 96*8 + 12*10.
+    """
+    documents: list[VerifiedDocument] = []
+    for index in range(108):
+        sections = 10 if index < 12 else 8
+        parts: list[str] = []
+        for section in range(sections):
+            header = f"# H{section}\n"
+            parts.append(header + "x" * (600 - len(header) - 1) + "\n")
+        body = "".join(parts).encode("utf-8")
+        digest = sha256(body).hexdigest()
+        document_id = f"doc-{index:03d}"
+        values: dict[str, object] = {
+            "document_id": document_id,
+            "document_version": 1,
+            "manifest_version": manifest_version,
+            "source_version": 1,
+            "document_kind": "RUNBOOK",
+            "service_id": "checkout-api",
+            "topic": "checkout-availability",
+            "source_name": "document_version",
+            "source_record_id": f"record-{index:03d}",
+            "source_batch_id": batch_id,
+            "content_sha256": digest,
+            "uri": f"{CORPUS_VOLUME_URI}/{document_id}-v1-s1-{digest}.md",
+        }
+        documents.append(
+            VerifiedDocument(values, str(values["uri"]), body, digest)
+        )
+    return VerifiedSnapshot(
+        selector=SnapshotSelector(batch_id, manifest_version),
+        status="VERIFIED",
+        snapshot_sha256=sha256(b"fake-fleet-corpus-snapshot").hexdigest(),
+        documents=tuple(documents),
+        unverified=(),
+        merged_replays=0,
+    )
+
+
 def _request(manifest_version: str | None = "retrieval-corpus-v2") -> FleetPipelineRequest:
     cutoffs: list[FleetCutoff] = []
     keys: list[FleetCorrectionKey] = []
@@ -255,15 +326,22 @@ def test_full_run_executes_stages_in_order_and_records_all_36_gold_pairs() -> No
         "delivery_count": EXPECTED_REPLAY_COUNT,
     }
     stage_order = [entry["stage"] for entry in payload["stages"]]
-    assert stage_order[:7] == [
+    assert stage_order[:9] == [
         "bronze",
         "replay",
         "silver",
+        "publish_corpus",
+        "materialize_chunks",
         "correction_bronze",
         "correction_silver",
         "correction_visibility",
         "gold",
     ]
+    assert payload["corpus_document_count"] == 108
+    assert len(payload["corpus"]) == 108
+    assert payload["chunk_count"] == 888
+    assert len(payload["chunks"]) == 108
+    assert sum(e["chunk_count"] for e in payload["chunks"]) == 888
     silver = next(e for e in payload["stages"] if e["stage"] == "silver")
     assert silver["detail"]["status"] == "PARTIAL"
     assert silver["detail"]["normalized_count"] == 32_000
@@ -272,8 +350,9 @@ def test_full_run_executes_stages_in_order_and_records_all_36_gold_pairs() -> No
     assert runner.calls[0] == "bronze"
     assert runner.calls[1] == "replay"
     assert runner.calls[2] == f"silver:{PRIMARY_BATCH}"
-    assert runner.calls[3] == "correction_bronze"
-    assert runner.calls[4].startswith("silver:")
+    assert runner.calls[3] == "publish_corpus"
+    assert runner.calls[4] == "correction_bronze"
+    assert runner.calls[5].startswith("silver:")
     gold_calls = [c for c in runner.calls if c.startswith("gold:")]
     assert len(gold_calls) == EXPECTED_GOLD_PAIR_COUNT
 
@@ -300,6 +379,7 @@ def test_resume_skips_completed_stages_and_existing_gold_pairs() -> None:
     probe.set_silver_primary_designed()
     probe.set_correction_silver()
     _seed_visibility(probe, request)
+    probe.corpus = _fake_corpus_snapshot(PRIMARY_BATCH, "retrieval-corpus-v2")
     for pair in request.cutoffs[:5]:
         probe.snapshots[(pair.incident_id, pair.cutoff_utc)] = _snapshot(
             pair.incident_id, pair.cutoff_utc
@@ -319,6 +399,10 @@ def test_resume_skips_completed_stages_and_existing_gold_pairs() -> None:
     assert actions["silver"] == "ALREADY_COMPLETE"
     assert actions["correction_bronze"] == "ALREADY_COMPLETE"
     assert actions["correction_silver"] == "ALREADY_COMPLETE"
+    assert "publish_corpus" not in runner.calls
+    assert actions["publish_corpus"] == "ALREADY_COMPLETE"
+    assert actions["materialize_chunks"] == "VERIFIED_NOOP"
+    assert payload["chunk_count"] == 888
     assert [e["action"] for e in payload["gold"][:5]] == ["ALREADY_COMPLETE"] * 5
     assert [e["action"] for e in payload["gold"][5:]] == ["EXECUTED"] * 31
 
@@ -371,13 +455,32 @@ def test_correction_visibility_mismatch_stops_before_gold() -> None:
 def test_request_rejects_incomplete_cutoff_plan_and_wrong_correction_availability() -> None:
     request = _request()
     with pytest.raises(FleetRequestError, match="unique pairs"):
-        FleetPipelineRequest(PRIMARY_BATCH, request.cutoffs[:-1], request.correction_keys)
+        FleetPipelineRequest(PRIMARY_BATCH, request.cutoffs[:-1], request.correction_keys, manifest_version="retrieval-corpus-v2")
     bad_keys = (
         replace(request.correction_keys[0], source_available_at_utc=request.correction_keys[0].source_available_at_utc + timedelta(minutes=1)),
         *request.correction_keys[1:],
     )
     with pytest.raises(FleetRequestError, match="primary cutoff \\+ 30 minutes"):
-        FleetPipelineRequest(PRIMARY_BATCH, request.cutoffs, bad_keys)
+        FleetPipelineRequest(PRIMARY_BATCH, request.cutoffs, bad_keys, manifest_version="retrieval-corpus-v2")
+    with pytest.raises(FleetRequestError, match="retrieval-corpus-v2"):
+        FleetPipelineRequest(
+            PRIMARY_BATCH, request.cutoffs, request.correction_keys, manifest_version=None
+        )
+    with pytest.raises(FleetRequestError, match="retrieval-corpus-v2"):
+        FleetPipelineRequest(
+            PRIMARY_BATCH,
+            request.cutoffs,
+            request.correction_keys,
+            manifest_version="retrieval-corpus-v1",
+        )
+    structured_only = FleetPipelineRequest(
+        PRIMARY_BATCH,
+        request.cutoffs,
+        request.correction_keys,
+        manifest_version=None,
+        publish_corpus=False,
+    )
+    assert structured_only.publish_corpus is False
 
 
 # ---------------------------------------------------------------------------

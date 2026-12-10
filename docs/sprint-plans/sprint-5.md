@@ -108,12 +108,12 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 
 - [x] **S05-T04 — Topology, alias, deployment và 24 incident.** Phụ thuộc: T02. **Light + review** (A1). Review PASS vòng 1; commit `979c852`; 8 service/12 cạnh/24 incident/144 event/72 deployment; batch `batch-2bb0f3da…`; bằng chứng local `artifacts/sprint-5/s05-t04/`.
 - [x] **S05-T05 — Telemetry và bẫy.** Phụ thuộc: T04. **Light + review** (A1, A5). Review PASS vòng 2 (sửa quyền sở hữu trace root); commit `129aa32`; 29.592 metric/864 log/264 alert/240 span+24 orphan/672 link; local Silver 31.892 valid + 24 quarantine; bằng chứng local `artifacts/sprint-5/s05-t05/`.
-- [~] **S05-T06 — Pipeline cấu trúc bronze → silver → gold v2.** Phụ thuộc: T04–T05. **Light + review** (A1, A7, A8).
+- [x] **S05-T06 — Pipeline cấu trúc bronze → silver → gold v2.** Phụ thuộc: T04–T05. **Light + review** (A1, A7, A8). Review PASS vòng 1; commit `179e9b8`; 31.916 raw/31.892 valid+24 quarantine, 36 cutoff đọc lại, replay/correction; bằng chứng local `artifacts/sprint-5/s05-t06/`.
     - Notebook cho mọi transform; `requirements.txt` trong phiên; sinh batch/mới `manifest_version`; stage Volume theo allowlist, đọc lại từng stage; vòng publish lặp cho từng incident/cutoff, xác nhận không dùng một run `SUCCESS` đại diện tất cả.
 
 ### M3 — Corpus phi cấu trúc
 
-- [ ] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4).
+- [~] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4).
     - 50–80 `document_id`, 3–8 section, 1–3 revision, có heading/bảng/code block; tài liệu dài vượt ngân sách khai báo; hash/URI/version như S02, không đổi kind.
 - [ ] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6).
     - Distractor, revision cũ/mới, vai trò runbook/postmortem, cross-reference chưa available, bảng mất header, qualifier lân cận, sentinel trong corpus **và** log/tool result. Định vị sentinel ngoài workspace để kiểm projection.

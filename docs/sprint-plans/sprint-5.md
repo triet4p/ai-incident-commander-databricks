@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: tạm dừng 2026-12-10 sau S05-T08 round 2.** T09/T10 đã đóng trên corpus snapshot `41a717c1…`; T08 round 2 đổi corpus sang snapshot `90d6c2d9…`. T11 đang `[~]` chờ rebuild case set/freeze trên snapshot mới (round 1 `changes_requested`); T12–T13e chưa bắt đầu. Phần T11 dở được lưu tại `artifacts/sprint-5/handoffs/t11-round1-partial/` (ignored). [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
+**Trạng thái: đang thực hiện (T12–T13e).** T11 đã PASS round 2 trên snapshot `90d6c2d9…`; T09/T10 đo trên snapshot cũ, T13b đo lại. [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
 
 ## Vì sao có sprint này
 
@@ -121,16 +121,16 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 ### M4 — Kiểm định offline và freeze (trước checkpoint)
 
 - [x] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7). Review PASS vòng 1; commit `9396702`; 21 check PASS + 11 faulty-injection; bằng chứng local `artifacts/sprint-5/s05-t10/`. T08 round 2 chạy lại structural validator trên snapshot `90d6c2d9…` PASS; cổng cuối vẫn phải chạy trên snapshot chốt ở T13b.
-- [~] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4). **Tạm dừng:** round 1 `changes_requested` (H1 cặp case trùng; H2 thiếu 2/2 trap×side); owner chọn sửa dữ liệu. T08 round 2 đã tạo snapshot `90d6c2d9…`; T11 cần một lượt rebuild H1+H2, freeze tuple mới, rồi review round 2. Phần dở lưu tại `artifacts/sprint-5/handoffs/t11-round1-partial/`.
+- [x] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4). Review PASS round 2; commit `49762b3`; 96 case trên snapshot `90d6c2d9…`, cặp trùng đã tách, 2 dev/2 holdout mọi bẫy, freeze `cc407677…`; bằng chứng local `artifacts/sprint-5/s05-t11/`.
     - Schema track/answerability/scope/cutoff/chứng cứ bắt buộc/distractor/gap; quota theo track + coverage bẫy; freeze `(batch_id, manifest_version, snapshot_sha256)`, config, query/scope, `k`, metrics, expected span; dev/holdout chia theo incident/họ tài liệu.
-- [ ] **S05-T12 — Validator nhãn/rò rỉ và kiểm projection offline.** Phụ thuộc: T11. **Light + review** (A5, A6).
+- [x] **S05-T12 — Validator nhãn/rò rỉ và kiểm projection offline.** Phụ thuộc: T11. **Light + review** (A5, A6). Review PASS vòng 1; commit `28d0b9b`; 4 check body-free PASS trên freeze `cc407677…`, 12 test negative-fixture; bằng chứng local `artifacts/sprint-5/s05-t12/`.
     - Kiểm đáp án không lộ trong title/metadata, nhãn không mâu thuẫn; revision/span verify trên **source bytes**, còn coverage theo chunk config chỉ dùng ở phép chấm (config bỏ sót = miss); kiểm sentinel không có trong projection/export offline. Nếu sửa corpus: tạo freeze ID mới, chạy lại oracle trên batch mới trước holdout, giữ bản cũ.
 
 ### M5 — Checkpoint, sync, chạy thật, hiệu chuẩn và audit
 
-- [ ] **S05-T13a — Checkpoint candidate đã review.** Phụ thuộc: T06, T09–T12. **Full** (A7).
+- [x] **S05-T13a — Checkpoint candidate đã review.** Phụ thuộc: T06, T09–T12. **Full** (A7). Checkpoint certified `artifacts/sprint-5/checkpoints/s05-t13a-candidate.md`: HEAD `28d0b9b`, full suite 619 passed/2 skipped, chưa materialize live.
     - Chốt snapshot code đã review + SHA; không materialize live trước checkpoint.
-- [ ] **S05-T13b — Push/sync và materialize live.** Phụ thuộc: T13a, quyền push/sync. **Light + review** (A7, A8).
+- [~] **S05-T13b — Push/sync và materialize live.** Phụ thuộc: T13a, quyền push/sync. **Light + review** (A7, A8).
     - Push đúng ref, cập nhật Databricks Git folder, xác nhận ba nơi cùng SHA; từ Git folder trong phiên sạch: cài `requirements.txt`, publish structured theo từng incident/cutoff, publish corpus, materialize chunk; **readback từng stage**, đối chiếu key/business hash/file hash v1 và v2.
 - [ ] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6).
     - Chạy baseline lexical trên dev với filter pin; báo metrics theo track. Sửa **dữ liệu** khi lệch dải đã duyệt **[0.50, 0.85]**; không sửa nhãn. Khi sửa: materialize batch mới, readback, chạy lại validator + oracle, tạo freeze ID mới trước holdout. Chạy smoke trên runtime S04 **không đổi**: sentinel phải được retrieve/giao trong cả đường corpus và log/tool result; kiểm scope, call/role, allowlist, projection, export/media.

@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: chưa bắt đầu.** [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
+**Trạng thái: đang thực hiện (T01–T13e).** [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
 
 ## Vì sao có sprint này
 
@@ -95,7 +95,7 @@ Mỗi dòng phải có: khóa chứng cứ hợp lệ, khóa bị loại, kết 
 
 ### M1 — Khung, ngân sách, hợp đồng
 
-- [ ] **S05-T01 — Kiểm kê fixture, grain và ngưỡng mục tiêu.** Phụ thuộc: S02–S03. **Light** (A1–A5).
+- [x] **S05-T01 — Kiểm kê fixture, grain và ngưỡng mục tiêu.** Phụ thuộc: S02–S03. **Light** (A1–A5). Kết quả: [mục tiêu dữ liệu v2](../synthetic-data-targets.md), commit `0987cfa`; bằng chứng local `artifacts/sprint-5/s05-t01/`.
     - Chốt grain/denominator (ID, row, cạnh, cadence, horizon, cutoff), quota case theo track, coverage bẫy và dải calibration. Không tuyên bố chất lượng; mọi con số kèm mẫu số và cách đo.
 - [ ] **S05-T02 — Contract dữ liệu v2 (không đổi ABI đọc).** Phụ thuộc: T01. **Light + review** (A1–A3, A7).
     - Bổ sung ngữ nghĩa mới (unit canonical, alias interval, availability vs validity, coverage partial, replay) trong giới hạn schema đọc hiện tại; nêu rõ phần nào là dữ liệu mới, phần nào cần version hóa reader. Test tương thích: v1 còn đọc được.

@@ -115,12 +115,12 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 
 - [x] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4). Review PASS vòng 1; commit `251bfd8`; 64 tài liệu/108 file/528 section/888 chunk; batch 32.024 raw, Silver 32.000 valid + 24 quarantine; bằng chứng local `artifacts/sprint-5/s05-t07/`.
 - [x] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6). Review PASS vòng 1; commit `64972c5` + `80e1cab`; 10 bẫy U1–U10, sentinel vô hại trong corpus + log, có trong Gold LOG HIT, không vào projection; bằng chứng local `artifacts/sprint-5/s05-t08/`.
-- [~] **S05-T09 — Publish corpus và materialize chunk bằng notebook.** Phụ thuộc: T06–T08. **Light + review** (A2, A7).
+- [x] **S05-T09 — Publish corpus và materialize chunk bằng notebook.** Phụ thuộc: T06–T08. **Light + review** (A2, A7). Review PASS vòng 2 (bổ sung README); commit `6fe4d07`; 108 file/108 manifest row/888 chunk, selector v2, v1 nguyên; bằng chứng local `artifacts/sprint-5/s05-t09/`.
     - Entrypoint S02 điều phối cả stage `publish-corpus`; chunk theo cấu trúc giữ heading/span, hash/`document_key` như S03; **không** làm over-fetch/ghép trong agent, chỉ đo chi phí lấy đủ bộ span.
 
 ### M4 — Kiểm định offline và freeze (trước checkpoint)
 
-- [ ] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7).
+- [~] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7).
     - Chạy trên fixture local/generated: tất định/hash, toàn vẹn tham chiếu, interval/availability, không chồng lấn revision cùng `document_id`, coverage partial, ngân sách. Không cần dữ liệu live.
 - [ ] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4).
     - Schema track/answerability/scope/cutoff/chứng cứ bắt buộc/distractor/gap; quota theo track + coverage bẫy; freeze `(batch_id, manifest_version, snapshot_sha256)`, config, query/scope, `k`, metrics, expected span; dev/holdout chia theo incident/họ tài liệu.

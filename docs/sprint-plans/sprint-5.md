@@ -120,9 +120,8 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 
 ### M4 — Kiểm định offline và freeze (trước checkpoint)
 
-- [~] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7).
-    - Chạy trên fixture local/generated: tất định/hash, toàn vẹn tham chiếu, interval/availability, không chồng lấn revision cùng `document_id`, coverage partial, ngân sách. Không cần dữ liệu live.
-- [ ] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4).
+- [x] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7). Review PASS vòng 1; commit `9396702`; 21 check PASS + 11 faulty-injection; bằng chứng local `artifacts/sprint-5/s05-t10/`.
+- [~] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4).
     - Schema track/answerability/scope/cutoff/chứng cứ bắt buộc/distractor/gap; quota theo track + coverage bẫy; freeze `(batch_id, manifest_version, snapshot_sha256)`, config, query/scope, `k`, metrics, expected span; dev/holdout chia theo incident/họ tài liệu.
 - [ ] **S05-T12 — Validator nhãn/rò rỉ và kiểm projection offline.** Phụ thuộc: T11. **Light + review** (A5, A6).
     - Kiểm đáp án không lộ trong title/metadata, nhãn không mâu thuẫn; revision/span verify trên **source bytes**, còn coverage theo chunk config chỉ dùng ở phép chấm (config bỏ sót = miss); kiểm sentinel không có trong projection/export offline. Nếu sửa corpus: tạo freeze ID mới, chạy lại oracle trên batch mới trước holdout, giữ bản cũ.

@@ -152,6 +152,33 @@ class GoldPlan:
     source_rows: tuple[SilverRow, ...]
     source_batch_ids: tuple[str, ...]
     rows: tuple[GoldRow, ...]
+    expected_quarantines: tuple[ExpectedQuarantine, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExpectedQuarantine:
+    """One durable quarantine breakdown a Gold plan is allowed to rely on.
+
+    Empty by default: a plan without an expectation keeps the strict rule
+    that every selected source batch must be ``SILVER_COMPLETE``. A caller
+    may name the exact ``(batch_id, source_name, rule_code, count)`` rows it
+    expects in ``quarantine_record``; the Databricks preflight then accepts a
+    ``PARTIAL`` source only when the stored breakdown matches exactly.
+    """
+
+    batch_id: str
+    source_name: str
+    rule_code: str
+    count: int
+
+    def __post_init__(self) -> None:
+        for name in ("batch_id", "source_name", "rule_code"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+            object.__setattr__(self, name, value.strip())
+        if not isinstance(self.count, int) or isinstance(self.count, bool) or self.count <= 0:
+            raise ValueError("count must be a positive integer")
 
 
 @dataclass(frozen=True)

@@ -338,10 +338,29 @@ def build_source_batch_status_sql(batch_ids: Sequence[str]) -> str:
         ("batch_id",),
     )
     return (
-        "SELECT manifest.batch_id, manifest.source_name, manifest.status "
+        "SELECT manifest.batch_id, manifest.source_name, manifest.status, "
+        "manifest.quarantined_count "
         "FROM ai_incident_commander.bronze_layer.ingest_batch AS manifest "
         f"JOIN ({relation}) AS selected ON selected.batch_id = manifest.batch_id "
         "ORDER BY manifest.batch_id, manifest.source_name"
+    )
+
+
+def build_quarantine_breakdown_sql(batch_id: str, source_name: str) -> str:
+    """Aggregate stored quarantine rows for one batch/source pair.
+
+    The Gold preflight uses this only to verify an explicitly expected
+    ``PARTIAL`` breakdown; counts come from ``quarantine_record`` itself, never
+    from the caller's expectation.
+    """
+    fqn = DEFAULT_SILVER_TARGET.table_fqn("quarantine_record")
+    return (
+        "SELECT source_name, rule_code, COUNT(*) AS quarantine_count "
+        f"FROM {fqn} "
+        f"WHERE source_batch_id = {_sql_string(batch_id)} "
+        f"AND source_name = {_sql_string(source_name)} "
+        "GROUP BY source_name, rule_code "
+        "ORDER BY source_name, rule_code"
     )
 
 

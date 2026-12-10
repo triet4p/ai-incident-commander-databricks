@@ -12,6 +12,7 @@ from .gold_contracts import (
     DEFAULT_GOLD_TARGET,
     MAX_DIAGNOSTIC_ROWS,
     DiagnosticContext,
+    ExpectedQuarantine,
     DiagnosticReadResult,
     GoldConflictError,
     GoldError,
@@ -51,6 +52,7 @@ class GoldPublisher:
         *,
         window_start_utc: datetime | None = None,
         window_end_utc: datetime | None = None,
+        expected_quarantines: Sequence[ExpectedQuarantine] = (),
     ) -> GoldRunResult:
         self._target.validate()
         if not incident_id.strip():
@@ -71,6 +73,7 @@ class GoldPublisher:
             window_start_utc=window_start_utc,
             window_end_utc=window_end_utc,
             target=self._target,
+            expected_quarantines=expected_quarantines,
         )
 
         if not plan.rows:
@@ -166,6 +169,7 @@ def build_gold_plan(
     window_start_utc: datetime | None = None,
     window_end_utc: datetime | None = None,
     target: GoldTarget = DEFAULT_GOLD_TARGET,
+    expected_quarantines: Sequence[ExpectedQuarantine] = (),
 ) -> GoldPlan:
     """Build one bounded as-of timeline without synthesizing evidence rows."""
     target.validate()
@@ -324,6 +328,7 @@ def build_gold_plan(
         context=context,
         source_rows=tuple(used_rows),
         source_batch_ids=batch_ids,
+        expected_quarantines=_validate_expected_quarantines(expected_quarantines),
         rows=tuple(evidence_rows),
     )
 
@@ -347,6 +352,45 @@ def _visible_rows(rows: Sequence[SilverRow], cutoff: datetime) -> tuple[SilverRo
         if versions
     )
 
+
+
+def _validate_expected_quarantines(
+    expected: Sequence[ExpectedQuarantine],
+) -> tuple[ExpectedQuarantine, ...]:
+    """Reject duplicate expectation keys; order is the caller's, not sorted here."""
+    seen: set[tuple[str, str, str]] = set()
+    for item in expected:
+        if not isinstance(item, ExpectedQuarantine):
+            raise ValueError("expected_quarantines must contain ExpectedQuarantine values")
+        key = (item.batch_id, item.source_name, item.rule_code)
+        if key in seen:
+            raise ValueError(f"duplicate expected quarantine for {key}")
+        seen.add(key)
+    return tuple(expected)
+
+
+def visible_source_version(
+    rows: Sequence[SilverRow],
+    source_name: str,
+    source_record_id: str,
+    diagnostic_cutoff_utc: datetime,
+) -> int | None:
+    """Return the highest ``source_version`` visible at a cutoff, or ``None``.
+
+    This is the same as-of selection ``build_gold_plan`` applies to its whole
+    Silver context before evidence filtering: rows available after the cutoff
+    never win, and availability exactly at the cutoff counts. It lets a caller
+    prove which version a snapshot context sees without requiring the row to
+    be incident-linked timeline evidence.
+    """
+    cutoff = _utc_timestamp(diagnostic_cutoff_utc, "diagnostic_cutoff_utc")
+    for row in _visible_rows(rows, cutoff):
+        if (
+            row.values.get("source_name") == source_name
+            and row.values.get("source_record_id") == source_record_id
+        ):
+            return _integer(row.values, "source_version")
+    return None
 
 def _select_incident(rows: Sequence[SilverRow], incident_id: str) -> SilverRow:
     matches = [

@@ -31,6 +31,7 @@ from .gold_sql import (
     build_snapshot_query_sql_for_plan,
     build_source_batch_status_sql,
     build_alert_dependency_context_sql,
+    build_quarantine_breakdown_sql,
     build_timeline_query_sql,
     _sql_string,
     _sql_timestamp,
@@ -168,6 +169,7 @@ class DatabricksGoldStore:
             if not statuses:
                 raise GoldGuardError("No Bronze manifests resolve the selected Gold source batches")
             status_by_source: dict[tuple[str, str], str] = {}
+            quarantined_by_source: dict[tuple[str, str], object] = {}
             for row in statuses:
                 key = (
                     _required_string(row.get("batch_id"), "batch_id"),
@@ -176,6 +178,10 @@ class DatabricksGoldStore:
                 if key in status_by_source:
                     raise GoldConflictError("A Bronze batch has duplicate source manifests")
                 status_by_source[key] = _required_string(row.get("status"), "status")
+                # Only a PARTIAL source needs its quarantine count; complete
+                # sources keep the historical status-only rule, so older
+                # status rows without the count remain readable.
+                quarantined_by_source[key] = row.get("quarantined_count")
             expected_sources = {
                 (
                     _required_string(
@@ -191,10 +197,15 @@ class DatabricksGoldStore:
                     raise GoldGuardError(
                         f"No Bronze manifest resolves selected source {key[1]} in batch {key[0]}"
                     )
-                if status != "SILVER_COMPLETE":
-                    raise GoldGuardError(
-                        f"Gold cannot use source {key[1]} in batch {key[0]} in state {status}"
-                    )
+                if status == "SILVER_COMPLETE":
+                    continue
+                if status == "PARTIAL" and self._matches_expected_quarantine(
+                    plan, key, quarantined_by_source.get(key)
+                ):
+                    continue
+                raise GoldGuardError(
+                    f"Gold cannot use source {key[1]} in batch {key[0]} in state {status}"
+                )
 
         if GOLD_TIMELINE_SPEC.name not in existing:
             return
@@ -204,6 +215,44 @@ class DatabricksGoldStore:
             raise GoldConflictError(
                 "The incident/cutoff snapshot already exists with different evidence; it is immutable"
             )
+
+    def _matches_expected_quarantine(
+        self,
+        plan: GoldPlan,
+        key: tuple[str, str],
+        quarantined_count_raw: object,
+    ) -> bool:
+        """Verify a PARTIAL source against the plan's exact expectation.
+
+        The manifest quarantine count and the ``quarantine_record`` breakdown
+        must both equal the expectation for this ``(batch_id, source_name)``;
+        any missing, extra, or different rule row keeps the strict rejection.
+        """
+        batch_id, source_name = key
+        expected = {
+            (item.source_name, item.rule_code): item.count
+            for item in plan.expected_quarantines
+            if item.batch_id == batch_id and item.source_name == source_name
+        }
+        if not expected:
+            return False
+        try:
+            manifest_count = _integer(quarantined_count_raw, "quarantined_count")
+        except GoldError:
+            return False
+        if manifest_count != sum(expected.values()):
+            return False
+        rows = self._executor.query(build_quarantine_breakdown_sql(batch_id, source_name))
+        actual: dict[tuple[str, str], int] = {}
+        for row in rows:
+            breakdown_key = (
+                _required_string(row.get("source_name"), "source_name"),
+                _required_string(row.get("rule_code"), "rule_code"),
+            )
+            if breakdown_key in actual:
+                raise GoldConflictError("Quarantine breakdown returned a duplicate rule row")
+            actual[breakdown_key] = _integer(row.get("quarantine_count"), "quarantine_count")
+        return actual == expected
 
     def create_missing(self, inspection: GoldInspection) -> None:
         existing = validate_gold_inspection(DEFAULT_GOLD_TARGET, inspection)

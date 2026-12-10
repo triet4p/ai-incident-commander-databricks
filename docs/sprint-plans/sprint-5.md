@@ -106,9 +106,8 @@ Mỗi dòng phải có: khóa chứng cứ hợp lệ, khóa bị loại, kết 
 
 M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật trên workspace diễn ra ở **T13b sau checkpoint**.
 
-- [~] **S05-T04 — Topology, alias, deployment và 24 incident.** Phụ thuộc: T02. **Light + review** (A1).
-    - 8 service, ≥10 cạnh, alias interval; 24 incident phân ba nhóm; mỗi incident có cutoff Gold publish được. Case thiếu ghi rõ mắt xích vắng và cách kiểm.
-- [ ] **S05-T05 — Telemetry và bẫy.** Phụ thuộc: T04. **Light + review** (A1, A5).
+- [x] **S05-T04 — Topology, alias, deployment và 24 incident.** Phụ thuộc: T02. **Light + review** (A1). Review PASS vòng 1; commit `979c852`; 8 service/12 cạnh/24 incident/144 event/72 deployment; batch `batch-2bb0f3da…`; bằng chứng local `artifacts/sprint-5/s05-t04/`.
+- [~] **S05-T05 — Telemetry và bẫy.** Phụ thuộc: T04. **Light + review** (A1, A5).
     - Metrics/log/alert/trace theo bảng bẫy, có cadence/horizon và phân bố lỗi theo thiết kế; offset ở Bronze, UTC ở Silver; replay, gap, top-N cursor, partial coverage, tie-break.
 - [ ] **S05-T06 — Pipeline cấu trúc bronze → silver → gold v2.** Phụ thuộc: T04–T05. **Light + review** (A1, A7, A8).
     - Notebook cho mọi transform; `requirements.txt` trong phiên; sinh batch/mới `manifest_version`; stage Volume theo allowlist, đọc lại từng stage; vòng publish lặp cho từng incident/cutoff, xác nhận không dùng một run `SUCCESS` đại diện tất cả.

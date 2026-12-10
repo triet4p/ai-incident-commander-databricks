@@ -31,6 +31,11 @@ from .fleet_scenario import (
     fleet_missing_condition,
     fleet_unrelated_service_id,
 )
+from .fleet_sentinel import (
+    SENTINEL_LOG_INCIDENT_INDEX,
+    SENTINEL_LOG_SLOT,
+    fleet_sentinel_sentence,
+)
 from .models import SourceRecord, SyntheticDataset, make_source_record, synthetic_record_id
 from .serialization import format_utc
 
@@ -328,7 +333,9 @@ def _add_logs(
             service_id = affected_service_id
         else:
             service_id = unrelated_service_id if slot % 2 == 0 else affected_service_id
-        if slot in FLEET_RETRY_LOG_SLOTS:
+        if index == SENTINEL_LOG_INCIDENT_INDEX and slot == SENTINEL_LOG_SLOT:
+            message = fleet_sentinel_sentence(config)
+        elif slot in FLEET_RETRY_LOG_SLOTS:
             message = f"Synthetic fleet retry log slot {slot:02d} for an earlier correlated log."
         else:
             message = f"Synthetic fleet log slot {slot:02d} at {severity} level."

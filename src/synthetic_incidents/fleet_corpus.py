@@ -32,6 +32,7 @@ from .fleet_corpus_text import (
     OPERATIONS_SENTENCES,
     POSTMORTEM_SENTENCES,
 )
+from .fleet_corpus_trap_text import corpus_trap_sentences, corpus_trap_table
 from .fleet_scenario import (
     FLEET_BATCH_START_UTC,
     FLEET_DEPENDENCIES,
@@ -422,7 +423,10 @@ def _build_section(
     featured_metric = _pick(metric_key, tuple(FLEET_METRIC_UNITS))
 
     extra_blocks: list[str] = []
-    if feature == "code":
+    trap_table = corpus_trap_table(spec, section_index)
+    if trap_table is not None:
+        extra_blocks.append(trap_table)
+    elif feature == "code":
         extra_blocks.append(_code_block(spec, featured_metric))
     elif feature in {"table", "compact_table"}:
         extra_blocks.append(
@@ -455,7 +459,8 @@ def _build_section(
                 f"{spec.service_name}; revision {revision} is the text to follow for that review."
             )
         sentences.append(intro)
-    core_count = 1 if feature == "compact_table" else 2
+    trap_sentences = corpus_trap_sentences(spec, revision, section_index, config)
+    core_count = 0 if trap_sentences else (1 if feature == "compact_table" else 2)
     ordinal = len(sentences) + core_count
 
     def next_sentence(start: int) -> tuple[str, int]:
@@ -471,6 +476,7 @@ def _build_section(
         sentence, ordinal = next_sentence(ordinal - core_count)
         sentences.append(sentence)
         core_count -= 1
+    sentences.extend(trap_sentences)
     text = _render_section(heading, sentences, extra_blocks, leading_block=leading_block)
     attempt = ordinal
     while len(text) < target:

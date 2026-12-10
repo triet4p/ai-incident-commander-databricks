@@ -97,9 +97,9 @@ Mỗi dòng phải có: khóa chứng cứ hợp lệ, khóa bị loại, kết 
 
 - [x] **S05-T01 — Kiểm kê fixture, grain và ngưỡng mục tiêu.** Phụ thuộc: S02–S03. **Light** (A1–A5). Kết quả: [mục tiêu dữ liệu v2](../synthetic-data-targets.md), commit `0987cfa`; bằng chứng local `artifacts/sprint-5/s05-t01/`.
     - Chốt grain/denominator (ID, row, cạnh, cadence, horizon, cutoff), quota case theo track, coverage bẫy và dải calibration. Không tuyên bố chất lượng; mọi con số kèm mẫu số và cách đo.
-- [ ] **S05-T02 — Contract dữ liệu v2 (không đổi ABI đọc).** Phụ thuộc: T01. **Light + review** (A1–A3, A7).
+- [~] **S05-T02 — Contract dữ liệu v2 (không đổi ABI đọc).** Phụ thuộc: T01. **Light + review** (A1–A3, A7).
     - Bổ sung ngữ nghĩa mới (unit canonical, alias interval, availability vs validity, coverage partial, replay) trong giới hạn schema đọc hiện tại; nêu rõ phần nào là dữ liệu mới, phần nào cần version hóa reader. Test tương thích: v1 còn đọc được.
-- [ ] **S05-T03 — Preflight ngân sách Free Edition và endpoint mới.** Phụ thuộc: S01, T01; chạy song song T02. **Light** (A8).
+- [x] **S05-T03 — Preflight ngân sách Free Edition và endpoint mới.** Phụ thuộc: S01, T01; chạy song song T02. **Light** (A8). Kết quả: [preflight nền tảng](../data-platform-preflight.md), commit `f76d930`; bằng chứng local `artifacts/sprint-5/s05-t03/`. Endpoint `ONLINE`, 0 index; 1 warehouse `2X-Small`; không tạo index.
     - Xác nhận endpoint `b004a9fc…` không có index, quyền hiện tại, quota compute/warehouse, ước lượng embedding offline. Ghi `công bố / quan sát / chưa xác minh / bị chặn`; kết quả phải được T02 dùng trước khi chốt thiết kế.
 
 ### M2 — Dữ liệu cấu trúc

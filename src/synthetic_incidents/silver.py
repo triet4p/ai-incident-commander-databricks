@@ -195,15 +195,24 @@ def _business_values(
     unknown = set(payload) - allowed
     if unknown:
         raise SilverError("A Bronze payload contains fields outside the supported contract")
+    # Bronze may carry latency in seconds; Silver stores canonical ms.
+    # Convert before DECIMAL(20,6) coercion so the converted value is held
+    # to exactly the stored precision, with no rounding.
+    payload_values: dict[str, object] = dict(payload)
+    if spec.source_name == "metric_sample" and payload.get("measurement_unit") == "s":
+        raw_seconds = payload.get("measurement_value")
+        if isinstance(raw_seconds, (int, float, Decimal)) and not isinstance(raw_seconds, bool):
+            payload_values["measurement_value"] = Decimal(str(raw_seconds)) * 1000
+            payload_values["measurement_unit"] = "ms"
 
     values: dict[str, object] = {}
     for column in spec.business_columns:
-        if column.name not in payload:
+        if column.name not in payload_values:
             if column.nullable:
                 values[column.name] = None
                 continue
             raise _RowError("MISSING_REQUIRED_FIELD", f"field={column.name} is required")
-        raw_value = payload[column.name]
+        raw_value = payload_values[column.name]
         if raw_value is None and column.nullable:
             values[column.name] = None
             continue

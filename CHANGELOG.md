@@ -12,6 +12,7 @@
 - Added three neutral incident case prompts and learner guidance for keeping input context separate from retrieved evidence.
 - Added the retrieval evidence contract for explicit corpus snapshots, stable document/chunk/span keys, provenance verification, as-of revision handling, distinct empty/partial/error outcomes, trust boundaries, and a comparison/scoring protocol frozen before tuning.
 - Added a measured Sprint 5 synthetic-data target ledger (`docs/synthetic-data-targets.md`) pinning the v1 fixture inventory and the exact v2 grain, case quotas, trap coverage, and lexical calibration protocol.
+- Added the v2 incident data contract (`docs/incident-data-contract-v2.md`) with explicit v1 read compatibility: Bronze metric samples in seconds now normalize to canonical milliseconds in Silver with exact decimal precision (unsupported units such as `count/s` still quarantine), and reused service aliases and partial trace coverage resolve at a cutoff from intervals and parent visibility without new tables or schema changes.
 
 - Added a Databricks notebook pipeline entry point that runs Bronze → Silver → Gold → corpus in order from durable stage state, skips already-verified stages, stops at the first failing stage, and reports `COMPLETE` only after every stage reads back.
 - Added a Vietnamese learner runbook covering the guarded Sprint 2 data workflow, reruns, lineage checks, and documented platform limits.

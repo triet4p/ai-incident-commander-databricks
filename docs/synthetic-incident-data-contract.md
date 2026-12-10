@@ -6,6 +6,8 @@
 
 Tài liệu kịch bản [synthetic-incident-scenarios.md](synthetic-incident-scenarios.md) chốt ý nghĩa các nguồn và walkthrough. Tài liệu này chốt grain, kiểu, khóa, thời gian, lineage, lỗi, rerun, cách chạy và ranh giới corpus/eval cho các bảng dữ liệu.
 
+Ngữ nghĩa dữ liệu v2 (đơn vị `s` ở Bronze chuyển thành `ms` tại Silver, alias dùng lại theo thời gian, hiệu lực so với khả dụng, độ bao phủ trace một phần, replay và rollback như version thứ hai của deployment) được chốt trong [hợp đồng dữ liệu v2](incident-data-contract-v2.md), trong giới hạn ABI đọc hiện tại và có tương thích đọc v1 tường minh.
+
 S02-T01 đã thực hiện SQL Statement Execution trên SQL Warehouse với một runtime identity: tạo bảng Delta, ghi một giá trị tổng hợp và đọc lại thành công trong từng schema `ai_incident_commander.bronze_layer`, `ai_incident_commander.silver_layer` và `ai_incident_commander.gold_layer`. Lần kiểm đó dùng `Serverless Starter Warehouse` (2X-Small); trạng thái compute/quota cần được xác nhận lại lúc chạy. Đây là bằng chứng hành vi cho các thao tác bảng đã thử, không phải bằng chứng least-privilege hay quyền cho identity khác.
 
 Các giới hạn đã biết:

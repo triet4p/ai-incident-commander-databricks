@@ -4,7 +4,7 @@
 
 ## Mục tiêu và ranh giới
 
-Xây một bộ dữ liệu sự cố giả lập tái lập được trên Databricks Free Edition: từ cảnh báo, lần theo timeline qua dịch vụ, telemetry, deployment và tài liệu liên quan, rồi chỉ ra dữ kiện, giả thuyết hoặc phần chưa đủ chứng cứ. Người học tự hiểu contract, chạy pipeline, triển khai dữ liệu và kiểm tra kết quả trên workspace; đây là nền dùng tiếp cho retrieval (S03), truy vấn cấu trúc (S05) và đánh giá (S10), không phải code demo để bỏ đi.
+Xây một bộ dữ liệu sự cố giả lập tái lập được trên Databricks Free Edition: từ cảnh báo, lần theo timeline qua dịch vụ, telemetry, deployment và tài liệu liên quan, rồi chỉ ra dữ kiện, giả thuyết hoặc phần chưa đủ chứng cứ. Người học tự hiểu contract, chạy pipeline, triển khai dữ liệu và kiểm tra kết quả trên workspace; đây là nền dùng tiếp cho retrieval (S03), truy vấn cấu trúc (S06) và đánh giá (S11), không phải code demo để bỏ đi.
 
 - **Do người dùng cung cấp:** catalog `ai_incident_commander` và ba schema `bronze_layer`, `silver_layer`, `gold_layer` đã được tạo theo ảnh workspace. Đây là namespace đích đã thống nhất, không phải kết quả probe quyền của S02.
 - **Bằng chứng trước thay đổi:** S01 kiểm CLI và truy vấn đọc qua SQL Warehouse; T01–T12 giữ nguyên kết quả, phạm vi và giới hạn đã ghi. T01 có probe ghi bảng theo identity đã thử và T08 có kiểm Volume; không suy rộng các kết quả đó sang runtime hoặc identity của notebook. Người dùng báo `0ece8c3a3b000035` đang `STOPPED`: đó là **SQL Warehouse**, không phải notebook compute. Kiểm hai loại compute độc lập.

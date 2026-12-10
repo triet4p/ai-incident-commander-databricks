@@ -10,23 +10,24 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02, S03 và S04 (snapshot `3afc2878`; bằng chứng `artifacts/sprint-4/`; [kế hoạch](sprint-plans/sprint-4.md)).** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02, S03 và S04 (snapshot `3afc2878`; bằng chứng `artifacts/sprint-4/`; [kế hoạch](sprint-plans/sprint-4.md)). S05 (mở rộng dữ liệu) đã có [kế hoạch chi tiết](sprint-plans/sprint-5.md), chưa triển khai; các sprint cũ dời số +1.** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
-| [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S11 sau khi dọn tài nguyên cũ)* |
+| [x] | [S01 — Khởi tạo và kiểm chứng khả thi](#s01) | — *(đóng theo phạm vi duyệt ngày 2026-12-01; probe runtime mới cho LLM/dịch vụ dời sang S02–S12 sau khi dọn tài nguyên cũ)* |
 | [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [x] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
 | [x] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; đã probe model/trace thật trên notebook đích (checkpoint `3afc2878`) |
-| [ ] | [S05 — Genie cho dữ liệu có cấu trúc](#s05) | S01: quyền và tính năng; S02: dữ liệu; S04 chỉ khi tích hợp vào agent |
-| [ ] | [S06 — Memory với Lakebase](#s06) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
-| [ ] | [S07 — Context compaction](#s07) | S04: baseline; S06: ranh giới giữa memory và context của lượt chạy |
-| [ ] | [S08 — MCP và chỉ nạp công cụ khi cần](#s08) | S01: kết nối và quyền; S04: hành vi công cụ để đối chiếu |
-| [ ] | [S09 — Multi-agent và điều tra dài hạn](#s09) | S04, S07–S08; dùng kết quả S05–S06 trong phạm vi đã xác nhận |
-| [ ] | [S10 — Đánh giá và giám sát](#s10) | Case tham chiếu từ S02, trace và cấu hình so sánh từ S03–S09 |
-| [ ] | [S11 — Triển khai và governance](#s11) | S01: quyền và môi trường đích; S10: kết quả để chọn biến thể demo |
+| [ ] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | S02–S03: contract, corpus và retrieval baseline; S04: contract điều tra giữ nguyên. [Kế hoạch chi tiết](sprint-plans/sprint-5.md) |
+| [ ] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | S01: quyền và tính năng; S05: dữ liệu và bẫy; S04 chỉ khi tích hợp vào agent |
+| [ ] | [S07 — Memory với Lakebase](#s07) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
+| [ ] | [S08 — Context compaction](#s08) | S04: baseline; S07: ranh giới giữa memory và context của lượt chạy |
+| [ ] | [S09 — MCP và chỉ nạp công cụ khi cần](#s09) | S01: kết nối và quyền; S04: hành vi công cụ để đối chiếu |
+| [ ] | [S10 — Multi-agent và điều tra dài hạn](#s10) | S04, S08–S09; dùng kết quả S06–S07 trong phạm vi đã xác nhận |
+| [ ] | [S11 — Đánh giá và giám sát](#s11) | Case tham chiếu từ S02, trace và cấu hình so sánh từ S03–S10 |
+| [ ] | [S12 — Triển khai và governance](#s12) | S01: quyền và môi trường đích; S11: kết quả để chọn biến thể demo |
 
-Đi theo trục **dữ liệu → retrieval → single-agent → memory → compaction → multi-agent → đánh giá → triển khai**. Có thể khảo sát Genie sau khi có dữ liệu, song song với retrieval và baseline; Genie không chặn đường single-agent. MCP có thể tiến hành song song với memory và compaction khi baseline đã có điểm đối chiếu. Soạn case đánh giá từ S02, lưu trace từ S04, kiểm tra quyền và secrets từ S01; S10–S11 tổng hợp kết quả chứ không phải lần đầu xem xét đánh giá và governance. Khi một năng lực native bị chặn, tiếp tục các nhánh độc lập và nêu rõ phần demo nào đã chạy, phần nào còn thiếu; không xem bài tương đương là bằng chứng đã thực hành tính năng native.
+Đi theo trục **dữ liệu → retrieval → single-agent → memory → compaction → multi-agent → đánh giá → triển khai**. Có thể khảo sát Genie sau khi có dữ liệu, song song với retrieval và baseline; Genie không chặn đường single-agent. MCP có thể tiến hành song song với memory và compaction khi baseline đã có điểm đối chiếu. Soạn case đánh giá từ S02 và S05, lưu trace từ S04, kiểm tra quyền và secrets từ S01; S11–S12 tổng hợp kết quả chứ không phải lần đầu xem xét đánh giá và governance. Khi một năng lực native bị chặn, tiếp tục các nhánh độc lập và nêu rõ phần demo nào đã chạy, phần nào còn thiếu; không xem bài tương đương là bằng chứng đã thực hành tính năng native.
 
 ## Các milestone
 
@@ -35,7 +36,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 **[Khởi tạo và kiểm chứng khả thi — Kế hoạch Sprint 1](sprint-plans/sprint-1.md)**
 
 - **Mục tiêu:** Thiết lập truy cập và xác thực tối thiểu cho workspace Free Edition, repo Git có quy tắc bỏ qua secrets, môi trường phát triển local và cách cấp credentials an toàn; phân biệt năng lực công bố với năng lực thực tế.
-- **Artifact demo:** Hướng dẫn setup đã kiểm tra và bảng khả năng theo môi trường chạy: dữ liệu/compute, AI Search, Genie, Lakebase, MCP, tracing/eval, Apps/triển khai và đường gọi model. S01 chỉ khảo sát truy cập và điều kiện tiên quyết cho các năng lực sản phẩm; CI/CD và DAB đầu-cuối thuộc S11.
+- **Artifact demo:** Hướng dẫn setup đã kiểm tra và bảng khả năng theo môi trường chạy: dữ liệu/compute, AI Search, Genie, Lakebase, MCP, tracing/eval, Apps/triển khai và đường gọi model. S01 chỉ khảo sát truy cập và điều kiện tiên quyết cho các năng lực sản phẩm; CI/CD và DAB đầu-cuối thuộc S12.
 - **Hoàn thành khi:** Setup tối thiểu có bằng chứng và mỗi phụ thuộc có trạng thái, bằng chứng hoặc lý do chưa xác nhận. Với LLM host bên ngoài, xác nhận kết nối và kết quả gọi công cụ quay về cùng luồng từ runtime đích; kiểm streaming nếu áp dụng và không để lộ secrets qua log/trace. Chạy local hoặc trên runtime khác không thay thế bằng chứng này; nếu chưa kiểm được đường gọi phù hợp, ghi blocker và giữ S01 mở.
 - **Phụ thuộc/rủi ro:** Truy cập workspace, quyền và quota của runtime đích, egress và credentials được cấp đúng phạm vi. App, notebook và môi trường khác có thể không cùng điều kiện mạng hoặc định danh. Thay đổi tài khoản/dịch vụ bên ngoài hoặc phát sinh chi phí cần người dùng phê duyệt trước.
 
@@ -55,7 +56,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 - **Mục tiêu:** Tìm đúng đoạn runbook/postmortem, truy ngược được nguồn; làm rõ lợi ích và giới hạn của cách chia đoạn, lọc và xếp hạng kết quả.
 - **Artifact demo:** Notebook truy hồi trên corpus S02, đối chiếu baseline nguyên tài liệu với chunking, filters và ranking; truy ngược đoạn qua metadata tới đúng nguồn/version, kèm đánh giá retrieval cục bộ và ví dụ thiếu, sai hoặc lỗi thời. Hướng dẫn chạy lại liên kết bằng chứng UI theo thứ tự.
 - **Hoàn thành khi:** So sánh và chạy lại trên cùng corpus, câu hỏi và cutoff; giữ scope, provenance và ranh giới evaluator. Đồng bộ cùng snapshot local → GitHub → Databricks Git folder trước khi chạy notebook. AI Search chỉ được xác nhận bằng sync/query thực tế; nếu bị chặn, giữ rõ gap native và chỉ điều chỉnh tiêu chí khi người dùng duyệt.
-- **Phụ thuộc/rủi ro:** S02; kiểm quyền/identity, quota, notebook compute và đồng bộ index/embedding, không giả định khả dụng hay dùng Direct Vector Access. S04 nhận contract chứng cứ để tích hợp agent; S10 nhận kết quả so sánh retrieval, không thay đánh giá end-to-end.
+- **Phụ thuộc/rủi ro:** S02; kiểm quyền/identity, quota, notebook compute và đồng bộ index/embedding, không giả định khả dụng hay dùng Direct Vector Access. S04 nhận contract chứng cứ để tích hợp agent; S11 nhận kết quả so sánh retrieval, không thay đánh giá end-to-end.
 
 ### S04
 
@@ -69,14 +70,23 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S05
 
+**[Mở rộng dữ liệu có cấu trúc và phi cấu trúc — Kế hoạch Sprint 5](sprint-plans/sprint-5.md)**
+
+- **Mục tiêu:** Nâng fixture S02–S03 lên quy mô đủ để các quyết định context engineering đo được: corpus nhiều tài liệu/nhiều section, topology và incident phong phú, telemetry có bẫy (đơn vị, múi giờ, dữ liệu đến muộn, retry trùng, thiếu phút, alias, trace thiếu span), cùng bộ câu hỏi tham chiếu có nhãn. Dữ liệu **nhiễu nhưng không mâu thuẫn**: trong cùng cửa sổ hiệu lực và cùng scope chỉ một câu trả lời đúng.
+- **Artifact demo:** Batch/manifest v2 chạy từ notebook bronze → silver → gold; validator dữ liệu (tất định, toàn vẹn tham chiếu, as-of nhất quán, duy nhất đáp án, chống rò rỉ); danh mục bẫy ↔ case; bộ 60–120 câu hỏi có nhãn ngoài workspace; báo cáo hiệu chuẩn baseline lexical trên corpus v2.
+- **Hoàn thành khi:** Validator và audit độc lập chứng minh không có mâu thuẫn không giải được trong cùng scope/cutoff, không rò rỉ đáp án qua metadata, mọi bẫy có đường giải; baseline lexical nằm trong dải do T01 đề xuất (chỉ thành gate khi chủ dự án duyệt; nếu chưa duyệt thì ghi dải và lý do) và được giải thích bằng ca cụ thể; batch cũ vẫn đọc được, contract S04 không phải sửa. Kế hoạch không tạo index, không đổi agent, không chấm chất lượng trả lời.
+- **Phụ thuộc/rủi ro:** S02–S03 (contract, corpus, snapshot, engine lexical) và S04 (contract điều tra phải giữ tương thích). Endpoint `b004a9fc-51ff-4cfd-a6fa-e3b3b3f56812` (`ai-incident-endpoints`) chưa có index; chỉ khảo sát ngân sách. Mở rộng trên **schema đọc hiện có** (không bump contract/generator version, không thêm kind ngoài `RUNBOOK`/`POSTMORTEM`); nếu buộc đổi ABI thì version hóa reader và giữ v1 đọc được. Native/hybrid/rerank **chưa gán milestone** — sẽ chốt sau S05 khi có bộ case hiệu chuẩn. Rủi ro chính là dữ liệu quá khó/quá dễ hoặc lọt mâu thuẫn — chặn bằng hiệu chuẩn trên dev, freeze oracle, holdout và audit độc lập, không bằng cách nới nhãn.
+
+### S06
+
 **Genie cho dữ liệu có cấu trúc**
 
 - **Mục tiêu:** Thực hành Genie Agent (tên cũ là Genie Space) cho truy vấn định lượng; phân biệt với retrieval trên runbook và đường truy vấn dữ liệu chuẩn.
-- **Artifact demo:** Demo câu hỏi vận hành với từ vựng, instructions, câu hỏi mẫu và trusted SQL; đối chiếu với truy vấn chuẩn trên dữ liệu S02. Nếu workspace chặn Genie, ghi rõ quyền/tính năng bị chặn và giữ ví dụ truy vấn đối chiếu để học thiết kế context cho dữ liệu có cấu trúc.
+- **Artifact demo:** Demo câu hỏi vận hành với từ vựng, instructions, câu hỏi mẫu và trusted SQL; đối chiếu với truy vấn chuẩn trên dữ liệu v2 (S05), so với v1. Nếu workspace chặn Genie, ghi rõ quyền/tính năng bị chặn và giữ ví dụ truy vấn đối chiếu để học thiết kế context cho dữ liệu có cấu trúc.
 - **Hoàn thành khi:** Khi có quyền, xác nhận chất lượng câu trả lời với định nghĩa chỉ số và cửa sổ thời gian đã biết, gồm trường hợp câu hỏi mơ hồ. Tích hợp vào agent chỉ sau khi kiểm được quyền và đường gọi; chạy được trong UI không chứng minh tích hợp runtime. Nếu bị chặn, ghi phần thực hành Genie còn thiếu, kể cả khi nhánh truy vấn cấu trúc vẫn chạy.
-- **Phụ thuộc/rủi ro:** S01–S02; [Genie yêu cầu](https://docs.databricks.com/aws/en/genie-agents/set-up) SQL entitlement, warehouse Pro/serverless có quyền sử dụng, quyền đọc Unity Catalog và partner-powered AI được bật. Free Edition không có account console; không giả định thay đổi được thiết lập cấp tài khoản.
+- **Phụ thuộc/rủi ro:** S01–S02, S05; [Genie yêu cầu](https://docs.databricks.com/aws/en/genie-agents/set-up) SQL entitlement, warehouse Pro/serverless có quyền sử dụng, quyền đọc Unity Catalog và partner-powered AI được bật. Free Edition không có account console; không giả định thay đổi được thiết lập cấp tài khoản.
 
-### S06
+### S07
 
 **Memory với Lakebase**
 
@@ -85,16 +95,16 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 - **Hoàn thành khi:** Chứng minh được lưu/đọc đúng phạm vi với Lakebase nếu khả dụng, không lẫn trạng thái giữa các incident, và không đưa toàn bộ lịch sử hay thông tin không cần thiết vào prompt. Ghi rõ hành vi khi memory vắng, cũ hoặc không khả dụng.
 - **Phụ thuộc/rủi ro:** S01 và S04; xác nhận kết nối và quyền ghi/đọc của runtime, tách độ trễ kích hoạt sau scale-to-zero khỏi chất lượng truy hồi. Nếu thiếu Lakebase, đánh dấu gap native riêng với phần thiết kế memory còn thực hành được.
 
-### S07
+### S08
 
 **Context compaction**
 
 - **Mục tiêu:** Phân biệt cắt bỏ (trimming) với nén có chủ đích (compaction), quản lý context dài và giảm đưa chứng cứ dư thừa hoặc lỗi thời vào lượt tiếp theo.
 - **Artifact demo:** Chạy lại cùng timeline với lịch sử đầy đủ, trimming và compaction; trình bày các đoạn xung đột hoặc gây nhiễu và bản context sau khi nén.
 - **Hoàn thành khi:** Có bằng chứng về phần được giữ và mất; đối chiếu facts, quyết định, ràng buộc, giả thuyết còn mở và khả năng truy lại nguồn. Báo cáo tác động tới lượng context và kết quả điều tra kể cả khi compaction không tốt hơn baseline.
-- **Phụ thuộc/rủi ro:** S04 và ranh giới memory từ S06; đánh giá cả trường hợp thông tin quan trọng xuất hiện sớm hoặc chưa được xác nhận. Tóm tắt không được biến giả thuyết thành sự kiện.
+- **Phụ thuộc/rủi ro:** S04 và ranh giới memory từ S07; đánh giá cả trường hợp thông tin quan trọng xuất hiện sớm hoặc chưa được xác nhận. Tóm tắt không được biến giả thuyết thành sự kiện.
 
-### S08
+### S09
 
 **MCP và chỉ nạp công cụ khi cần**
 
@@ -103,32 +113,32 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 - **Hoàn thành khi:** Trace cho thấy công cụ phù hợp được tìm, gọi đúng phạm vi và trả chứng cứ sử dụng được; trường hợp thiếu quyền hoặc công cụ không khả dụng được thể hiện rõ. Nếu chỉ thử được thiết kế hoặc cơ chế nạp công cụ mà không gọi được qua MCP, ghi đúng giới hạn đó.
 - **Phụ thuộc/rủi ro:** S01 và S04; kết nối, xác thực và quyền có thể khác nhau theo loại MCP hoặc môi trường. Không giả định mọi loại MCP đều chạy trên Free Edition.
 
-### S09
+### S10
 
 **Multi-agent và điều tra dài hạn**
 
 - **Mục tiêu:** Thử chia vai điều phối và chuyên trách nhằm kiểm chứng khi nào phân vai giúp điều tra, thay vì mặc định multi-agent tốt hơn.
 - **Artifact demo:** Chạy cùng một incident bằng single-agent và multi-agent; xem phần context chuyển giao, chứng cứ chuyên trách trả về và cách hợp nhất kết quả, kể cả khi các nguồn mâu thuẫn.
 - **Hoàn thành khi:** Handoff có scope, nguồn, kết quả và bất định đủ để tiếp tục điều tra mà không sao chép toàn bộ trace; có bằng chứng để đánh giá chất lượng, độ trễ và chi phí context so với baseline. Không thay baseline bằng biến thể mới trước khi đối chiếu.
-- **Phụ thuộc/rủi ro:** S04, S07–S08 và các khả năng đã xác nhận ở S05–S06. Handoff có thể đánh mất ràng buộc hoặc cộng dồn lỗi; thiếu Genie không cản bài học phân vai và chuyển giao context.
+- **Phụ thuộc/rủi ro:** S04, S08–S09 và các khả năng đã xác nhận ở S06–S07. Handoff có thể đánh mất ràng buộc hoặc cộng dồn lỗi; thiếu Genie không cản bài học phân vai và chuyển giao context.
 
-### S10
+### S11
 
 **Đánh giá và giám sát**
 
 - **Mục tiêu:** Đo độ tin cậy của kết luận và ảnh hưởng từng thay đổi context, không chỉ chấm văn phong của câu trả lời cuối.
 - **Artifact demo:** Bộ incident tham chiếu có thể chạy lại, MLflow traces/eval trong phạm vi workspace hỗ trợ và báo cáo đối chiếu các cấu hình đã thực hành.
 - **Hoàn thành khi:** Chạy các cấu hình trên cùng case và điều kiện đối chiếu, nêu rõ khác biệt không thể kiểm soát. Có ví dụ về độ đúng, mức bám chứng cứ, chứng cứ cần thiết bị bỏ sót, độ trễ và lượng context; phân tích ca thất bại và giới hạn của scorer/judge. Lưu đủ cấu hình và kết quả để chạy lại, không đặt sẵn ngưỡng cải thiện hay giả định multi-agent phải thắng.
-- **Phụ thuộc/rủi ro:** S02 và bằng chứng từ S03–S09; quota model/compute và judge thiên lệch có thể hạn chế kết luận. Phân tách giới hạn thực nghiệm khỏi kết quả đo.
+- **Phụ thuộc/rủi ro:** S02 và bằng chứng từ S03–S10; quota model/compute và judge thiên lệch có thể hạn chế kết luận. Phân tách giới hạn thực nghiệm khỏi kết quả đo.
 
-### S11
+### S12
 
 **Triển khai và governance**
 
 - **Mục tiêu:** Đưa biến thể đã đánh giá lên luồng demo có thể tái lập; thực hành Databricks Apps và Declarative Automation Bundles (DAB) khi quyền và môi trường cho phép.
 - **Artifact demo:** Demo triển khai và ghi chú cách triển khai lại, mở lại App, tra trace, quản lý phiên bản cấu hình/prompt và kiểm tra quyền truy cập.
 - **Hoàn thành khi:** Với khả năng đã xác nhận, chạy được luồng đầu-cuối dưới định danh runtime với quyền tối thiểu, không lộ secrets trong cấu hình/trace và thể hiện truy cập không được cấp quyền bị từ chối. Nêu ranh giới dữ liệu được đưa ra ngoài workspace, quan sát lỗi/giới hạn demo và phần triển khai hay governance không thể kiểm trên Free Edition.
-- **Phụ thuộc/rủi ro:** S01 và S10; App tự dừng, quota và giới hạn quản trị có thể làm demo gián đoạn. Kết quả lab không phải bằng chứng đáp ứng yêu cầu production hoặc enterprise.
+- **Phụ thuộc/rủi ro:** S01 và S11; App tự dừng, quota và giới hạn quản trị có thể làm demo gián đoạn. Kết quả lab không phải bằng chứng đáp ứng yêu cầu production hoặc enterprise.
 
 ## Free Edition: giới hạn đã đối chiếu và phần phải thử
 
@@ -152,24 +162,24 @@ Dùng [trang chứng chỉ GenAI Engineer Associate](https://www.databricks.com/
 
 | Domain | Milestone và nội dung thực hành |
 | --- | --- |
-| Design Applications | S01, S03–S04, S09: chọn pattern, nguồn context, phân vai và so sánh thiết kế. |
-| Data Preparation | S02–S03: chuẩn hóa dữ liệu, chuẩn bị corpus, chia đoạn và kiểm chứng truy hồi. |
-| Application Development | S03–S05, S07–S09: retrieval, prompting, tool use, dữ liệu cấu trúc, quản lý context và orchestration. |
-| Assembling & Deploying Apps | S06, S08, S11: persistent state, MCP, quản lý phiên bản và triển khai Apps/DAB trong phạm vi khả dụng. |
-| Governance | S01–S02, S04, S06, S08, S11: nguồn dữ liệu, giới hạn quyền, secrets, chỉ dẫn không đáng tin và kiểm soát context/trace. |
-| Evaluation & Monitoring | S03–S04, S07, S09–S11: case tham chiếu, trace, đánh giá chất lượng và giám sát bản demo. |
+| Design Applications | S01, S03–S04, S10: chọn pattern, nguồn context, phân vai và so sánh thiết kế. |
+| Data Preparation | S02–S03, S05: chuẩn hóa dữ liệu, mở rộng corpus, kiểm định độ khó, chia đoạn và kiểm chứng truy hồi. |
+| Application Development | S03–S04, S06, S08–S10: retrieval, prompting, tool use, dữ liệu cấu trúc, quản lý context và orchestration. |
+| Assembling & Deploying Apps | S07, S09, S12: persistent state, MCP, quản lý phiên bản và triển khai Apps/DAB trong phạm vi khả dụng. |
+| Governance | S01–S02, S04–S05, S07, S09, S12: nguồn dữ liệu, giới hạn quyền, secrets, chỉ dẫn không đáng tin và kiểm soát context/trace. |
+| Evaluation & Monitoring | S03–S04, S08, S10–S12: case tham chiếu, trace, đánh giá chất lượng và giám sát bản demo. |
 
 ### Context Engineer Associate
 
 | Domain | Milestone và nội dung thực hành |
 | --- | --- |
-| Foundations of Context Engineering | S03–S04, S07, S10: relevance, nhiễu, xung đột/chèn chỉ dẫn trong context, attention budget và đối chiếu cấu hình. |
-| System Prompt & Instruction Design | S04–S05, S07: phân cấp chỉ dẫn, từ vựng/instructions cho Genie và yêu cầu giữ thông tin khi nén. |
-| Knowledge Retrieval & Genie Configuration | S02–S05: corpus, nguồn dữ liệu cấu trúc, retrieval trước inference và just-in-time, cấu hình/thử Genie nếu được. |
-| Memory Architecture with Lakebase & MLflow | S06–S07, S10: memory trong/xuyên phiên, phạm vi truy hồi và so sánh cấu hình bằng trace/eval. |
-| Tool Design, MCP & Agent Context | S04, S08–S09: ranh giới và mô tả công cụ, progressive disclosure, kết quả gọi công cụ và handoff. |
-| Context Compression & Compaction | S07, S10: full history so với trimming/compaction, đo thông tin giữ lại và tác động đến điều tra. |
-| Multi-Agent & Long-Horizon Task Design | S06–S07, S09–S10: khôi phục công việc, chọn ranh giới phân vai và kiểm chứng context truyền qua handoff. |
+| Foundations of Context Engineering | S03–S05, S08, S11: relevance, nhiễu, xung đột/chèn chỉ dẫn trong context, attention budget và đối chiếu cấu hình. |
+| System Prompt & Instruction Design | S04–S06, S08: phân cấp chỉ dẫn, từ vựng/instructions cho Genie và yêu cầu giữ thông tin khi nén. |
+| Knowledge Retrieval & Genie Configuration | S02–S03, S05–S06: corpus, dữ liệu có cấu trúc, retrieval trước inference và just-in-time, cấu hình/thử Genie nếu được. |
+| Memory Architecture with Lakebase & MLflow | S07–S08, S11: memory trong/xuyên phiên, phạm vi truy hồi và so sánh cấu hình bằng trace/eval. |
+| Tool Design, MCP & Agent Context | S04, S09–S10: ranh giới và mô tả công cụ, progressive disclosure, kết quả gọi công cụ và handoff. |
+| Context Compression & Compaction | S08, S11: full history so với trimming/compaction, đo thông tin giữ lại và tác động đến điều tra. |
+| Multi-Agent & Long-Horizon Task Design | S07–S08, S10–S11: khôi phục công việc, chọn ranh giới phân vai và kiểm chứng context truyền qua handoff. |
 
 ## Khoảng trống ôn riêng
 

@@ -2,7 +2,7 @@
 
 > **Trạng thái:** hợp đồng thiết kế cho bài lab retrieval trên corpus S02. Tài liệu này chốt đầu vào snapshot, khóa tài liệu/đoạn/span, trường kết quả, cách phân biệt rỗng/thiếu/lỗi, ranh giới tin cậy, bất biến as-of và quy ước chấm điểm **trước khi** tinh chỉnh. Đây không phải bằng chứng runtime: chưa có notebook truy hồi, chunker, scorer hay index dự án nào được chạy trong bước chốt hợp đồng.
 
-Hợp đồng này là đầu vào cho các bước hiện thực tiếp theo: đọc snapshot allowlist, baseline ở mức tài liệu, chunking, chiếu metadata, lọc as-of, tách ranking, scorer retrieval-only và lần chạy notebook trên runtime đích. Nó cũng là bàn giao cho S04 (giao diện đọc chứng cứ) và S10 (phương pháp chấm độc lập ở mức truy hồi).
+Hợp đồng này là đầu vào cho các bước hiện thực tiếp theo: đọc snapshot allowlist, baseline ở mức tài liệu, chunking, chiếu metadata, lọc as-of, tách ranking, scorer retrieval-only và lần chạy notebook trên runtime đích. Nó cũng là bàn giao cho S04 (giao diện đọc chứng cứ) và S11 (phương pháp chấm độc lập ở mức truy hồi).
 
 ## 1. Mục đích, phạm vi và trạng thái chứng cứ
 
@@ -32,7 +32,7 @@ Với một câu hỏi điều tra và một cutoff UTC, hợp đồng phải tr
 ### 1.3 Ngoài phạm vi
 
 - Không sinh câu trả lời bằng LLM, không viết system prompt agent, tool calling, orchestration hay context nạp trước/theo nhu cầu. S04 sở hữu các phần đó.
-- Không chấm root cause, không xây model judge, tracing MLflow toàn luồng hay benchmark đa sprint. S10 sở hữu cách chấm độc lập.
+- Không chấm root cause, không xây model judge, tracing MLflow toàn luồng hay benchmark đa sprint. S11 sở hữu cách chấm độc lập.
 - Không tạo app, remediation, index hay bảng chunk trong bước chốt hợp đồng.
 - Không sửa pipeline, corpus nguồn, manifest S02, Volume, bảng Silver/Gold hoặc endpoint/index quan sát được.
 - Không tuyên bố native khả dụng, không suy ra quota, không chọn backend/embedding/ranking.
@@ -359,7 +359,7 @@ Mọi body, snippet, metadata, tiêu đề, link hoặc chuỗi giống lệnh t
 - Corpus, manifest, Volume, index, notebook, export và media chỉ chứa nội dung synthetic được phép và metadata cần cho truy hồi.
 - Mọi dataset, case document thực tế và output truy hồi/eval cục bộ nằm dưới `data/` (đã ignore); Git chỉ chứa mã, hướng dẫn/config không nhạy cảm và fixture synthetic inline. Ignore không xóa dữ liệu đã có trong history.
 - Expected evidence, rubric, nhãn case và kết quả chấm theo case là **riêng tư**: chỉ nằm cục bộ dưới `data/` (đã ignore) hoặc ngoài Databricks workspace, không lên Volume/index/notebook/export/ảnh/video và không vào Git.
-- Không suy nhãn từ thứ hạng, từ tài liệu "trông đúng" hay từ score. Nếu S02 không có nhãn ở grain đoạn, scorer phải xác lập kỳ vọng riêng có biện minh (S10), không lấy kết quả retrieval làm ground truth.
+- Không suy nhãn từ thứ hạng, từ tài liệu "trông đúng" hay từ score. Nếu S02 không có nhãn ở grain đoạn, scorer phải xác lập kỳ vọng riêng có biện minh (S11), không lấy kết quả retrieval làm ground truth.
 - Không gửi ground truth/private case vào bất kỳ lần thử từ chối truy cập nào.
 
 ### 6.4 Sentinel tổng hợp

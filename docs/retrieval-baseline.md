@@ -84,7 +84,7 @@ Test cũng kiểm biên cutoff (availability bằng cutoff được tính, `vali
 ## Giới hạn và ranh giới
 
 - Retrieval là read-only trên snapshot S02; không glob Volume, không đọc `fixtures/`, không thay body từ Silver và không ghi index/bảng/file nguồn. T02/T03 xác minh lineage **được khai báo** trong manifest; chưa có join chứng minh tới row Silver/Bronze thật trong bước này.
-- Metadata không "làm giàu" điểm; một tài liệu cùng service/topic vẫn có thể thiếu evidence. Ngược lại, một hit lexical không tự chứng minh đủ chứng cứ: S04 diễn giải, S10 chấm độc lập, không suy nhãn từ rank hay score.
+- Metadata không "làm giàu" điểm; một tài liệu cùng service/topic vẫn có thể thiếu evidence. Ngược lại, một hit lexical không tự chứng minh đủ chứng cứ: S04 diễn giải, S11 chấm độc lập, không suy nhãn từ rank hay score.
 - Token hóa chỉ dùng ASCII và độ dài tối thiểu 3; văn bản không có token ASCII sẽ không sinh match. Không có stopword, phrase search hay similarity ngữ nghĩa; đây là lựa chọn thiết kế để đo, không phải giới hạn của Databricks.
 - Đơn vị `DOCUMENT` thô: một hit có thể chứa nhiều expected span; khi so với chunk ở bước sau phải dùng cùng chuẩn chứng cứ và quy tắc chống tính lặp do overlap, nếu không thì không được quy khác biệt cho riêng chunking.
 - Không có LLM, system prompt, tool calling, orchestration, context preload, scorer private, native endpoint/index hay bảng Delta mới trong phạm vi này. Chưa có bằng chứng quota/embedding/query native; mọi tuyên bố native vẫn là gap mở của T01/T09/T12.

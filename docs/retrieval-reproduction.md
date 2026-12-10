@@ -17,7 +17,7 @@ Hướng dẫn này nối tiếp [hợp đồng chứng cứ](retrieval-evidence
 | [T13 scoring](../artifacts/sprint-3/s03-t13/summary.md) và [review PASS](../artifacts/sprint-3/s03-t13/review.md) | Chấm local từ export body-free; đối chiếu baseline/chunk/filter/ranking/native; phần native không chấm do thiếu cutoff; chỉ tổng hợp ở artifact riêng. |
 | [T14 UI evidence](../artifacts/sprint-3/s03-t14/summary.md), [handoff attempt 2](../artifacts/sprint-3/s03-t14/handoff-attempt-2.md), [media manifest](../artifacts/sprint-3/s03-t14/media/manifest.json) | UI flow đã review PASS; 23 ảnh đã rà và manifest chỉ tồn tại local/ignored. Xem §5 để biết thứ tự xem và các giới hạn. |
 | [Git sync runbook](git-sync-runbook.md), [notebook runbook](notebook-pipeline.md) | Lệnh/guard đồng bộ và cách cài dependency trong Environment pane. |
-| [Evidence contract](retrieval-evidence-contract.md), [scoring guide](retrieval-scoring.md), [delta-source guide](retrieval-delta-source.md) | Hợp đồng dữ liệu, ranh giới S04/S10, invariant chunk/span/filter và scorer local-only. |
+| [Evidence contract](retrieval-evidence-contract.md), [scoring guide](retrieval-scoring.md), [delta-source guide](retrieval-delta-source.md) | Hợp đồng dữ liệu, ranh giới S04/S11, invariant chunk/span/filter và scorer local-only. |
 
 Hồ sơ `artifacts/` và dữ liệu `data/` đều bị Git ignore. Tài liệu này chỉ chứa cấu hình, định danh và giới hạn đã rà; không chứa body corpus, nhãn đánh giá, raw result hay điểm gắn với case riêng.
 
@@ -177,14 +177,14 @@ Không coi cài local, `%pip` trong cell hay môi trường chia sẻ khác là 
 | `retrieval_filters.py`, `retrieval_ranking.py` | Lọc scope/as-of trước ranking; tách pass rerank khỏi candidate generation. | Không nới scope tự động, không nhận native rerank khi chưa kiểm. |
 | `retrieval_delta_*.py`, `retrieval_native_index.py`, `notebooks/retrieval_delta_source.py` | Bảng nguồn 30 cột, CDF, khóa `unit_id`, guard version/trạng thái trước query. | Không ghi schema ngoài dự án, không best-effort query, không đọc Volume thay index. |
 | `retrieval_scoring.py`, `retrieval_expected.py`, `retrieval_export.py`, CLI | Chấm local, export body-free, summary aggregate. | Không import/chạy trong notebook, không đọc corpus/Volume, không tự tạo ground truth. |
-| [Evidence contract](retrieval-evidence-contract.md) | Hợp đồng bàn giao cho S04 (đọc chứng cứ) và S10 (chấm độc lập). Retrieval chỉ nói có/không có unit trong scope. | Không viết agent prompt/tool/context cho S04; không benchmark/judge cho S10; retrieved text không được nâng thành instruction. |
+| [Evidence contract](retrieval-evidence-contract.md) | Hợp đồng bàn giao cho S04 (đọc chứng cứ) và S11 (chấm độc lập). Retrieval chỉ nói có/không có unit trong scope. | Không viết agent prompt/tool/context cho S04; không benchmark/judge cho S11; retrieved text không được nâng thành instruction. |
 
 Invariant/trade-off nên hiểu khi đọc notebook: một bảng nguồn chỉ chứa một snapshot + một `unit_config_sha256`; span là byte nửa mở trên bytes đã verify; metadata chiếu để lọc/truy nguồn chứ không cộng điểm; chunk vượt 100 KB/32764 byte embedding source bị dừng; rerun cùng cấu hình phải cho cùng ID/hash; as-of là trách nhiệm caller ở native. Các ý này đã có comment/docstring trong code; hướng dẫn này không sửa code.
 
 ## 4. Bàn giao và nhất quán tài liệu
 
 - **S04:** dùng [retrieval evidence contract](retrieval-evidence-contract.md) làm giao diện đọc chứng cứ; status `HIT`/`EMPTY` ở grain retrieval **không** phải câu trả lời agent hay "đủ chứng cứ để kết luận".
-- **S10:** dùng [scoring guide](retrieval-scoring.md) và hồ sơ [T13](../artifacts/sprint-3/s03-t13/summary.md) làm phương pháp chấm độc lập ở mức truy hồi; chưa có benchmark/judge đa sprint trong S03.
+- **S11:** dùng [scoring guide](retrieval-scoring.md) và hồ sơ [T13](../artifacts/sprint-3/s03-t13/summary.md) làm phương pháp chấm độc lập ở mức truy hồi; chưa có benchmark/judge đa sprint trong S03.
 - **Đã đối chiếu:** [README](../README.md), [PLAN](PLAN.md), [sprint plan](sprint-plans/sprint-3.md), [git sync runbook](git-sync-runbook.md), [notebook runbook](notebook-pipeline.md), [delta-source guide](retrieval-delta-source.md), [scoring guide](retrieval-scoring.md), [evidence contract](retrieval-evidence-contract.md), [CHANGELOG](../CHANGELOG.md). Main sở hữu cập nhật trạng thái/outcome link trong plan; tài liệu này không sửa plan.
 
 ## 5. Phần UI — evidence T14

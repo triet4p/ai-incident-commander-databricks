@@ -97,3 +97,17 @@
 **Alternatives considered:** Run artificial UI walks only to produce media; waive A7 entirely without documenting the gap; leave the gate FAIL until the owner decides.
 **Reason:** The project rule requires recording media for UI steps actually taken, not for steps avoided; fabricating or staging screenshots would misrepresent what was verified.
 **Consequences:** T18 closes with the media element explicitly vacuous; any future sprint step done through the UI must still capture ordered, redacted media, and UI still never substitutes for trace/runtime/API evidence.
+
+## [2026-12-10] Insert a data-expansion sprint before Genie and renumber later sprints
+
+**Decision:** Add **S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc** (plan: `docs/sprint-plans/sprint-5.md`) immediately after S04, and shift the previous S05–S11 to S06–S12 (Genie → S06, Lakebase → S07, compaction → S08, MCP → S09, multi-agent → S10, evaluation → S11, deployment → S12). Later work keeps referring to milestones by name, not number.
+**Alternatives considered:** Keep the fixture as-is and rely on documentation to admit retrieval comparisons are meaningless; expand data lazily inside each later sprint; keep old numbering and add a "S4.5".
+**Reason:** The S02/S03 fixture (3 source documents, 5 versioned files, ~2–3 sentences per body) cannot support any measurable retrieval or context-budget comparison. Lazy expansion would let each sprint quietly assume data quality it never proved, and a "4.5" label breaks dependency references.
+**Consequences:** S05 owns the data contract v2, the trap catalogue, the validators, the labelled question set, and the difficulty calibration; it does not change the agent, does not create an index, and does not grade answers. S06+ depend on it where they depend on data. Batch v1 stays readable; new data lands as a new `batch_id` and `manifest_version`.
+
+## [2026-12-10] AI Search endpoint for this project is recreated empty
+
+**Decision:** The old project endpoint was deleted by the owner. The project now targets endpoint `b004a9fc-51ff-4cfd-a6fa-e3b3b3f56812`, named `ai-incident-endpoints`, which currently has **no index**. S05 only surveys quota and embedding budget; it must not create an index, and no sprint may assume a native index exists until a retrieval sprint creates and verifies one.
+**Alternatives considered:** Reuse an existing index; create the index during S05 to have it ready; keep `native_retrieval=false` undocumented.
+**Reason:** Guard evidence (identity, sync markers, as-of safety) is the blocker, not endpoint existence; creating an index before the expanded snapshot exists would force a rebuild and mix two data generations.
+**Consequences:** `native_retrieval` stays `false` with `NATIVE_DISABLED` until a gate proves readiness plus as-of filtering on the new snapshot. Evidence, docs, and plans must cite the new endpoint id; any stale reference to the deleted endpoint is wrong.

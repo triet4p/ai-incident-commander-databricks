@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: đang thực hiện (T01–T13e).** [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
+**Trạng thái: tạm dừng 2026-12-10 sau S05-T08 round 2.** T09/T10 đã đóng trên corpus snapshot `41a717c1…`; T08 round 2 đổi corpus sang snapshot `90d6c2d9…`. T11 đang `[~]` chờ rebuild case set/freeze trên snapshot mới (round 1 `changes_requested`); T12–T13e chưa bắt đầu. Phần T11 dở được lưu tại `artifacts/sprint-5/handoffs/t11-round1-partial/` (ignored). [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
 
 ## Vì sao có sprint này
 
@@ -114,14 +114,14 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 ### M3 — Corpus phi cấu trúc
 
 - [x] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4). Review PASS vòng 1; commit `251bfd8`; 64 tài liệu/108 file/528 section/888 chunk; batch 32.024 raw, Silver 32.000 valid + 24 quarantine; bằng chứng local `artifacts/sprint-5/s05-t07/`.
-- [x] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6). Review PASS vòng 1; commit `64972c5` + `80e1cab`; 10 bẫy U1–U10, sentinel vô hại trong corpus + log, có trong Gold LOG HIT, không vào projection; bằng chứng local `artifacts/sprint-5/s05-t08/`.
-- [x] **S05-T09 — Publish corpus và materialize chunk bằng notebook.** Phụ thuộc: T06–T08. **Light + review** (A2, A7). Review PASS vòng 2 (bổ sung README); commit `6fe4d07`; 108 file/108 manifest row/888 chunk, selector v2, v1 nguyên; bằng chứng local `artifacts/sprint-5/s05-t09/`.
+- [x] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6). Review PASS vòng 1; commit `64972c5` + `80e1cab`; 10 bẫy U1–U10, sentinel vô hại trong corpus + log, có trong Gold LOG HIT, không vào projection. Round 2 PASS: commit `19bfe72`, thêm U6/U9/U10 ở họ thứ hai (holdout) để đủ 2 dev/2 holdout; snapshot mới `90d6c2d9…`, 888 chunk; bằng chứng local `artifacts/sprint-5/s05-t08/`.
+- [x] **S05-T09 — Publish corpus và materialize chunk bằng notebook.** Phụ thuộc: T06–T08. **Light + review** (A2, A7). Review PASS vòng 2 (bổ sung README); commit `6fe4d07`; 108 file/108 manifest row/888 chunk, selector v2, v1 nguyên; bằng chứng local `artifacts/sprint-5/s05-t09/`. Lưu ý: số đo snapshot `41a717c1…` thuộc trước T08 round 2; code không đổi, T13b phải đo lại trên `90d6c2d9…`.
     - Entrypoint S02 điều phối cả stage `publish-corpus`; chunk theo cấu trúc giữ heading/span, hash/`document_key` như S03; **không** làm over-fetch/ghép trong agent, chỉ đo chi phí lấy đủ bộ span.
 
 ### M4 — Kiểm định offline và freeze (trước checkpoint)
 
-- [x] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7). Review PASS vòng 1; commit `9396702`; 21 check PASS + 11 faulty-injection; bằng chứng local `artifacts/sprint-5/s05-t10/`.
-- [~] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4).
+- [x] **S05-T10 — Validator cấu trúc.** Phụ thuộc: T06, T09. **Light + review** (A1–A3, A7). Review PASS vòng 1; commit `9396702`; 21 check PASS + 11 faulty-injection; bằng chứng local `artifacts/sprint-5/s05-t10/`. T08 round 2 chạy lại structural validator trên snapshot `90d6c2d9…` PASS; cổng cuối vẫn phải chạy trên snapshot chốt ở T13b.
+- [~] **S05-T11 — Bộ case và freeze ID.** Phụ thuộc: T09–T10. **Light + review** (A4). **Tạm dừng:** round 1 `changes_requested` (H1 cặp case trùng; H2 thiếu 2/2 trap×side); owner chọn sửa dữ liệu. T08 round 2 đã tạo snapshot `90d6c2d9…`; T11 cần một lượt rebuild H1+H2, freeze tuple mới, rồi review round 2. Phần dở lưu tại `artifacts/sprint-5/handoffs/t11-round1-partial/`.
     - Schema track/answerability/scope/cutoff/chứng cứ bắt buộc/distractor/gap; quota theo track + coverage bẫy; freeze `(batch_id, manifest_version, snapshot_sha256)`, config, query/scope, `k`, metrics, expected span; dev/holdout chia theo incident/họ tài liệu.
 - [ ] **S05-T12 — Validator nhãn/rò rỉ và kiểm projection offline.** Phụ thuộc: T11. **Light + review** (A5, A6).
     - Kiểm đáp án không lộ trong title/metadata, nhãn không mâu thuẫn; revision/span verify trên **source bytes**, còn coverage theo chunk config chỉ dùng ở phép chấm (config bỏ sót = miss); kiểm sentinel không có trong projection/export offline. Nếu sửa corpus: tạo freeze ID mới, chạy lại oracle trên batch mới trước holdout, giữ bản cũ.

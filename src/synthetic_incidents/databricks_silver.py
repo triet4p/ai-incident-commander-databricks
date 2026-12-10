@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime
+from typing import TypeVar
 
 from .bronze import (
     DEFAULT_BRONZE_TARGET,
@@ -46,6 +47,18 @@ from .silver_sql import (
     build_status_merge_sql,
     build_quarantine_lookup_relation,
 )
+
+# Spark rejects very large inline VALUES relations at parse time
+# (FAILED_TO_PARSE_TOO_COMPLEX); bound every generated relation.
+MAX_ROWS_PER_STATEMENT = 1_000
+
+_RowT = TypeVar("_RowT")
+
+
+def _row_chunks(rows: Sequence[_RowT]) -> Iterator[Sequence[_RowT]]:
+    """Yield bounded slices so generated VALUES relations stay parseable."""
+    for start in range(0, len(rows), MAX_ROWS_PER_STATEMENT):
+        yield rows[start : start + MAX_ROWS_PER_STATEMENT]
 
 
 class DatabricksSilverStore:
@@ -181,16 +194,10 @@ class DatabricksSilverStore:
                     f"The Bronze source row count does not match its manifest for {source_name}"
                 )
 
-        key_rows = [
-            (
-                _sql_string(row.source_name),
-                _sql_string(row.source_record_id),
-                str(row.source_version),
-            )
-            for row in selected
-        ]
-        key_relation = sql_select_relation(
-            key_rows, ("source_name", "source_record_id", "source_version")
+        key_relation = (
+            "(SELECT DISTINCT source_name, source_record_id, source_version "
+            f"FROM {bronze_target.table_fqn(bronze_target.source_record_table)} "
+            f"WHERE batch_id = {_sql_string(batch_id)})"
         )
         candidates = self._executor.query(
             "SELECT r.batch_id, r.source_name, r.source_record_id, r.source_version, "
@@ -312,17 +319,21 @@ class DatabricksSilverStore:
             if table_name not in existing:
                 continue
             spec = next(spec for spec in SILVER_TABLE_SPECS if spec.name == table_name)
-            relation, columns = build_reference_key_relation(rows)
             key_columns = spec.business_key + ("source_version",)
             condition = " AND ".join(
                 f"target.{name} = incoming.{name}" for name in key_columns
             )
-            result = self._executor.query(
-                "SELECT target.business_sha256 AS existing_business_sha256, "
-                "incoming.business_sha256 AS incoming_business_sha256 "
-                f"FROM {plan.target.table_fqn(table_name)} AS target "
-                f"JOIN {relation} AS incoming ON {condition}"
-            )
+            result: list[Mapping[str, object]] = []
+            for chunk in _row_chunks(rows):
+                relation, columns = build_reference_key_relation(chunk)
+                result.extend(
+                    self._executor.query(
+                        "SELECT target.business_sha256 AS existing_business_sha256, "
+                        "incoming.business_sha256 AS incoming_business_sha256 "
+                        f"FROM {plan.target.table_fqn(table_name)} AS target "
+                        f"JOIN {relation} AS incoming ON {condition}"
+                    )
+                )
             if len(result) > len(rows):
                 raise SilverConflictError(f"{table_name} contains duplicate existing business keys")
             if any(
@@ -335,27 +346,34 @@ class DatabricksSilverStore:
                 )
 
         if plan.quarantine_rows and QUARANTINE_TABLE in existing:
-            relation = build_quarantine_lookup_relation(plan.quarantine_rows)
             key_columns = QUARANTINE_SPEC.business_key
             condition = " AND ".join(
                 f"target.{name} = incoming.{name}" for name in key_columns
             )
             target_fqn = plan.target.table_fqn(QUARANTINE_TABLE)
-            matches = self._executor.query(
-                "SELECT target.source_name FROM "
-                f"{target_fqn} AS target JOIN {relation} AS incoming ON {condition}"
-            )
+            matches: list[Mapping[str, object]] = []
+            differences: list[Mapping[str, object]] = []
+            for chunk in _row_chunks(plan.quarantine_rows):
+                relation = build_quarantine_lookup_relation(chunk)
+                matches.extend(
+                    self._executor.query(
+                        "SELECT target.source_name FROM "
+                        f"{target_fqn} AS target JOIN {relation} AS incoming ON {condition}"
+                    )
+                )
+                differences.extend(
+                    self._executor.query(
+                        "SELECT target.source_name FROM "
+                        f"{target_fqn} AS target JOIN {relation} AS incoming ON {condition} "
+                        "WHERE target.source_batch_id <> incoming.source_batch_id "
+                        "OR target.payload_sha256 <> incoming.payload_sha256 "
+                        "OR target.source_available_at_utc <> incoming.source_available_at_utc "
+                        "OR target.ingested_at_utc <> incoming.ingested_at_utc "
+                        "OR target.detail <> incoming.detail"
+                    )
+                )
             if len(matches) > len(plan.quarantine_rows):
                 raise SilverConflictError("Quarantine contains duplicate existing source/rule keys")
-            differences = self._executor.query(
-                "SELECT target.source_name FROM "
-                f"{target_fqn} AS target JOIN {relation} AS incoming ON {condition} "
-                "WHERE target.source_batch_id <> incoming.source_batch_id "
-                "OR target.payload_sha256 <> incoming.payload_sha256 "
-                "OR target.source_available_at_utc <> incoming.source_available_at_utc "
-                "OR target.ingested_at_utc <> incoming.ingested_at_utc "
-                "OR target.detail <> incoming.detail"
-            )
             if differences:
                 raise SilverConflictError(
                     "Quarantine already has different lineage or rule detail for the same key"
@@ -371,11 +389,13 @@ class DatabricksSilverStore:
     def merge_normalized(self, plan: SilverPlan) -> None:
         for table_name, rows in _group_rows_by_table(plan.normalized_rows).items():
             spec = next(spec for spec in SILVER_TABLE_SPECS if spec.name == table_name)
-            self._executor.execute(build_merge_sql(spec, plan.target, rows))
+            for chunk in _row_chunks(rows):
+                self._executor.execute(build_merge_sql(spec, plan.target, chunk))
 
     def merge_quarantine(self, plan: SilverPlan) -> None:
         if plan.quarantine_rows:
-            self._executor.execute(build_quarantine_merge_sql(plan.target, plan.quarantine_rows))
+            for chunk in _row_chunks(plan.quarantine_rows):
+                self._executor.execute(build_quarantine_merge_sql(plan.target, chunk))
 
     def update_batch_status(self, plan: SilverPlan) -> None:
         self._executor.execute(build_status_merge_sql(plan))
@@ -383,17 +403,21 @@ class DatabricksSilverStore:
     def verify(self, plan: SilverPlan) -> None:
         for table_name, rows in _group_rows_by_table(plan.normalized_rows).items():
             spec = next(spec for spec in SILVER_TABLE_SPECS if spec.name == table_name)
-            relation, _ = build_reference_key_relation(rows)
             key_columns = spec.business_key + ("source_version",)
             condition = " AND ".join(
                 f"target.{name} = incoming.{name}" for name in key_columns
             )
-            result = self._executor.query(
-                "SELECT target.business_sha256 AS existing_business_sha256, "
-                "incoming.business_sha256 AS incoming_business_sha256 "
-                f"FROM {plan.target.table_fqn(table_name)} AS target "
-                f"JOIN {relation} AS incoming ON {condition}"
-            )
+            result: list[Mapping[str, object]] = []
+            for chunk in _row_chunks(rows):
+                relation, _ = build_reference_key_relation(chunk)
+                result.extend(
+                    self._executor.query(
+                        "SELECT target.business_sha256 AS existing_business_sha256, "
+                        "incoming.business_sha256 AS incoming_business_sha256 "
+                        f"FROM {plan.target.table_fqn(table_name)} AS target "
+                        f"JOIN {relation} AS incoming ON {condition}"
+                    )
+                )
             if len(result) != len(rows) or any(
                 _required_string(row.get("existing_business_sha256"), "stored business hash")
                 != _required_string(row.get("incoming_business_sha256"), "expected business hash")
@@ -427,28 +451,31 @@ class DatabricksSilverStore:
     def _verify_quarantine(self, plan: SilverPlan) -> None:
         if not plan.quarantine_rows:
             return
-        key_rows = [
-            (
-                _sql_string(row.source_name),
-                _sql_string(row.source_record_id),
-                str(row.source_version),
-                _sql_string(row.rule_code),
+        result: list[Mapping[str, object]] = []
+        for chunk in _row_chunks(plan.quarantine_rows):
+            relation = sql_select_relation(
+                [
+                    (
+                        _sql_string(row.source_name),
+                        _sql_string(row.source_record_id),
+                        str(row.source_version),
+                        _sql_string(row.rule_code),
+                    )
+                    for row in chunk
+                ],
+                ("source_name", "source_record_id", "source_version", "rule_code"),
             )
-            for row in plan.quarantine_rows
-        ]
-        relation = sql_select_relation(
-            key_rows,
-            ("source_name", "source_record_id", "source_version", "rule_code"),
-        )
-        result = self._executor.query(
-            "SELECT target.source_name, target.source_record_id, target.source_version, "
-            "target.rule_code, target.source_batch_id, target.payload_sha256, target.detail "
-            f"FROM {plan.target.table_fqn(QUARANTINE_TABLE)} AS target "
-            f"JOIN {relation} AS incoming ON target.source_name = incoming.source_name "
-            "AND target.source_record_id = incoming.source_record_id "
-            "AND target.source_version = incoming.source_version "
-            "AND target.rule_code = incoming.rule_code"
-        )
+            result.extend(
+                self._executor.query(
+                    "SELECT target.source_name, target.source_record_id, target.source_version, "
+                    "target.rule_code, target.source_batch_id, target.payload_sha256, target.detail "
+                    f"FROM {plan.target.table_fqn(QUARANTINE_TABLE)} AS target "
+                    f"JOIN {relation} AS incoming ON target.source_name = incoming.source_name "
+                    "AND target.source_record_id = incoming.source_record_id "
+                    "AND target.source_version = incoming.source_version "
+                    "AND target.rule_code = incoming.rule_code"
+                )
+            )
         expected = {
             (
                 row.source_name,

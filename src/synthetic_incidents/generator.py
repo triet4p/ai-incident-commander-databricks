@@ -13,6 +13,25 @@ from .catalog import (
     SERVICE_CATALOG,
 )
 from .config import CONTRACT_VERSION, GENERATOR_VERSION, GeneratorConfig
+from .fleet_scenario import (
+    DEPLOYMENT_DURATION,
+    FLEET_DEPENDENCIES,
+    FLEET_INCIDENT_COUNT,
+    FLEET_SERVICE_VALID_FROM_UTC,
+    FLEET_SERVICES,
+    INCIDENT_EVENT_OFFSETS_MINUTES,
+    INCIDENT_EVENT_TYPES,
+    PAIRED_ROLLOUT_START_OFFSET,
+    PAIRED_ROLLBACK_START_OFFSET,
+    UNRELATED_DEPLOYMENT_START_OFFSET,
+    fleet_affected_service_id,
+    fleet_deployment_logical_keys,
+    fleet_incident_timing,
+    fleet_paired_release_version,
+    fleet_unrelated_release_version,
+    fleet_unrelated_service_id,
+    validate_fleet_topology,
+)
 from .models import SourceRecord, SyntheticDataset
 from .scenarios import MetricMode, SCENARIO_PLANS, TracePlan
 from .serialization import canonical_json, format_utc
@@ -45,6 +64,8 @@ def _add_record(
     source_record_id: str,
     available_at: datetime,
     payload: dict[str, object],
+    *,
+    source_version: int = 1,
 ) -> SourceRecord:
     raw_payload = dict(payload)
     raw_payload["source_available_at_utc"] = format_utc(available_at)
@@ -52,7 +73,7 @@ def _add_record(
     record = SourceRecord(
         source_name=source_name,
         source_record_id=source_record_id,
-        source_version=1,
+        source_version=source_version,
         source_available_at_utc=available_at,
         payload_json=payload_json,
         payload_sha256=sha256(payload_json.encode("utf-8")).hexdigest(),
@@ -349,8 +370,184 @@ def logical_sha256_for(
     return sha256(logical_content.encode("utf-8")).hexdigest()
 
 
+_FLEET_EVENT_SUMMARIES: dict[str, str] = {
+    "DETECTED": "Synthetic fleet incident signal entered the firing state.",
+    "OPENED": "A synthetic fleet incident was opened.",
+    "INVESTIGATION_STARTED": "Operators began comparing service observations.",
+    "NOTE": "Observations were recorded for the incident window.",
+    "MITIGATION_APPLIED": "A mitigation was recorded for the affected service.",
+    "RECOVERY_OBSERVED": "Service observations moved nearer to their baseline.",
+}
+
+
+def _build_dataset(config: GeneratorConfig, records: list[SourceRecord]) -> SyntheticDataset:
+    """Order records and derive the batch identity shared by every scenario."""
+    ordered_records = tuple(
+        sorted(records, key=lambda row: (row.source_name, row.source_record_id, row.source_version))
+    )
+    batch_id = batch_id_for_config(config)
+    logical_sha256 = logical_sha256_for(config, batch_id, ordered_records)
+    return SyntheticDataset(
+        config=config,
+        batch_id=batch_id,
+        records=ordered_records,
+        logical_sha256=logical_sha256,
+    )
+
+
+def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
+    """Build the structural fleet slice: topology, incidents, events, deployments.
+
+    No telemetry, documents, or evidence links are emitted here. Group and
+    missing-condition labels stay out of payloads; the private label
+    document derives them from opening order (see ``fleet_scenario``).
+    """
+    validate_fleet_topology()
+    records: list[SourceRecord] = []
+
+    for service_id, service_name in FLEET_SERVICES:
+        source_id = _synthetic_id(config, "service-record", service_id)
+        _add_record(
+            records,
+            "service",
+            source_id,
+            FLEET_SERVICE_VALID_FROM_UTC,
+            {
+                "environment_id": ENVIRONMENT_ID,
+                "service_id": service_id,
+                "service_name": service_name,
+                "valid_from_utc": format_utc(FLEET_SERVICE_VALID_FROM_UTC),
+                "valid_to_utc": None,
+            },
+        )
+
+    for caller_service_id, dependency_service_id in FLEET_DEPENDENCIES:
+        source_id = _synthetic_id(
+            config, "dependency-record", f"{caller_service_id}|{dependency_service_id}"
+        )
+        _add_record(
+            records,
+            "service_dependency",
+            source_id,
+            FLEET_SERVICE_VALID_FROM_UTC,
+            {
+                "environment_id": ENVIRONMENT_ID,
+                "caller_service_id": caller_service_id,
+                "dependency_service_id": dependency_service_id,
+                "valid_from_utc": format_utc(FLEET_SERVICE_VALID_FROM_UTC),
+                "valid_to_utc": None,
+            },
+        )
+
+    for index in range(FLEET_INCIDENT_COUNT):
+        timing = fleet_incident_timing(index)
+        affected_service_id = fleet_affected_service_id(index)
+        unrelated_service_id = fleet_unrelated_service_id(index)
+        incident_id = _synthetic_id(config, "incident", f"fleet-incident-{index:02d}")
+        _add_record(
+            records,
+            "incident",
+            incident_id,
+            timing.opened_at_utc,
+            {
+                "incident_id": incident_id,
+                "environment_id": ENVIRONMENT_ID,
+                "affected_service_id": affected_service_id,
+                "opened_at_utc": format_utc(timing.opened_at_utc),
+                "window_start_utc": format_utc(timing.window_start_utc),
+                "window_end_utc": format_utc(timing.window_end_utc),
+                "diagnostic_cutoff_utc": format_utc(timing.primary_cutoff_utc),
+                "status": "INVESTIGATING",
+            },
+        )
+
+        paired_key, unrelated_key = fleet_deployment_logical_keys(index)
+        paired_deployment_id = _synthetic_id(config, "deployment", paired_key)
+        unrelated_deployment_id = _synthetic_id(config, "deployment", unrelated_key)
+        paired_release = fleet_paired_release_version(index)
+
+        rollout_started_at = timing.opened_at_utc + PAIRED_ROLLOUT_START_OFFSET
+        _add_record(
+            records,
+            "deployment",
+            paired_deployment_id,
+            rollout_started_at,
+            {
+                "deployment_id": paired_deployment_id,
+                "environment_id": ENVIRONMENT_ID,
+                "service_id": affected_service_id,
+                "release_version": paired_release,
+                "state": "SUCCEEDED",
+                "started_at_utc": format_utc(rollout_started_at),
+                "completed_at_utc": format_utc(rollout_started_at + DEPLOYMENT_DURATION),
+            },
+        )
+
+        rollback_started_at = timing.opened_at_utc + PAIRED_ROLLBACK_START_OFFSET
+        _add_record(
+            records,
+            "deployment",
+            paired_deployment_id,
+            rollback_started_at,
+            {
+                "deployment_id": paired_deployment_id,
+                "environment_id": ENVIRONMENT_ID,
+                "service_id": affected_service_id,
+                "release_version": paired_release,
+                "state": "ROLLED_BACK",
+                "started_at_utc": format_utc(rollback_started_at),
+                "completed_at_utc": format_utc(rollback_started_at + DEPLOYMENT_DURATION),
+            },
+            source_version=2,
+        )
+
+        unrelated_started_at = timing.opened_at_utc + UNRELATED_DEPLOYMENT_START_OFFSET
+        _add_record(
+            records,
+            "deployment",
+            unrelated_deployment_id,
+            unrelated_started_at,
+            {
+                "deployment_id": unrelated_deployment_id,
+                "environment_id": ENVIRONMENT_ID,
+                "service_id": unrelated_service_id,
+                "release_version": fleet_unrelated_release_version(index),
+                "state": "SUCCEEDED",
+                "started_at_utc": format_utc(unrelated_started_at),
+                "completed_at_utc": format_utc(unrelated_started_at + DEPLOYMENT_DURATION),
+            },
+        )
+
+        for event_index, (event_type, offset_minutes) in enumerate(
+            zip(INCIDENT_EVENT_TYPES, INCIDENT_EVENT_OFFSETS_MINUTES, strict=True)
+        ):
+            event_time = timing.opened_at_utc + timedelta(minutes=offset_minutes)
+            event_id = _synthetic_id(
+                config,
+                "incident-event",
+                f"{incident_id}|{event_index}|{event_type}|{offset_minutes}",
+            )
+            _add_record(
+                records,
+                "incident_event",
+                event_id,
+                event_time,
+                {
+                    "incident_event_id": event_id,
+                    "incident_id": incident_id,
+                    "event_type": event_type,
+                    "event_time_utc": format_utc(event_time),
+                    "summary": _FLEET_EVENT_SUMMARIES[event_type],
+                },
+            )
+
+    return _build_dataset(config, records)
+
+
 def generate_dataset(config: GeneratorConfig) -> SyntheticDataset:
     """Build the complete deterministic source set for one configured walkthrough."""
+    if config.scenario == "fleet-v2":
+        return _generate_fleet_dataset(config)
     records: list[SourceRecord] = []
     clock = config.scenario_clock_utc
     window_start = clock - timedelta(minutes=35)
@@ -519,14 +716,4 @@ def generate_dataset(config: GeneratorConfig) -> SyntheticDataset:
     _add_documents(records, config)
     _add_evidence_links(records, config, incident_id)
 
-    ordered_records = tuple(
-        sorted(records, key=lambda row: (row.source_name, row.source_record_id, row.source_version))
-    )
-    batch_id = batch_id_for_config(config)
-    logical_sha256 = logical_sha256_for(config, batch_id, ordered_records)
-    return SyntheticDataset(
-        config=config,
-        batch_id=batch_id,
-        records=ordered_records,
-        logical_sha256=logical_sha256,
-    )
+    return _build_dataset(config, records)

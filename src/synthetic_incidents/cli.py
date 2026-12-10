@@ -58,7 +58,7 @@ def _diagnostic_timestamp(value: str) -> datetime:
 def _add_fixture_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--scenario",
-        choices=("walkthrough-a", "walkthrough-b", "walkthrough-c"),
+        choices=("walkthrough-a", "walkthrough-b", "walkthrough-c", "fleet-v2"),
         default="walkthrough-a",
     )
     parser.add_argument("--seed", type=int, default=42)

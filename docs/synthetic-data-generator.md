@@ -46,6 +46,12 @@ uv run python -m synthetic_incidents stage-fixture `
   --output-dir data/generated/staged/YOUR_BATCH_ID
 ```
 
+### Batch cấu trúc `fleet-v2`
+
+Scenario `fleet-v2` dùng cùng hai lệnh `generate` và `stage-fixture` ở trên, nhưng sinh một lát cắt cấu trúc rộng hơn thay vì một walkthrough: đúng 8 `service`, 12 cạnh `service_dependency`, 24 `incident`, 144 `incident_event` (6 cho mỗi incident theo thứ tự `DETECTED, OPENED, INVESTIGATION_STARTED, NOTE, MITIGATION_APPLIED, RECOVERY_OBSERVED`) và 72 hàng `deployment` trên 48 `deployment_id` phân biệt. Mỗi incident mở tại mốc cố định `T0+6h+15ph×i` với `T0 = 2030-04-15T00:00:00Z`, cửa sổ `[opened−30ph, opened+60ph)` và cutoff chính `opened+5ph`; incident được gán nhãn riêng có thêm cutoff thứ hai `opened+35ph`, tổng cộng 36 cặp `(incident_id, cutoff)` để publish ở Gold. Mỗi incident có một cặp rollout/rollback cùng `deployment_id` (version 1 `SUCCEEDED`, version 2 `ROLLED_BACK` cùng service/release) và một deployment `SUCCEEDED` không liên quan trên service khác; rollout bắt đầu ở `opened−10ph`, rollback ở `opened+10ph`, nên deployment nhìn thấy được đổi version giữa cutoff chính và cutoff thứ hai. Chi tiết danh tính deployment ở [hợp đồng dữ liệu v2](incident-data-contract-v2.md) mục 7, grain đầy đủ ở [ledger mục tiêu v2](synthetic-data-targets.md) mục 3.
+
+Batch này **chưa** chứa metric, log, alert, trace, liên kết chứng cứ hay tài liệu; các nguồn đó được bổ sung ở các bước dữ liệu tiếp theo trên đúng schema hiện có. Ba walkthrough v1 không đổi một byte nào: cùng seed và cấu hình mặc định cho cùng `batch_id`/`logical_sha256` như đã đo trong ledger mục 2. Nhãn nhóm chứng cứ (`sufficient`/`insufficient`/`noisy_resolvable`), việc gán cutoff thứ hai và điều kiện thiếu của từng incident là nhãn riêng của evaluator, nằm trong `data/private/fleet-v2-incident-labels.json` (thư mục bị ignore, tái sinh bằng `uv run python artifacts/sprint-5/s05-t04/write_private_labels.py`) và **không bao giờ** xuất hiện trong payload Bronze. Alias `edge`/`pay`/`checkout` cũng chỉ là từ vựng phía truy vấn, resolve sang canonical `service_id` bằng [hợp đồng v2](incident-data-contract-v2.md) mục 4; payload luôn mang canonical ID.
+
 ## Nạp Bronze có guard
 
 Lệnh cần Databricks CLI đã đăng nhập vào profile dự án và ID SQL Warehouse tường minh:
@@ -154,6 +160,7 @@ Input công khai thực tế và rubric riêng chỉ được lưu trong thư m�
 - `src/synthetic_incidents/config.py`: cấu hình đầu vào bất biến, validation và hash cấu hình.
 - `src/synthetic_incidents/catalog.py` và `scenarios.py`: service catalog dùng chung và các quan sát đặc trưng từng walkthrough.
 - `src/synthetic_incidents/generator.py`: tạo source rows, tài liệu và lineage link xác định.
+- `src/synthetic_incidents/fleet_scenario.py`: topology 8 service/12 cạnh, lưới thời gian 24 incident, nhóm/cutoff/nhãn riêng và kiểm tra từ vựng alias cho scenario `fleet-v2`.
 - `src/synthetic_incidents/bronze.py`: target cố định, guard ownership/schema và orchestration batch idempotent.
 - `src/synthetic_incidents/bronze_records.py`: kiểm row batch/source đã lưu và xung đột source key/version dùng chung cho SQL và notebook.
 - `src/synthetic_incidents/staged_fixture.py`: contract manifest/source file staged, verify hash/batch/logical hash và writer input local.

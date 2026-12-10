@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .serialization import canonical_json, format_utc
 
-ScenarioName = Literal["walkthrough-a", "walkthrough-b", "walkthrough-c"]
+ScenarioName = Literal["walkthrough-a", "walkthrough-b", "walkthrough-c", "fleet-v2"]
 CONTRACT_VERSION = "1.0.0"
 GENERATOR_VERSION = "1.0.0"
 DEFAULT_SCENARIO_CLOCK_UTC = datetime(2030, 4, 15, 14, 20, tzinfo=UTC)

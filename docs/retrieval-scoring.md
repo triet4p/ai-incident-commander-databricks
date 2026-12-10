@@ -139,6 +139,10 @@ uv run pytest tests/test_retrieval_scoring.py -q
 
 Fixture inline kiểm: expected span bị hai chunk overlap, miss, sai revision, case không có đáp án đúng/sai, `PARTIAL`/`ERROR` để mẫu số rỗng là `null`, allowlist export bỏ snippet/metadata/sentinel, scope lệch bị từ chối, mapping thiếu căn cứ/reference bị từ chối, span/hash đối chiếu snapshot đã xác minh, CLI không in nhãn và summary không chứa evidence.
 
+## Bộ case đóng băng fleet-v2 làm nguồn kỳ vọng đã kịp đăng ký
+
+Với corpus v2, bộ kỳ vọng phải tồn tại trước mọi lượt chạy: bộ 96 case đóng băng (schema, quota và freeze) được dựng từ batch đã sinh mà không xem kết quả baseline nào, rồi mới dùng làm căn cứ cho các lượt hiệu chuẩn sau. Chi tiết quota, chia dev/holdout theo incident/họ tài liệu, mẫu số hit@3 = 15, độ phủ 2/2 theo bẫy×phía và cách tái sinh cục bộ nằm ở [dữ liệu đánh giá cục bộ](evaluation-data.md#Bộ-case-đóng-băng-fleet-v2-96-case). Bộ đóng băng này không thay đổi hợp đồng chấm ở trên: scorer vẫn chỉ nhận export body-free và kỳ vọng riêng tư đã khớp khóa/span với snapshot đã pin trong freeze.
+
 ## Liên quan
 
 - [Hợp đồng chứng cứ truy hồi](retrieval-evidence-contract.md) — khóa, span, trạng thái và metric gốc.

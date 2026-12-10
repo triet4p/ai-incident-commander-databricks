@@ -41,3 +41,22 @@ git check-ignore data/private/s02-t09-evaluator-only.json
 ```
 
 Nếu một data file đã từng được track hoặc xuất hiện trong history dự kiến gửi đi, cần dựng candidate từ base không chứa data đó; xóa file khỏi snapshot cuối cùng là chưa đủ.
+
+## Bộ case đóng băng fleet-v2 (96 case)
+
+Bộ oracle cho corpus v2 gồm đúng 96 case, sinh hoàn toàn từ batch đã sinh và nhãn riêng trước mọi lượt baseline: track `structured` 32 / `retrieval` 40 / `mixed` 24; nhóm `sufficient`/`insufficient`/`noisy_resolvable` mỗi nhóm 32. Chia dev/holdout 48/48 theo incident (structured/mixed) và theo họ tài liệu (retrieval), không bao giờ theo revision gần trùng; mỗi phía có structured 6/5/5, retrieval 6/5/9, mixed 4/6/2 (thứ tự sufficient/insufficient/noisy), nên mẫu số hit@3 dev là đúng 15 case retrieval ANSWERABLE (6 sufficient + 9 noisy) và mẫu số empty-correct dev là 11. Quota bẫy chính khớp ledger mục tiêu: S1–S12 cộng 56 theo cột dev/holdout của ledger, U1–U10 mỗi bẫy 4 case tách đúng 2 dev / 2 holdout. Ba bẫy sentinel (U6), cross-reference (U9) và near-metric (U10) có instance ở họ tài liệu thứ hai trên phía đối diện, nên cả hai phía đều đo được từng bẫy; các case cùng bẫy phân biệt nhau bằng cutoff/distractor/chữ ký chấm điểm, và validator từ chối mọi cặp case trùng nội dung chấm điểm ngoài `case_id`.
+
+Schema và bộ dựng nằm trong code được track: `fleet_cases.py` (quota, schema, freeze), `fleet_case_validation.py` (kiểm khóa/chứng cứ/gap/rò rỉ/freeze), `fleet_case_context.py` + `fleet_case_documents.py` (khóa tài liệu/span theo họ), `fleet_case_build.py` (chọn case xác định + runner). Case thật chỉ nằm ở `data/private/fleet-v2-evaluation-cases.json`, freeze ở `data/private/fleet-v2-freeze.json`; cả hai đều bị ignore và không chứa câu trả lời trong `case_id` hay query. Freeze gồm `(batch_id, manifest_version=retrieval-corpus-v2, snapshot_sha256)`, chunk config `section/600/overlap 0` UTF-8, `k=3`, định nghĩa metric (hit@3 mẫu số 15, recall/full-set AND, empty-correct mẫu số 11, PARTIAL/ERROR không tính miss), filter pin theo `case.scope`, danh sách dev/holdout, `case_set_sha256` và `freeze_id`. `unit_id` không bị pin làm oracle; span bắt buộc không nằm trọn trong một chunk chuẩn thì tính miss ở bước chấm sau.
+
+Tái sinh và kiểm chứng cục bộ (không chạy baseline, không hiệu chuẩn, không mở holdout):
+
+```powershell
+uv run python -m synthetic_incidents.fleet_case_build `
+  --cases-out data/private/fleet-v2-evaluation-cases.json `
+  --freeze-out data/private/fleet-v2-freeze.json `
+  --report-json artifacts/sprint-5/s05-t11/case-report.json `
+  --report-md artifacts/sprint-5/s05-t11/case-report.md
+uv run pytest tests/test_fleet_cases.py -q
+```
+
+Runner sinh lại batch fleet-v2 xác định, dựng 96 case, chạy validator toàn bộ (quota, chia phía, độ phủ bẫy 2/2 cho mọi bẫy retrieval, phân giải khóa quan sát và span trên source bytes, lý do loại distractor, đúng một `missing_condition` cho case insufficient, danh tính freeze so với snapshot đã đo độc lập) rồi mới ghi file. Báo cáo ở `artifacts/` không chứa body, query hay khóa chứng cứ.

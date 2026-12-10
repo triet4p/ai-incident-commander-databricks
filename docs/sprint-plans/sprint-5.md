@@ -113,9 +113,8 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 
 ### M3 — Corpus phi cấu trúc
 
-- [~] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4).
-    - 50–80 `document_id`, 3–8 section, 1–3 revision, có heading/bảng/code block; tài liệu dài vượt ngân sách khai báo; hash/URI/version như S02, không đổi kind.
-- [ ] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6).
+- [x] **S05-T07 — Corpus v2 nhiều section.** Phụ thuộc: T02, T04. **Light + review** (A2, A4). Review PASS vòng 1; commit `251bfd8`; 64 tài liệu/108 file/528 section/888 chunk; batch 32.024 raw, Silver 32.000 valid + 24 quarantine; bằng chứng local `artifacts/sprint-5/s05-t07/`.
+- [~] **S05-T08 — Bẫy corpus và nội dung độc hại.** Phụ thuộc: T07. **Light + review** (A3, A6).
     - Distractor, revision cũ/mới, vai trò runbook/postmortem, cross-reference chưa available, bảng mất header, qualifier lân cận, sentinel trong corpus **và** log/tool result. Định vị sentinel ngoài workspace để kiểm projection.
 - [ ] **S05-T09 — Publish corpus và materialize chunk bằng notebook.** Phụ thuộc: T06–T08. **Light + review** (A2, A7).
     - Entrypoint S02 điều phối cả stage `publish-corpus`; chunk theo cấu trúc giữ heading/span, hash/`document_key` như S03; **không** làm over-fetch/ghép trong agent, chỉ đo chi phí lấy đủ bộ span.

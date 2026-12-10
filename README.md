@@ -234,6 +234,8 @@ Tham số, bảng bằng chứng tiến độ và hành vi lỗi đầy đủ �
 
 Các lệnh `ingest-bronze`, `normalize-silver`, `publish-gold`, `publish-corpus` và `query-gold` vẫn tồn tại để kiểm thử adapter hoặc đọc chẩn đoán qua SQL Warehouse; chúng **không phải** đường vận hành chính và không thay bằng chứng notebook runtime. Lệnh `run-pipeline` cũ đã được bỏ để không còn hai đường orchestration cạnh tranh.
 
+Trước khi stage fixture, chạy cổng validate cấu trúc local `validate-fixtures` để kiểm tra định danh, số lượng, tham chiếu, khoảng thời gian, đơn vị, ngân sách chunk và rò rỉ nhãn trên plan đã sinh mà không cần workspace; lệnh ghi báo cáo không chứa body/ground truth với một verdict PASS/FAIL duy nhất. Cách chạy và danh sách kiểm tra ở [hướng dẫn notebook](docs/notebook-pipeline.md#11-validate-cấu-trúc-local-cho-fixture-v1-và-fleet-v2).
+
 
 ## Ghi chú phạm vi
 

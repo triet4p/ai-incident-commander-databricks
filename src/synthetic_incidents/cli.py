@@ -26,6 +26,7 @@ from .evaluator_cases import (
     load_evaluator_set,
     validate_evaluation_cases,
 )
+from .fixture_validation import validate_all_fixtures
 from .generator import generate_dataset
 from .gold import GoldDiagnosticReader, GoldError, GoldPublisher
 from .retrieval_expected import load_expected_set, validate_evaluator_mapping
@@ -209,6 +210,18 @@ def _parser() -> argparse.ArgumentParser:
         help="optional SQL warehouse ID for read-only Gold reconciliation",
     )
 
+    validate_fixtures = commands.add_parser(
+        "validate-fixtures",
+        help="validate generated v1 and fleet-v2 fixtures locally and write a body-free report",
+    )
+    _add_fixture_arguments(validate_fixtures)
+    validate_fixtures.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="directory for validation.json and validation.md (no body text or labels)",
+    )
+
     score_retrieval_parser = commands.add_parser(
         "score-retrieval",
         help="score local body-free retrieval exports against private expected evidence",
@@ -295,6 +308,49 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(str(error))
         print(report.render())
         return 0
+
+    if arguments.command == "validate-fixtures":
+        base = _config(arguments, parser)
+        fleet_dataset = generate_dataset(
+            GeneratorConfig(
+                scenario="fleet-v2",
+                seed=base.seed,
+                scenario_clock_utc=base.scenario_clock_utc,
+                traffic_scale=base.traffic_scale,
+            )
+        )
+        v1_datasets = tuple(
+            generate_dataset(
+                GeneratorConfig(
+                    scenario=scenario,
+                    seed=base.seed,
+                    scenario_clock_utc=base.scenario_clock_utc,
+                    traffic_scale=base.traffic_scale,
+                )
+            )
+            for scenario in ("walkthrough-a", "walkthrough-b", "walkthrough-c")
+        )
+        report = validate_all_fixtures(
+            fleet_dataset=fleet_dataset, v1_datasets=v1_datasets
+        )
+        try:
+            arguments.output_dir.mkdir(parents=True, exist_ok=True)
+            (arguments.output_dir / "validation.json").write_text(
+                json.dumps(report.as_dict(), indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            (arguments.output_dir / "validation.md").write_text(
+                report.to_markdown(), encoding="utf-8"
+            )
+        except OSError as error:
+            parser.error(str(error))
+        print(
+            f"Fixture validation {report.verdict}: "
+            f"{len(report.checks)} checks, failures={list(report.failure_codes)}"
+        )
+        print(arguments.output_dir / "validation.json")
+        print(arguments.output_dir / "validation.md")
+        return 0 if report.passed else 1
 
     if arguments.command == "score-retrieval":
         try:

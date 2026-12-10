@@ -154,7 +154,14 @@ Sẽ cần version hóa reader nếu làm — và sprint này không làm (đi�
 | `EXC-ALIAS-01` | Alias là từ vựng truy vấn ngoài bề mặt đọc, resolve tại chỗ bằng `service_alias` theo environment → hiệu lực → khả dụng → canonical; không bảng/cột mới | Alias không truy vấn bằng SQL được và đổi khoảng alias đòi đổi mã + freeze mới; reader và fingerprint không đổi |
 | `EXC-PARTIAL-01` | Không cột coverage; suy ra từ cha có trong Silver nhưng chưa visible tại cutoff; orphan vẫn quarantine | Trạng thái coverage chỉ có qua phép suy diễn tại chỗ, không đọc trực tiếp từ một cột; schema không đổi |
 
-## 11. Liên quan
+## 11. Lượt giao replay và sửa nguồn của batch fleet (ngoài batch chính)
+
+Batch chính giữ nguyên ledger: `dataset.records` duy nhất theo `(source_name, source_record_id, source_version)`, nên replay và sửa nguồn không nằm trong batch chính mà là hai lượt giao riêng, đếm tường minh, để các bước ingest/chứng thực sau dùng lại ở lần giao thứ hai:
+
+- Replay (`fleet_replay_deliveries`): đúng 348 bản ghi là bản sao nguyên vẹn của các hàng chính — 300 metric sample đầu tiên theo thứ tự khóa canonical `(service_id, metric_name, event_time_utc)` và 2 log đầu của mỗi incident (48) — cùng khóa/version/`payload_sha256`. Lần giao thứ hai nhận diện bằng khóa/version/hash: cùng khóa cùng hash là không tạo row Silver mới; cùng khóa khác hash là `SOURCE_VERSION_CONFLICT`. Tổng lượt giao Bronze của ledger là 32.024 hàng phân biệt + 348 replay = 32.372 khi cả corpus đã có.
+- Sửa nguồn (`fleet_correction_deliveries`): đúng 24 bản ghi, mỗi incident một bản, phát hành lại một mẫu `latency_ms` của service bị ảnh hưởng tại `source_version` 2 với giá trị đã sửa và `source_available_at_utc = C1 + 30ph` thật. Bản sửa nằm ngoài batch chính nên lát cắt telemetry hiện tại có 31.892 hàng Silver hợp lệ + 24 quarantine (thiếu 108 hàng tài liệu của bước corpus) thay vì 32.000; khi một kế hoạch Silver cũng nạp lượt giao này, cả hai version cùng tồn tại và Gold chọn version cao nhất đã available tại cutoff. Không bản sửa nào làm thay tổng của batch chính.
+
+## 12. Liên quan
 
 - [Hợp đồng dữ liệu sự cố giả lập](synthetic-incident-data-contract.md) — hợp đồng nền mà tài liệu này bổ sung.
 - [Mục tiêu dữ liệu v2 và kiểm kê fixture v1](synthetic-data-targets.md) — ledger grain, alias, deployment và ba ngoại lệ đầu vào.

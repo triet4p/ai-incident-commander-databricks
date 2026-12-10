@@ -11,7 +11,7 @@ from hashlib import sha256
 from typing import Protocol
 
 from .config import CONTRACT_VERSION, GENERATOR_VERSION
-from .models import SyntheticDataset
+from .models import SourceRecord, SyntheticDataset
 from .serialization import format_utc
 
 PROJECT_CATALOG = "ai_incident_commander"
@@ -289,15 +289,7 @@ def sql_select_relation(
 def _sql_timestamp(value: datetime) -> str:
     return "TIMESTAMP '" + format_utc(value) + "'"
 
-
-def build_bronze_plan(
-    dataset: SyntheticDataset,
-    target: BronzeTarget = DEFAULT_BRONZE_TARGET,
-) -> BronzePlan:
-    """Build fixed-target, batch-scoped MERGEs without changing raw payloads."""
-    target.validate()
-    validate_dataset(dataset)
-
+def _manifest_merge_statement(dataset: SyntheticDataset, target: BronzeTarget) -> str:
     counts = Counter(record.source_name for record in dataset.records)
     batch_rows: list[tuple[str, ...]] = []
     for source_name, count in sorted(counts.items()):
@@ -326,7 +318,7 @@ def build_bronze_plan(
             "received_count",
         ),
     )
-    manifest_sql = (
+    return (
         f"MERGE INTO {target.table_fqn(target.ingest_batch_table)} AS target\n"
         f"USING {manifest_relation} AS incoming\n"
         "ON target.batch_id = incoming.batch_id AND target.source_name = incoming.source_name\n"
@@ -338,18 +330,23 @@ def build_bronze_plan(
         "incoming.config_sha256, CURRENT_TIMESTAMP(), NULL, incoming.received_count, 0, 'STARTED')"
     )
 
-    source_rows: list[tuple[str, ...]] = []
-    for record in dataset.records:
-        source_rows.append(
-            (
-                _sql_string(dataset.batch_id),
-                _sql_string(record.source_name),
-                _sql_string(record.source_record_id),
-                str(record.source_version),
-                _sql_string(record.payload_json),
-                _sql_string(record.payload_sha256),
-            )
-        )
+
+def _bronze_source_row(
+    dataset: SyntheticDataset, record: SourceRecord
+) -> tuple[str, ...]:
+    return (
+        _sql_string(dataset.batch_id),
+        _sql_string(record.source_name),
+        _sql_string(record.source_record_id),
+        str(record.source_version),
+        _sql_string(record.payload_json),
+        _sql_string(record.payload_sha256),
+    )
+
+
+def _source_merge_statement(
+    target: BronzeTarget, source_rows: Sequence[tuple[str, ...]]
+) -> str:
     source_relation = sql_select_relation(
         source_rows,
         (
@@ -361,7 +358,7 @@ def build_bronze_plan(
             "payload_sha256",
         ),
     )
-    source_sql = (
+    return (
         f"MERGE INTO {target.table_fqn(target.source_record_table)} AS target\n"
         f"USING {source_relation} AS incoming\n"
         "ON target.batch_id = incoming.batch_id AND target.source_name = incoming.source_name "
@@ -372,6 +369,19 @@ def build_bronze_plan(
         "VALUES (incoming.batch_id, incoming.source_name, incoming.source_record_id, "
         "incoming.source_version, incoming.payload_json, incoming.payload_sha256, CURRENT_TIMESTAMP())"
     )
+
+
+def build_bronze_plan(
+    dataset: SyntheticDataset,
+    target: BronzeTarget = DEFAULT_BRONZE_TARGET,
+) -> BronzePlan:
+    """Build fixed-target, batch-scoped MERGEs without changing raw payloads."""
+    target.validate()
+    validate_dataset(dataset)
+
+    manifest_sql = _manifest_merge_statement(dataset, target)
+    source_rows = [_bronze_source_row(dataset, record) for record in dataset.records]
+    source_sql = _source_merge_statement(target, source_rows)
 
     for statement in (manifest_sql, source_sql):
         if len(statement.encode("utf-8")) > MAX_STATEMENT_BYTES:
@@ -385,14 +395,39 @@ def render_bronze_sql(
     dataset: SyntheticDataset,
     target: BronzeTarget = DEFAULT_BRONZE_TARGET,
 ) -> str:
-    """Render an inspectable, data-only SQL preview for the guarded Bronze runner."""
-    plan = build_bronze_plan(dataset, target)
+    """Render an inspectable, data-only SQL preview for the guarded Bronze runner.
+
+    The preview splits source rows into MERGE statements that each stay
+    below the Statement API limit, so a large batch (for example the full
+    fleet batch) still renders locally. The execution plan built by
+    ``build_bronze_plan`` keeps its single-statement limit unchanged.
+    """
+    target.validate()
+    validate_dataset(dataset)
+    manifest_sql = _manifest_merge_statement(dataset, target)
+    budget = MAX_STATEMENT_BYTES - 4096
+    chunks: list[list[tuple[str, ...]]] = [[]]
+    chunk_bytes = 0
+    for record in dataset.records:
+        row = _bronze_source_row(dataset, record)
+        row_bytes = sum(len(cell) for cell in row) + 64
+        if chunks[-1] and chunk_bytes + row_bytes > budget:
+            chunks.append([])
+            chunk_bytes = 0
+        chunks[-1].append(row)
+        chunk_bytes += row_bytes
+    statements = [_source_merge_statement(target, chunk) for chunk in chunks]
+    for statement in [manifest_sql, *statements]:
+        if len(statement.encode("utf-8")) > MAX_STATEMENT_BYTES:
+            raise ValueError(
+                "Generated Bronze SQL exceeds the Statement API limit; no workspace write was attempted"
+            )
     return (
         "-- Generated SQL preview; use the guarded ingest-bronze command for workspace writes.\n"
         "-- Targets are fixed to the project Bronze tables.\n\n"
-        + plan.manifest_merge_sql
+        + manifest_sql
         + ";\n\n"
-        + plan.source_merge_sql
+        + ";\n\n".join(statements)
         + ";\n"
     )
 

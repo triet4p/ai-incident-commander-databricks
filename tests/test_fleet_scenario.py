@@ -177,7 +177,7 @@ def test_fleet_topology_is_exactly_eight_services_and_twelve_edges() -> None:
     assert len(dependencies) == 12
 
 
-def test_fleet_dataset_contains_only_structural_source_kinds() -> None:
+def test_fleet_dataset_contains_structural_telemetry_and_links_without_documents() -> None:
     dataset = _dataset()
     assert {record.source_name for record in dataset.records} == {
         "service",
@@ -185,8 +185,13 @@ def test_fleet_dataset_contains_only_structural_source_kinds() -> None:
         "incident",
         "incident_event",
         "deployment",
+        "metric_sample",
+        "log_event",
+        "alert_event",
+        "trace_span",
+        "incident_evidence_link",
     }
-    assert len(dataset.records) == 8 + 12 + 24 + 144 + 72
+    assert len(dataset.records) == 31_916
 
 
 def test_fleet_incidents_open_on_the_fixed_grid_with_primary_cutoff() -> None:
@@ -325,7 +330,7 @@ def test_v1_default_identities_and_counts_are_unchanged() -> None:
         assert len(dataset.records) == total
 
 
-def test_fleet_silver_plan_is_complete_with_no_quarantine() -> None:
+def test_fleet_silver_plan_counts_full_batch_with_only_orphan_quarantine() -> None:
     dataset = _dataset()
     counts = Counter(record.source_name for record in dataset.records)
     source_rows = tuple(
@@ -347,22 +352,29 @@ def test_fleet_silver_plan_is_complete_with_no_quarantine() -> None:
     )
 
     plan = build_silver_plan(dataset.batch_id, source_rows)
-    assert plan.status == "SILVER_COMPLETE"
-    assert plan.quarantine_rows == ()
+    # The 24 orphan spans are quarantined by design, so the plan status is
+    # PARTIAL (quarantined selected keys) while every other row is valid.
+    assert plan.status == "PARTIAL"
     assert Counter(row.table_name for row in plan.normalized_rows) == {
         "service": 8,
         "service_dependency": 12,
         "incident": 24,
         "incident_event": 144,
         "deployment": 72,
+        "metric_sample": 29_592,
+        "log_event": 864,
+        "alert_event": 264,
+        "trace_span": 240,
+        "incident_evidence_link": 672,
     }
+    assert Counter(q.source_name for q in plan.quarantine_rows) == {"trace_span": 24}
+    assert {q.rule_code for q in plan.quarantine_rows} == {"MISSING_FOREIGN_REFERENCE"}
     deployment_versions = Counter(
         row.values["source_version"]
         for row in plan.normalized_rows
         if row.table_name == "deployment"
     )
     assert deployment_versions == {1: 48, 2: 24}
-
 
 def test_alias_vocabulary_resolves_to_fleet_services_and_stays_out_of_payloads() -> None:
     validate_fleet_topology()
@@ -497,18 +509,27 @@ def test_cli_generate_and_stage_fleet_round_trip(tmp_path: Path) -> None:
     )
     manifest = json.loads((generated_dir / "fixture_manifest.json").read_text(encoding="utf-8"))
     assert manifest["scenario"] == "fleet-v2"
-    assert manifest["record_count"] == 260
+    assert manifest["record_count"] == 31_916
     assert manifest["source_counts"] == {
+        "alert_event": 264,
         "deployment": 72,
         "incident": 24,
         "incident_event": 144,
+        "incident_evidence_link": 672,
+        "log_event": 864,
+        "metric_sample": 29_592,
         "service": 8,
         "service_dependency": 12,
+        "trace_span": 264,
     }
 
     dataset = _dataset()
     staged_dir = tmp_path / dataset.batch_id
     assert write_staged_fixture(dataset, staged_dir) is not None
+    staged_manifest = json.loads((staged_dir / "manifest.json").read_text(encoding="utf-8"))
+    metric_files = [f for f in staged_manifest["files"] if f["source_name"] == "metric_sample"]
+    assert len(metric_files) > 1
+    assert all(f["size_bytes"] <= 1024 * 1024 for f in staged_manifest["files"])
     read_back = read_staged_fixture(_LocalFiles(), str(staged_dir), dataset.batch_id)
     assert read_back.records == dataset.records
     assert read_back.batch_id == dataset.batch_id

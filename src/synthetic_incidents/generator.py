@@ -32,7 +32,8 @@ from .fleet_scenario import (
     fleet_unrelated_service_id,
     validate_fleet_topology,
 )
-from .models import SourceRecord, SyntheticDataset
+from .fleet_telemetry import add_fleet_telemetry
+from .models import SourceRecord, SyntheticDataset, make_source_record, synthetic_record_id
 from .scenarios import MetricMode, SCENARIO_PLANS, TracePlan
 from .serialization import canonical_json, format_utc
 
@@ -45,17 +46,13 @@ def _synthetic_id(
     seed_sensitive: bool = True,
     config_sensitive: bool = True,
 ) -> str:
-    identity: dict[str, object] = {
-        "generator_version": GENERATOR_VERSION,
-        "namespace": namespace,
-        "logical_key": logical_key,
-    }
-    if seed_sensitive:
-        identity["seed"] = config.seed
-    if config_sensitive:
-        identity["config_sha256"] = config.config_sha256
-    digest = sha256(canonical_json(identity).encode("utf-8")).hexdigest()[:24]
-    return f"{namespace}-{digest}"
+    return synthetic_record_id(
+        config,
+        namespace,
+        logical_key,
+        seed_sensitive=seed_sensitive,
+        config_sensitive=config_sensitive,
+    )
 
 
 def _add_record(
@@ -67,16 +64,12 @@ def _add_record(
     *,
     source_version: int = 1,
 ) -> SourceRecord:
-    raw_payload = dict(payload)
-    raw_payload["source_available_at_utc"] = format_utc(available_at)
-    payload_json = canonical_json(raw_payload)
-    record = SourceRecord(
-        source_name=source_name,
-        source_record_id=source_record_id,
+    record = make_source_record(
+        source_name,
+        source_record_id,
+        available_at,
+        payload,
         source_version=source_version,
-        source_available_at_utc=available_at,
-        payload_json=payload_json,
-        payload_sha256=sha256(payload_json.encode("utf-8")).hexdigest(),
     )
     records.append(record)
     return record
@@ -396,14 +389,15 @@ def _build_dataset(config: GeneratorConfig, records: list[SourceRecord]) -> Synt
 
 
 def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
-    """Build the structural fleet slice: topology, incidents, events, deployments.
+    """Build the fleet batch: structure, telemetry, and evidence links.
 
-    No telemetry, documents, or evidence links are emitted here. Group and
-    missing-condition labels stay out of payloads; the private label
-    document derives them from opening order (see ``fleet_scenario``).
+    Documents are not part of this batch slice. Group and missing-condition
+    labels stay out of payloads; the private label document derives them
+    from opening order (see ``fleet_scenario``).
     """
     validate_fleet_topology()
     records: list[SourceRecord] = []
+    incident_ids: list[str] = []
 
     for service_id, service_name in FLEET_SERVICES:
         source_id = _synthetic_id(config, "service-record", service_id)
@@ -460,6 +454,7 @@ def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
                 "status": "INVESTIGATING",
             },
         )
+        incident_ids.append(incident_id)
 
         paired_key, unrelated_key = fleet_deployment_logical_keys(index)
         paired_deployment_id = _synthetic_id(config, "deployment", paired_key)
@@ -540,6 +535,7 @@ def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
                     "summary": _FLEET_EVENT_SUMMARIES[event_type],
                 },
             )
+    add_fleet_telemetry(records, config, incident_ids)
 
     return _build_dataset(config, records)
 

@@ -287,6 +287,7 @@ def fleet_private_labels(
     batch_id: str,
     incident_ids: Sequence[str],
     deployment_ids: Sequence[tuple[str, str]],
+    evidence_labels: Sequence[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Build the private label document for one generated fleet batch.
 
@@ -299,6 +300,8 @@ def fleet_private_labels(
         raise ValueError(f"expected {FLEET_INCIDENT_COUNT} incident IDs")
     if len(deployment_ids) != FLEET_INCIDENT_COUNT:
         raise ValueError(f"expected {FLEET_INCIDENT_COUNT} deployment ID pairs")
+    if evidence_labels is not None and len(evidence_labels) != FLEET_INCIDENT_COUNT:
+        raise ValueError(f"expected {FLEET_INCIDENT_COUNT} evidence label entries")
 
     incidents: list[dict[str, object]] = []
     group_counts: Counter[str] = Counter()
@@ -311,40 +314,53 @@ def fleet_private_labels(
         if timing.secondary_cutoff_utc is not None:
             cutoffs.append(timing.secondary_cutoff_utc)
         paired_deployment_id, unrelated_deployment_id = deployment_ids[index]
-        incidents.append(
-            {
-                "incident_index": index,
-                "incident_id": incident_id,
-                "incident_group": group,
-                "affected_service_id": fleet_affected_service_id(index),
-                "unrelated_service_id": fleet_unrelated_service_id(index),
-                "opened_at_utc": format_utc(timing.opened_at_utc),
-                "window_start_utc": format_utc(timing.window_start_utc),
-                "window_end_utc": format_utc(timing.window_end_utc),
-                "diagnostic_cutoffs_utc": [format_utc(cutoff) for cutoff in cutoffs],
-                "has_second_cutoff": timing.secondary_cutoff_utc is not None,
-                "paired_deployment_id": paired_deployment_id,
-                "paired_release_version": fleet_paired_release_version(index),
-                "unrelated_deployment_id": unrelated_deployment_id,
-                "unrelated_release_version": fleet_unrelated_release_version(index),
-                "gap": (
-                    {
-                        "missing_condition": missing_condition,
-                        "assertion_plan": MISSING_CONDITION_ASSERTION_PLAN[missing_condition],
-                    }
-                    if missing_condition is not None
-                    else None
-                ),
-            }
-        )
+        entry: dict[str, object] = {
+            "incident_index": index,
+            "incident_id": incident_id,
+            "incident_group": group,
+            "affected_service_id": fleet_affected_service_id(index),
+            "unrelated_service_id": fleet_unrelated_service_id(index),
+            "opened_at_utc": format_utc(timing.opened_at_utc),
+            "window_start_utc": format_utc(timing.window_start_utc),
+            "window_end_utc": format_utc(timing.window_end_utc),
+            "diagnostic_cutoffs_utc": [format_utc(cutoff) for cutoff in cutoffs],
+            "has_second_cutoff": timing.secondary_cutoff_utc is not None,
+            "paired_deployment_id": paired_deployment_id,
+            "paired_release_version": fleet_paired_release_version(index),
+            "unrelated_deployment_id": unrelated_deployment_id,
+            "unrelated_release_version": fleet_unrelated_release_version(index),
+            "gap": (
+                {
+                    "missing_condition": missing_condition,
+                    "assertion_plan": MISSING_CONDITION_ASSERTION_PLAN[missing_condition],
+                }
+                if missing_condition is not None
+                else None
+            ),
+            "expected_evidence_keys": [],
+            "required_evidence_keys": [],
+            "distractor_evidence_keys": [],
+            "trap_evidence_keys": {},
+        }
+        if evidence_labels is not None:
+            evidence = evidence_labels[index]
+            entry["expected_evidence_keys"] = evidence["expected_evidence_keys"]
+            entry["required_evidence_keys"] = evidence["required_evidence_keys"]
+            entry["distractor_evidence_keys"] = evidence["distractor_evidence_keys"]
+            entry["trap_evidence_keys"] = evidence["trap_evidence_keys"]
+            gap_detail = evidence["gap_detail"]
+            if gap_detail is not None and isinstance(entry["gap"], dict):
+                entry["gap"] = {**entry["gap"], **gap_detail}  # type: ignore[arg-type]
+        incidents.append(entry)
 
     return {
         "batch_id": batch_id,
         "scenario": "fleet-v2",
         "labels_scope": (
-            "Private evaluator labels for the structural fleet batch. Group, "
-            "cutoff assignment, and missing conditions derive from incident "
-            "opening order only and never appear in Bronze payloads."
+            "Private evaluator labels for the fleet batch. Group, cutoff "
+            "assignment, and missing conditions derive from incident opening "
+            "order only and never appear in Bronze payloads. Evidence keys "
+            "are derived from the generated records when supplied."
         ),
         "counts": {
             "sufficient": group_counts["sufficient"],

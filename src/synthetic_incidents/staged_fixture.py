@@ -22,8 +22,10 @@ reconstructs the same immutable ``SyntheticDataset`` the generator produced, so
 the notebook can reuse the Bronze table/ownership guards unchanged.
 
 ``dbutils.fs.head`` is the only full-file read available to the serverless
-notebook path, so each staged file must stay below ``MAX_STAGED_FILE_BYTES``;
-the small synthetic fixtures used by this project are far below that limit.
+notebook path, so each staged file must stay below ``MAX_STAGED_FILE_BYTES``.
+A source whose serialized lines exceed that bound is written as ordered
+``<source>-NNNN.jsonl`` shards instead of one file; the reader accepts
+either the single legacy file or a contiguous shard set per source.
 """
 
 from __future__ import annotations
@@ -257,22 +259,38 @@ def write_staged_fixture(dataset: SyntheticDataset, directory: Path) -> Path:
                 key=lambda row: (row.source_record_id, row.source_version),
             )
         ]
-        content = ("\n".join(lines) + "\n").encode("utf-8")
-        if len(content) > MAX_STAGED_FILE_BYTES:
-            raise StagedFixtureError(
-                f"{source_name} exceeds the staged file limit; reduce the fixture or extend the reader"
+        # One file per source by default; a source larger than the staged
+        # file limit is sharded into ``-NNNN`` files in record order. The
+        # reader validates either shape and both keep every file bounded.
+        shards: list[list[str]] = [[]]
+        shard_bytes = 0
+        for line in lines:
+            line_bytes = len(line.encode("utf-8")) + 1
+            if shards[-1] and shard_bytes + line_bytes > MAX_STAGED_FILE_BYTES:
+                shards.append([])
+                shard_bytes = 0
+            shards[-1].append(line)
+            shard_bytes += line_bytes
+        for shard_index, shard_lines in enumerate(shards, start=1):
+            content = ("\n".join(shard_lines) + "\n").encode("utf-8")
+            if len(content) > MAX_STAGED_FILE_BYTES:
+                raise StagedFixtureError(
+                    f"{source_name} exceeds the staged file limit; reduce the fixture or extend the reader"
+                )
+            if len(shards) == 1:
+                file_name = f"{SOURCES_DIRECTORY}/{source_name}.jsonl"
+            else:
+                file_name = f"{SOURCES_DIRECTORY}/{source_name}-{shard_index:04d}.jsonl"
+            (directory / file_name).write_bytes(content)
+            file_entries.append(
+                {
+                    "name": file_name,
+                    "record_count": len(shard_lines),
+                    "sha256": sha256(content).hexdigest(),
+                    "size_bytes": len(content),
+                    "source_name": source_name,
+                }
             )
-        file_name = f"{SOURCES_DIRECTORY}/{source_name}.jsonl"
-        (directory / file_name).write_bytes(content)
-        file_entries.append(
-            {
-                "name": file_name,
-                "record_count": len(by_source[source_name]),
-                "sha256": sha256(content).hexdigest(),
-                "size_bytes": len(content),
-                "source_name": source_name,
-            }
-        )
 
     manifest = {
         "batch_id": dataset.batch_id,
@@ -359,14 +377,21 @@ def _read_manifest(
     source_counts = _source_counts(mapping, "source_counts")
     manifest_files = _staged_files(mapping, "files")
     file_sources = [entry.source_name for entry in manifest_files]
-    if len(file_sources) != len(set(file_sources)):
-        raise StagedFixtureError("manifest lists more than one file for a source")
     if set(file_sources) != set(source_counts):
         raise StagedFixtureError("manifest files and source_counts describe different sources")
+    files_by_source: dict[str, list[StagedFixtureFile]] = {}
     for entry in manifest_files:
-        if entry.name != f"{SOURCES_DIRECTORY}/{entry.source_name}.jsonl":
+        files_by_source.setdefault(entry.source_name, []).append(entry)
+    for source_name, entries in files_by_source.items():
+        names = sorted(entry.name for entry in entries)
+        legacy_name = f"{SOURCES_DIRECTORY}/{source_name}.jsonl"
+        shard_names = [
+            f"{SOURCES_DIRECTORY}/{source_name}-{shard:04d}.jsonl"
+            for shard in range(1, len(entries) + 1)
+        ]
+        if names != [legacy_name] and names != shard_names:
             raise StagedFixtureError("manifest source file name does not match its source")
-        if entry.record_count != source_counts[entry.source_name]:
+        if sum(entry.record_count for entry in entries) != source_counts[source_name]:
             raise StagedFixtureError("manifest file count does not match source_counts")
     if sum(entry.record_count for entry in manifest_files) != _integer(
         mapping, "record_count", "manifest"

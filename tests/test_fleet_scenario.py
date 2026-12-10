@@ -177,7 +177,7 @@ def test_fleet_topology_is_exactly_eight_services_and_twelve_edges() -> None:
     assert len(dependencies) == 12
 
 
-def test_fleet_dataset_contains_structural_telemetry_and_links_without_documents() -> None:
+def test_fleet_dataset_contains_structure_telemetry_corpus_and_links() -> None:
     dataset = _dataset()
     assert {record.source_name for record in dataset.records} == {
         "service",
@@ -190,8 +190,9 @@ def test_fleet_dataset_contains_structural_telemetry_and_links_without_documents
         "alert_event",
         "trace_span",
         "incident_evidence_link",
+        "document_version",
     }
-    assert len(dataset.records) == 31_916
+    assert len(dataset.records) == 32_024
 
 
 def test_fleet_incidents_open_on_the_fixed_grid_with_primary_cutoff() -> None:
@@ -366,7 +367,9 @@ def test_fleet_silver_plan_counts_full_batch_with_only_orphan_quarantine() -> No
         "alert_event": 264,
         "trace_span": 240,
         "incident_evidence_link": 672,
+        "document_version": 108,
     }
+    assert len(plan.normalized_rows) == 32_000
     assert Counter(q.source_name for q in plan.quarantine_rows) == {"trace_span": 24}
     assert {q.rule_code for q in plan.quarantine_rows} == {"MISSING_FOREIGN_REFERENCE"}
     deployment_versions = Counter(
@@ -509,10 +512,11 @@ def test_cli_generate_and_stage_fleet_round_trip(tmp_path: Path) -> None:
     )
     manifest = json.loads((generated_dir / "fixture_manifest.json").read_text(encoding="utf-8"))
     assert manifest["scenario"] == "fleet-v2"
-    assert manifest["record_count"] == 31_916
+    assert manifest["record_count"] == 32_024
     assert manifest["source_counts"] == {
         "alert_event": 264,
         "deployment": 72,
+        "document_version": 108,
         "incident": 24,
         "incident_event": 144,
         "incident_evidence_link": 672,

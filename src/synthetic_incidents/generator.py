@@ -13,6 +13,7 @@ from .catalog import (
     SERVICE_CATALOG,
 )
 from .config import CONTRACT_VERSION, GENERATOR_VERSION, GeneratorConfig
+from .fleet_corpus import add_fleet_documents
 from .fleet_scenario import (
     DEPLOYMENT_DURATION,
     FLEET_DEPENDENCIES,
@@ -389,11 +390,10 @@ def _build_dataset(config: GeneratorConfig, records: list[SourceRecord]) -> Synt
 
 
 def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
-    """Build the fleet batch: structure, telemetry, and evidence links.
+    """Build the fleet batch: structure, telemetry, corpus, and evidence links.
 
-    Documents are not part of this batch slice. Group and missing-condition
-    labels stay out of payloads; the private label document derives them
-    from opening order (see ``fleet_scenario``).
+    Group and missing-condition labels stay out of payloads; the private
+    label document derives them from opening order (see ``fleet_scenario``).
     """
     validate_fleet_topology()
     records: list[SourceRecord] = []
@@ -536,6 +536,7 @@ def _generate_fleet_dataset(config: GeneratorConfig) -> SyntheticDataset:
                 },
             )
     add_fleet_telemetry(records, config, incident_ids)
+    add_fleet_documents(records, config)
 
     return _build_dataset(config, records)
 

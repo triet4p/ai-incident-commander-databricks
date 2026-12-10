@@ -6,11 +6,11 @@
 # MAGIC verified staged fixture for `batch_id`, then runs the guarded stages in
 # MAGIC fixed order and reads durable state back after every step:
 # MAGIC
-# MAGIC 1. Bronze ingest of the primary batch (31,916 distinct records).
+# MAGIC 1. Bronze ingest of the primary batch (32,024 distinct records).
 # MAGIC 2. Replay verification: the 348 second deliveries must already exist
 # MAGIC    with the same key/version/hash; nothing is inserted.
 # MAGIC 3. Silver normalization, accepted only as the designed `PARTIAL`:
-# MAGIC    31,892 valid rows and exactly 24 `MISSING_FOREIGN_REFERENCE`
+# MAGIC    32,000 valid rows and exactly 24 `MISSING_FOREIGN_REFERENCE`
 # MAGIC    orphan `trace_span` quarantines.
 # MAGIC 4. Correction delivery as a separate Bronze batch (24 version-2
 # MAGIC    `latency_ms` records available at primary cutoff + 30 minutes),
@@ -24,8 +24,9 @@
 # MAGIC Progress is derived from durable tables, never from a child notebook's
 # MAGIC exit value, so rerunning the same widgets resumes where a failed run
 # MAGIC stopped. The `manifest_version` widget only carries the
-# MAGIC `retrieval-corpus-v2` selector into the ledger for the later corpus
-# MAGIC task; this notebook publishes no corpus and creates no index. Sync the
+# MAGIC `retrieval-corpus-v2` selector into the ledger for the corpus
+# MAGIC publication step that follows outside this notebook; this notebook
+# MAGIC publishes no corpus manifest and creates no index. Sync the
 # MAGIC repository (including `requirements.txt`) and stage the fixture to the
 # MAGIC approved Volume prefix first; see the fleet section of
 # MAGIC `docs/notebook-pipeline.md`. Evaluator/label data is never read here.

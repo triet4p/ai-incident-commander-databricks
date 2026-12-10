@@ -12,6 +12,12 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from .fleet_corpus import (
+    AVAILABLE_NOT_EFFECTIVE,
+    EFFECTIVE_NOT_AVAILABLE,
+    fleet_document_leg,
+    fleet_document_pair,
+)
 from .fleet_scenario import (
     FLEET_INCIDENT_COUNT,
     fleet_affected_service_id,
@@ -43,6 +49,22 @@ def _key(record: SourceRecord, basis: str | None = None) -> dict[str, object]:
     return entry
 
 
+def _document_key(record: SourceRecord) -> dict[str, object]:
+    """Return the exact revision key of one document record for private labels."""
+    payload = record.payload
+    return {
+        **_key(record),
+        "document_id": payload["document_id"],
+        "document_version": payload["document_version"],
+        "document_kind": payload["document_kind"],
+        "service_id": payload["service_id"],
+        "topic": payload["topic"],
+        "valid_from_utc": payload["valid_from_utc"],
+        "valid_to_utc": payload["valid_to_utc"],
+        "published_at_utc": payload["published_at_utc"],
+        "source_available_at_utc": format_utc(record.source_available_at_utc),
+    }
+
 def fleet_incident_evidence_labels(dataset: SyntheticDataset) -> list[dict[str, object]]:
     """Derive per-incident expected/distractor evidence and gap assertions.
 
@@ -69,6 +91,11 @@ def fleet_incident_evidence_labels(dataset: SyntheticDataset) -> list[dict[str, 
     )
     if len(incidents) != FLEET_INCIDENT_COUNT:
         raise ValueError(f"expected {FLEET_INCIDENT_COUNT} fleet incidents")
+    first_sufficient_indices = [
+        index
+        for index in range(FLEET_INCIDENT_COUNT)
+        if fleet_incident_group(index) == "sufficient"
+    ][:2]
     labels: list[dict[str, object]] = []
     for index, (incident, _incident_payload) in enumerate(incidents):
         timing = fleet_incident_timing(index)
@@ -221,6 +248,20 @@ def fleet_incident_evidence_labels(dataset: SyntheticDataset) -> list[dict[str, 
             "orphan_span": _key(orphan_span) if orphan_span is not None else None,
             "late_latency_sample": _key(late_sample) if late_sample is not None else None,
         }
+        if index in first_sufficient_indices:
+            assert timing.secondary_cutoff_utc is not None
+            effective_first, available_first = fleet_document_pair(
+                dataset.records,
+                service_id=affected,
+                primary_cutoff_utc=cutoff,
+                secondary_cutoff_utc=timing.secondary_cutoff_utc,
+            )
+            trap_keys["availability_validity_pair"] = {
+                "effective_not_available": _document_key(effective_first),
+                "available_not_effective": _document_key(available_first),
+                "primary_cutoff_utc": format_utc(cutoff),
+                "secondary_cutoff_utc": format_utc(timing.secondary_cutoff_utc),
+            }
 
         gap_detail: dict[str, object] | None = None
         missing = fleet_missing_condition(index)
@@ -354,31 +395,58 @@ def fleet_incident_evidence_labels(dataset: SyntheticDataset) -> list[dict[str, 
                     },
                 }
             elif missing == "EVIDENCE_NOT_EFFECTIVE_AT_CUTOFF":
+                document_record = fleet_document_leg(
+                    dataset.records,
+                    service_id=affected,
+                    cutoff_utc=cutoff,
+                    direction=AVAILABLE_NOT_EFFECTIVE,
+                )
+                document_key = _document_key(document_record)
                 gap_detail = {
                     "assertion": (
-                        "Deferred to the corpus slice: the required document revision for "
-                        f"{affected} must be available at or before C1 {format_utc(cutoff)} "
-                        "but not yet effective (valid_from > C1 or validity ended); no "
-                        "document evidence is linked in this telemetry batch."
+                        f"Required document revision {document_key} is available at "
+                        f"{format_utc(document_record.source_available_at_utc)} <= C1 "
+                        f"{format_utc(cutoff)} but not yet effective (valid_from "
+                        f"{document_record.payload['valid_from_utc']} > C1); excluded at "
+                        "C1 for the effectiveness reason"
+                        + (
+                            f" and included at C2 {format_utc(timing.secondary_cutoff_utc)}."
+                            if timing.secondary_cutoff_utc is not None
+                            else "."
+                        )
                     ),
                     "missing_evidence": {
                         "basis": "document_version_validity",
-                        "status": "deferred_to_corpus",
+                        "required_key": document_key,
                         "service_id": affected,
                         "cutoff_utc": format_utc(cutoff),
+                        "secondary_cutoff_utc": (
+                            format_utc(timing.secondary_cutoff_utc)
+                            if timing.secondary_cutoff_utc is not None
+                            else None
+                        ),
                     },
                 }
             elif missing == "DOCUMENT_SPAN_NOT_AVAILABLE":
+                document_record = fleet_document_leg(
+                    dataset.records,
+                    service_id=affected,
+                    cutoff_utc=cutoff,
+                    direction=EFFECTIVE_NOT_AVAILABLE,
+                )
+                document_key = _document_key(document_record)
                 gap_detail = {
                     "assertion": (
-                        "Deferred to the corpus slice: the cross-referenced document "
-                        f"revision for {affected} must not yet be available at C1 "
-                        f"{format_utc(cutoff)}; its span is not evidence in this "
-                        "telemetry batch."
+                        f"Cross-referenced document revision {document_key} is effective "
+                        f"at C1 {format_utc(cutoff)} (valid_from "
+                        f"{document_record.payload['valid_from_utc']} <= C1) but not yet "
+                        f"available (source_available_at "
+                        f"{format_utc(document_record.source_available_at_utc)} > C1); "
+                        "its span must not be returned as evidence at C1."
                     ),
                     "missing_evidence": {
                         "basis": "document_version_availability",
-                        "status": "deferred_to_corpus",
+                        "required_key": document_key,
                         "service_id": affected,
                         "cutoff_utc": format_utc(cutoff),
                     },

@@ -266,7 +266,7 @@ def test_full_run_executes_stages_in_order_and_records_all_36_gold_pairs() -> No
     ]
     silver = next(e for e in payload["stages"] if e["stage"] == "silver")
     assert silver["detail"]["status"] == "PARTIAL"
-    assert silver["detail"]["normalized_count"] == 31_892
+    assert silver["detail"]["normalized_count"] == 32_000
     assert silver["detail"]["quarantined_count"] == 24
 
     assert runner.calls[0] == "bronze"
@@ -491,8 +491,8 @@ def test_cutoff_plan_and_correction_keys_match_fleet_ledger(fleet_dataset) -> No
 
 def test_primary_silver_plan_has_designed_partial_counts(fleet_dataset, primary_plan) -> None:
     assert primary_plan.status == "PARTIAL"
-    assert len(fleet_dataset.records) == EXPECTED_PRIMARY_RECORD_COUNT == 31_916
-    assert len(primary_plan.normalized_rows) == 31_892
+    assert len(fleet_dataset.records) == EXPECTED_PRIMARY_RECORD_COUNT == 32_024
+    assert len(primary_plan.normalized_rows) == 32_000
     assert dict(sorted(primary_plan.received_by_source.items())) == dict(
         sorted(EXPECTED_RECEIVED_BY_SOURCE.items())
     )

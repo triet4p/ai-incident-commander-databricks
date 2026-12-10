@@ -11,7 +11,7 @@ step, so a run can resume after a failure without rewriting finished work:
    a conflict and stops the run).
 3. Silver normalization of the primary batch. The designed terminal state is
    ``PARTIAL`` with exactly 24 ``MISSING_FOREIGN_REFERENCE`` orphan
-   ``trace_span`` quarantines and 31,892 valid rows; any other count, reason,
+   ``trace_span`` quarantines and 32,000 valid rows; any other count, reason,
    or source is a failure, never a success.
 4. Correction delivery as a *separate* Bronze batch (24 version-2
    ``latency_ms`` records, available exactly at primary cutoff + 30 minutes),
@@ -57,11 +57,12 @@ from .models import SourceRecord, SyntheticDataset
 from .serialization import format_utc
 from .silver import parse_offset_timestamp
 from .staged_fixture import StagedFixtureError, validate_batch_id
-# Primary-batch ledger (telemetry slice; document rows belong to the corpus
-# task and are not part of this pipeline). Received counts are distinct raw
-# records per source; valid = received - quarantined for the designed source.
+# Primary-batch ledger for the full v2 batch (structure, telemetry, corpus).
+# Received counts are distinct raw records per source; valid = received -
+# quarantined for the designed source.
 EXPECTED_RECEIVED_BY_SOURCE: Mapping[str, int] = {
     "alert_event": 264,
+    "document_version": 108,
     "deployment": 72,
     "incident": 24,
     "incident_event": 144,

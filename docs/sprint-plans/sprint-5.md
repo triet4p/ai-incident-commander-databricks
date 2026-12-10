@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: đang thực hiện (T12–T13e).** T11 đã PASS round 2 trên snapshot `90d6c2d9…`; T09/T10 đo trên snapshot cũ, T13b đo lại. [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
+**Trạng thái: tạm dừng lần 2 (2026-12-11, giữa T13b).** T01–T13a đóng; live: Bronze xong, Silver đúng 24 quarantine thiết kế, corpus v2 + correction xong, Gold 1/36. Fix Gold-gate `9755940` chưa push. Chi tiết `artifacts/sprint-5/handoffs/sprint-5-pause-2-2026-12-11.md`. [S05 trong kế hoạch tổng thể](../PLAN.md#s05) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S04](sprint-4.md) · [Quy tắc dự án](../../.agents/rules/project.md)
 
 ## Vì sao có sprint này
 

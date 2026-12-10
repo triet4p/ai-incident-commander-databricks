@@ -111,3 +111,10 @@
 **Alternatives considered:** Reuse an existing index; create the index during S05 to have it ready; keep `native_retrieval=false` undocumented.
 **Reason:** Guard evidence (identity, sync markers, as-of safety) is the blocker, not endpoint existence; creating an index before the expanded snapshot exists would force a rebuild and mix two data generations.
 **Consequences:** `native_retrieval` stays `false` with `NATIVE_DISABLED` until a gate proves readiness plus as-of filtering on the new snapshot. Evidence, docs, and plans must cite the new endpoint id; any stale reference to the deleted endpoint is wrong.
+
+## [2026-12-10] Approved lexical calibration band for S05
+
+**Decision:** S05 uses baseline lexical `k=3` on the dev split with **hit@3 ∈ [0.50, 0.85]** as its difficulty gate. Outside the band, the fix is to change the data (usually add distractor/ambiguity when too easy, add resolvable evidence when too hard), never to edit labels. Holdout opens only after freeze.
+**Alternatives considered:** Leave the band open until measurement; use a wider band such as [0.30, 0.95]; gate on recall@3 instead of hit@3.
+**Reason:** The owner approved this range so later retrieval work (hybrid/vector/rerank) has a measurable headroom: not saturating at 1.0 and not degenerate.
+**Consequences:** T13c reports dev metrics against this band; a new batch or freeze ID requires re-measuring before holdout. The band is a calibration gate, not a quality claim about the agent, and it does not apply to structured-track or holdout results.

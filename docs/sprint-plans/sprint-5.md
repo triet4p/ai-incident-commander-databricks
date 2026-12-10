@@ -23,7 +23,7 @@ Số liệu hiện tại đọc từ code (`src/synthetic_incidents/generator.py
 | Corpus | 3 `document_id`, 5 revision, 1 section, body ngắn (dưới 300 B/body) | 50–80 `document_id`, mỗi tài liệu 3–8 section (đếm heading cấp 1–3 theo contract), 1–3 revision/tài liệu; **chỉ tiêu 80–160 file là mục tiêu riêng**, không suy ra từ phép nhân; có tài liệu vượt **một ngân sách context đã khai báo** |
 | Chunk | 5 unit ở `section`, `600 B`, overlap `0` | 150–640 section trước revision; chunk theo cấu trúc, giữ heading/span; báo p50/p95/max byte và token ước lượng theo phương pháp đã pin |
 | Bộ câu hỏi | 1 case có evidence + 2 expected-empty | 60–120 case, chia track và nhóm, có dev/holdout, nhãn evidence key ngoài workspace |
-| Calibration | Chưa có dải mục tiêu | Baseline lexical `k=3` (đối chứng S03) đo trên **dev**, dải đề xuất hit@3 ∈ [0.50, 0.85]; T01 đề xuất, owner duyệt trước khi dùng làm gate |
+| Calibration | Chưa có dải mục tiêu | Baseline lexical `k=3` (đối chứng S03) đo trên **dev**, hit@3 ∈ **[0.50, 0.85]** — dải đã được chủ dự án duyệt 2026-12-10, dùng làm gate hiệu chuẩn |
 
 ## Nguyên tắc dữ liệu khó nhưng không mâu thuẫn
 
@@ -138,7 +138,7 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 - [ ] **S05-T13b — Push/sync và materialize live.** Phụ thuộc: T13a, quyền push/sync. **Light + review** (A7, A8).
     - Push đúng ref, cập nhật Databricks Git folder, xác nhận ba nơi cùng SHA; từ Git folder trong phiên sạch: cài `requirements.txt`, publish structured theo từng incident/cutoff, publish corpus, materialize chunk; **readback từng stage**, đối chiếu key/business hash/file hash v1 và v2.
 - [ ] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6).
-    - Chạy baseline lexical trên dev với filter pin; báo metrics theo track. Chỉ sửa **dữ liệu** khi lệch dải **đã được owner duyệt**; nếu chưa duyệt, báo kết quả và đề xuất. Khi sửa: materialize batch mới, readback, chạy lại validator + oracle, tạo freeze ID mới trước holdout. Chạy smoke trên runtime S04 **không đổi**: sentinel phải được retrieve/giao trong cả đường corpus và log/tool result; kiểm scope, call/role, allowlist, projection, export/media.
+    - Chạy baseline lexical trên dev với filter pin; báo metrics theo track. Sửa **dữ liệu** khi lệch dải đã duyệt **[0.50, 0.85]**; không sửa nhãn. Khi sửa: materialize batch mới, readback, chạy lại validator + oracle, tạo freeze ID mới trước holdout. Chạy smoke trên runtime S04 **không đổi**: sentinel phải được retrieve/giao trong cả đường corpus và log/tool result; kiểm scope, call/role, allowlist, projection, export/media.
 - [ ] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6).
     - Người/agent khác người sinh dữ liệu rà mâu thuẫn ngữ nghĩa, vai trò chứng cứ, bẫy không có đường giải, sentinel lọt output được phép chia sẻ; chạy holdout sau freeze, báo riêng kết quả lệch.
 - [ ] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).

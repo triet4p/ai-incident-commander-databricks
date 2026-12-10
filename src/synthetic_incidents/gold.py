@@ -103,9 +103,15 @@ class GoldPublisher:
 class GoldDiagnosticReader:
     """Read a bounded published snapshot with its matching telemetry gaps."""
 
-    def __init__(self, store: GoldStore, target: GoldTarget = DEFAULT_GOLD_TARGET) -> None:
+    def __init__(
+        self,
+        store: GoldStore,
+        target: GoldTarget = DEFAULT_GOLD_TARGET,
+        expected_quarantines: Sequence[ExpectedQuarantine] = (),
+    ) -> None:
         self._store = store
         self._target = target
+        self._expected_quarantines = tuple(expected_quarantines)
 
     def query(
         self,
@@ -137,6 +143,7 @@ class GoldDiagnosticReader:
             window_start_utc=window_start_utc,
             window_end_utc=window_end_utc,
             target=self._target,
+            expected_quarantines=self._expected_quarantines,
         )
 
         if not plan.rows:

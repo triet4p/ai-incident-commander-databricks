@@ -142,7 +142,7 @@ request = FleetPipelineRequest(
     manifest_version=manifest_widget or None,
     publish_corpus=bool(manifest_widget),
 )
-probe = DatabricksFleetProbe.from_notebook(spark, fs=dbutils.fs)
+probe = DatabricksFleetProbe.from_notebook(spark, fs=dbutils.fs, batch_id=batch_id_widget)
 runner = DatabricksFleetRunner(
     dbutils,
     spark,

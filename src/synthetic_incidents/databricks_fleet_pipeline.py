@@ -53,10 +53,12 @@ class DatabricksFleetProbe:
         executor: SqlExecutor,
         gold_store: DatabricksGoldStore,
         snapshot_reader: DatabricksSnapshotReader | None = None,
+        batch_id: str | None = None,
     ) -> None:
         self._executor = executor
         self._gold_store = gold_store
         self._snapshot_reader = snapshot_reader
+        self._batch_id = validate_batch_id(batch_id) if batch_id is not None else None
 
     @classmethod
     def from_notebook(
@@ -64,10 +66,11 @@ class DatabricksFleetProbe:
         spark: SparkSession,
         executor: SqlExecutor | None = None,
         fs: VolumeHeadReader | None = None,
+        batch_id: str | None = None,
     ) -> DatabricksFleetProbe:
         resolved = executor if executor is not None else DatabricksSparkSqlExecutor(spark)
         reader = DatabricksSnapshotReader(spark, fs) if fs is not None else None
-        return cls(resolved, DatabricksGoldStore(resolved), reader)
+        return cls(resolved, DatabricksGoldStore(resolved), reader, batch_id)
 
     def batch_state(self, batch_id: str) -> tuple[BatchSourceState, ...]:
         # Re-validated at the SQL boundary: the fixed pattern is lowercase hex
@@ -128,7 +131,14 @@ class DatabricksFleetProbe:
         if not stored:
             return None
         try:
-            verified = GoldDiagnosticReader(self._gold_store).query(incident_id, cutoff_utc)
+            expected = (
+                designed_quarantine_expectation(self._batch_id)
+                if self._batch_id is not None
+                else ()
+            )
+            verified = GoldDiagnosticReader(
+                self._gold_store, expected_quarantines=expected
+            ).query(incident_id, cutoff_utc)
         except GoldError as error:
             raise FleetPipelineError(
                 "published Gold snapshot cannot be verified against current Silver "
@@ -259,7 +269,10 @@ class DatabricksFleetRunner:
         )
         # Same read-back the single-cutoff Gold notebook performs: success is
         # only reported once the stored snapshot matches the publisher result.
-        verified = GoldDiagnosticReader(store).query(
+        verified = GoldDiagnosticReader(
+            store,
+            expected_quarantines=designed_quarantine_expectation(self._dataset.batch_id),
+        ).query(
             incident_id,
             cutoff_utc,
             window_start_utc=result.window_start_utc,

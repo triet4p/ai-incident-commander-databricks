@@ -27,7 +27,7 @@ from synthetic_incidents.gold_contracts import (
     GoldGuardError,
     GoldInspection,
     GoldPlan,
-    GoldRow,
+    ExpectedQuarantine,
     GoldTarget,
     validate_gold_inspection,
 )
@@ -574,6 +574,29 @@ def test_gold_reader_returns_matching_bounded_snapshot_and_telemetry_gaps() -> N
         )
 
 
+def test_gold_reader_threads_declared_quarantine_expectation() -> None:
+    dataset, silver_rows = _fixture("walkthrough-b", seed=714)
+    store = MemoryGoldStore(silver_rows)
+    incident_id = _incident_id(dataset)
+    GoldPublisher(store).publish(incident_id, SCENARIO_CLOCK)
+    declared = (
+        ExpectedQuarantine(
+            batch_id=dataset.batch_id,
+            source_name="trace_span",
+            rule_code="MISSING_FOREIGN_REFERENCE",
+            count=24,
+        ),
+    )
+
+    GoldDiagnosticReader(store, expected_quarantines=declared).query(
+        incident_id, SCENARIO_CLOCK
+    )
+    assert store.preflight_plans[-1].expected_quarantines == declared
+
+    GoldDiagnosticReader(store).query(incident_id, SCENARIO_CLOCK)
+    assert store.preflight_plans[-1].expected_quarantines == ()
+
+
 def test_gold_sql_reads_are_bounded_and_merge_never_updates_published_rows() -> None:
 
     start = SCENARIO_CLOCK - timedelta(minutes=5)
@@ -690,6 +713,7 @@ class MemoryGoldStore:
         self.source_rows = source_rows
         self.rows: list[GoldRow] = []
         self.created = False
+        self.preflight_plans: list[GoldPlan] = []
 
     def inspect(self, target: GoldTarget) -> GoldInspection:
         tables = ()
@@ -739,6 +763,7 @@ class MemoryGoldStore:
         return selected[:max_rows]
 
     def preflight(self, plan: GoldPlan, inspection: GoldInspection) -> None:
+        self.preflight_plans.append(plan)
         existing = tuple(
             row
             for row in self.rows

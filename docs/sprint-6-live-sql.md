@@ -6,11 +6,15 @@ tiêu chí A1–A2: đầu tiên xác định giới hạn ngày Free Edition c�
 đã đặt lại trên đúng warehouse dự án, rồi chỉ khi warehouse chạy được mới
 chạy [SQL chuẩn Sprint 6](sprint-6-standard-sql.md) trên v1/v2 với cặp
 cutoff đã chọn. Bằng chứng đã lọc dạng máy đọc nằm tại
-`artifacts/sprint-6/s06-t04/probe-results.json` (body-free: không
-warehouse/statement id, host, identity hay token), tái lập bằng:
+`artifacts/sprint-6/s06-t04/probe-results.json` của lượt đầu và
+`artifacts/sprint-6/s06-t04/probe-results-a2.json` của lượt thử lại A2
+(body-free: không warehouse/statement id, host, identity hay token),
+tái lập bằng:
 
 ```powershell
 uv run python artifacts/sprint-6/s06-t04/live_probe.py
+# lượt A2 (giữ nguyên file của lượt đầu):
+uv run python artifacts/sprint-6/s06-t04/live_probe.py probe-results-a2.json
 ```
 
 Probe chỉ đọc: liệt kê warehouse, một lần khởi động warehouse sẵn có
@@ -44,6 +48,14 @@ Phân biệt nguyên nhân tại điểm dừng này:
   quan sát trên: ngày probe lần này vẫn là 2026-12-11 (UTC) như preflight,
   và warehouse từ chối khởi động với cùng thông điệp. Không có phép đọc
   nào công bố số quota còn lại, nên không suy thêm con số từ lỗi này.
+
+Tái kiểm A2 (cùng ngày UTC 2026-12-11): chạy lại đúng cổng trên cho
+kết quả không đổi — `warehouses list` đúng 1 warehouse dự án ở trạng
+thái `STOPPED`, một lần `warehouses start` bị từ chối với cùng thông
+điệp quota đã lọc ở trên, `SELECT 1` không được thử và không ca live
+nào chạy (`live_cases: null` trong `probe-results-a2.json`). Vậy giả
+thuyết "quota đã đặt lại" vẫn bị bác bỏ trong ngày UTC này; bước mở
+lại ở mục 3 không đổi.
 
 ## 2. Phần local riêng (không phải bằng chứng live)
 

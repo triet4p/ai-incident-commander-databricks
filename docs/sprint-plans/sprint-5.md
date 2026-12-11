@@ -134,6 +134,7 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
     - Đã push đúng ref, cập nhật Databricks Git folder, xác nhận ba nơi cùng SHA; từ Git folder trong phiên sạch đã publish structured theo từng incident/cutoff, publish corpus, materialize chunk; **readback từng stage**, đối chiếu key/business hash/file hash v1 và v2.
 - [~] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6).
     - Chạy baseline lexical trên dev với filter pin; báo metrics theo track. Sửa **dữ liệu** khi lệch dải đã duyệt **[0.50, 0.85]**; không sửa nhãn. Khi sửa: materialize batch mới, readback, chạy lại validator + oracle, tạo freeze ID mới trước holdout. Chạy smoke trên runtime S04 **không đổi**: sentinel phải được retrieve/giao trong cả đường corpus và log/tool result; kiểm scope, call/role, allowlist, projection, export/media.
+    - Quyết định gate A5 (2026-12-11, ask timeout → mặc định A; chủ dự án có thể ghi đè B/C): gate = chân chunk freeze-defined (9/15 trong dải), document 15/15 là tính chất cấu trúc. Lý do: pool ≤3 dưới filter pin khóa document ở 15/15 (`s05-t13c/probes/diag-document-pool.json`).
 - [ ] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6).
     - Người/agent khác người sinh dữ liệu rà mâu thuẫn ngữ nghĩa, vai trò chứng cứ, bẫy không có đường giải, sentinel lọt output được phép chia sẻ; chạy holdout sau freeze, báo riêng kết quả lệch.
 - [ ] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).

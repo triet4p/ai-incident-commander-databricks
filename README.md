@@ -36,6 +36,7 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 - Dependency trên phiên Serverless sạch được xác nhận bằng lần đọc fixture và chạy pipeline. Fixture mới chia sẻ topology Silver hiện có tại cùng mốc hiệu lực; rerun không ghi thêm, còn cutoff muộn tạo snapshot Gold mới mà vẫn giữ snapshot cũ.
 - Quy trình tái tạo an toàn **local → GitHub → Databricks Git folder**, kiểm tra ref/SHA/status, lịch sử và loại trừ dữ liệu: [hướng dẫn đồng bộ Git](docs/git-sync-runbook.md).
 - Quy trình tái tạo Sprint 5 (fleet-v2) từ phiên sạch — suite/validator local, đồng bộ ba nơi, materialize fleet, hiệu chuẩn dev theo gate chunk đã sửa, holdout mở một lần, smoke A6 — kèm gói bằng chứng đóng sprint và mục giới hạn/chưa kiểm chứng: [hướng dẫn tái tạo Sprint 5](docs/sprint-5-reproduction.md).
+- Đặc tả bộ ca Sprint 6 cho truy vấn định lượng (selector Gold, định nghĩa `LAT-MEAN`/`DEP-MEAN`/`DEPLOY-DELTA`, ca rõ/mơ hồ/thiếu telemetry, lát cắt v1 cùng định nghĩa và đường giải bẫy S1/S3/S4/S5/S6/S9; kỳ vọng tính local từ fixture, SQL live chờ hết chặn quota): [đặc tả bộ ca Sprint 6](docs/sprint-6-case-spec.md).
 - Tệp input case công khai thực tế chỉ lưu cục bộ trong `data/public/historical-agent-inputs.json` đã được Git ignore.
 - Hướng dẫn validator và ranh giới dữ liệu: [dữ liệu đánh giá cục bộ](docs/evaluation-data.md).
 - Quyết định kiến trúc: [.agents/memory/decisions.md](.agents/memory/decisions.md)

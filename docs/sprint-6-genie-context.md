@@ -79,9 +79,12 @@ Quy ước đơn vị và từ vựng:
 
 ## 3. Instructions áp cho lab
 
-Mười text instruction dưới đây là nguyên văn nội dung đã gửi lên lab
-(đọc lại ở mục 7 khớp ngữ nghĩa). Chúng chứa quy tắc suy diễn, không chứa
-đáp án ca riêng, incident/batch đã pin hay kỳ vọng số nào:
+Mười mục dưới đây là bản diễn giải tiếng Việt của 10 text instruction đã
+gửi lên lab; nguyên văn tiếng Anh của từng chuỗi nằm ở Phụ lục A (trích
+đúng `instructions.text_instructions[0].content` trong
+`artifacts/sprint-6/s06-t05/genie-config.json`, kèm digest đối chiếu).
+Các chuỗi chứa quy tắc suy diễn, không chứa đáp án ca riêng,
+incident/batch đã pin hay kỳ vọng số nào:
 
 1. Chỉ trả lời định lượng từ `gold_layer.incident_timeline`, cộng
    `bronze_layer.source_record` duy nhất cho kiểm tra dedupe replay; không
@@ -167,7 +170,7 @@ Payload gửi lên lab (định dạng `version: 2` theo
 công bố) gồm: hai data source ở mục 1 với `column_configs` (mô tả,
 synonym, entity matching cho `service_id`/`environment_id`/`metric_name`,
 `exclude` cho cột ngoài allowlist), một mục text instructions chứa 10
-chuỗi ở mục 3, bốn example SQL ở mục 5 (trích nguyên văn từ tài liệu SQL
+chuỗi nguyên văn ở Phụ lục A (diễn giải ở mục 3), bốn example SQL ở mục 5 (trích nguyên văn từ tài liệu SQL
 chuẩn, tham số tự khai báo theo các `:tham_số` xuất hiện trong template,
 kèm usage guidance) và năm câu hỏi mẫu ở mục 4. Ba quan sát định dạng
 trên bề mặt tạo thật, đã ghi trong probe:
@@ -201,11 +204,11 @@ Thứ tự đã chạy (bề mặt Databricks CLI với profile đã duyệt
 | --- | --- | --- | --- |
 | 1. Identity | `current-user me` | Phép đọc thành công; identity không ghi vào evidence | Đạt |
 | 2. Warehouse | `warehouses list` | Đúng 1 warehouse dự án `PRO`/`2X-Small`/serverless, trạng thái `STOPPED` tại lúc liệt kê; không khởi động | Đúng warehouse trong trần; chưa cần chạy để tạo lab |
-| 3. Lab có sẵn | `genie list-spaces` + `get-space` (metadata, không lấy nội dung cấu hình) + `permissions get genie` | 2 lab có sẵn đều gắn warehouse; identity hiện tại `CAN_MANAGE` trực tiếp trên cả hai | Đạt cho lab có sẵn; không sửa đổi gì |
+| 3. Lab có sẵn | `genie list-spaces` + `get-space` (metadata, không lấy nội dung cấu hình) + `permissions get genie` | 2 lab có sẵn đều gắn warehouse; identity hiện tại có hiệu lực `CAN_MANAGE` trên cả hai qua kế thừa — trong `probe-results.json`/`apply-results.json` (`existing_spaces[].acl`), cả entry user của identity hiện tại lẫn entry group `admins` đều `CAN_MANAGE` với `inherited: true`, không phải cấp trực tiếp | Đạt cho lab có sẵn; không sửa đổi gì |
 | 4. Metadata bảng | `tables get` trên hai bảng mục 1 | Gold đủ 16 cột allowlist, 6 cột ngoài allowlist bị loại trừ trong cấu hình; Bronze loại `payload_json`/`ingested_at_utc` | Đạt |
 | 5. Tự kiểm cấu hình | Quét payload trước khi gửi | Không incident/batch/kỳ vọng số nào lọt vào; tham số/SQL verbatim khớp tài liệu chuẩn | Đạt |
 | 6. Tạo lab mới | `genie create-space` hai lượt đầu | Lượt 1 bị từ chối sắp xếp bảng; lượt 2 bị từ chối parse kiểu tham số `NUMBER` (thông điệp đã lọc ghi trong `summary.md` của attempt ở thư mục bằng chứng; hai lượt chạy phát triển này nằm trước lượt tạo thành công được lưu ở `apply-create-results.json`) — cả hai là lỗi định dạng payload, không phải quota/quyền/partner-AI | Đã sửa định dạng theo quan sát rồi thử lại |
-| 7. Tạo lab mới | `genie create-space` lượt 3 | Thành công; lab mới "Incident metrics - structured lab" được tạo trên warehouse dự án, identity hiện tại `CAN_MANAGE` trên lab mới | **Tạo lab mới đạt (quan sát)** |
+| 7. Tạo lab mới | `genie create-space` lượt 3 | Thành công; lab mới "Incident metrics - structured lab" được tạo trên warehouse dự án, identity hiện tại có hiệu lực `CAN_MANAGE` trên lab mới qua kế thừa (`inherited: true`; `apply-results.json`, `live_branch.own_acl`) | **Tạo lab mới đạt (quan sát)** |
 | 8. Đọc lại | `genie get-space --include-serialized-space` trên lab mới | Đủ 2 bảng, 5 câu hỏi mẫu, 1 mục instructions (10 chuỗi gốc gộp thành 1 chuỗi khi đọc lại), 4 example với đúng bộ tham số; digest token instructions khớp bản gửi; title khớp | **Đọc lại khớp ngữ nghĩa (quan sát)** |
 
 Phân biệt giả thuyết tại điểm dừng:
@@ -243,3 +246,30 @@ theo đúng thứ tự phụ thuộc (sau khi S06-T04 có đối chứng live).
 Cho tới khi các bước trên chạy thật, trạng thái của nhánh hỏi là
 `chưa xác minh`; cấu hình context của Sprint 6 đã có, đã áp và đã đọc
 lại trên một lab mới tạo riêng, không mượn lab có sẵn của người khác.
+
+## Phụ lục A — 10 chuỗi text instruction nguyên văn đã gửi lên lab
+
+Trích nguyên văn từ `instructions.text_instructions[0].content` của
+payload trong `artifacts/sprint-6/s06-t05/genie-config.json` (thứ tự
+đánh số [1]–[10] khớp thứ tự mảng):
+
+```text
+[1] Answer quantitative questions only from ai_incident_commander.gold_layer.incident_timeline, plus ai_incident_commander.bronze_layer.source_record solely for the replay-dedupe check. Do not query corpus files, Silver tables, or any other table.
+[2] Every numeric answer must pin exactly one (incident_id, diagnostic_cutoff_utc) pair, plus environment_id, a canonical service_id, an exact metric_name, and a half-open UTC window [window_start_utc, window_end_utc). Never take the latest snapshot, never filter all of Gold by batch_id, and never pin a cutoff that does not match a published snapshot without saying so.
+[3] Apply both time legs separately: event_time_utc <= diagnostic_cutoff_utc AND source_available_at_utc <= diagnostic_cutoff_utc. A timestamp exactly equal to the cutoff counts as available. Validity is enforced when the Gold snapshot is published; do not invent validity columns.
+[4] Units at Gold are canonical ms for latency_ms and dependency_latency_ms. Never multiply Gold values; the seconds-to-ms conversion of Bronze dependency rows already happened in Silver. Filtering on measurement_unit = 'ms' is part of every metric query.
+[5] If any decisive parameter is missing (incident, environment, canonical service, exact metric, window or deploy anchor, or cutoff), ask for it and stop before computing. Never guess defaults. A vague question such as 'how much did latency increase after the deploy?' must be clarified first: metric service, deployed service, exact metric_name with canonical unit, absolute deploy anchor in UTC, window length per side, and cutoff.
+[6] Short service nicknames (aliases) are time-dependent and owned by a resolver outside this space. If the user gives a nickname instead of a canonical service_id, ask for the canonical service_id; never guess which service a nickname means at the asked time.
+[7] Gap is not zero: when no sample is visible, report the coverage status (EMPTY_TELEMETRY_GAP, PARTIAL_COVERAGE, SNAPSHOT_NOT_FOUND_OR_WRONG_SCOPE) with n_visible and mean absent/NULL. Never report 0 for missing data, and never fill a number for an empty window.
+[8] Report n_visible, expected_slots when a cadence grid applies, the coverage_status, and the source keys (source_name, source_record_id, source_version, payload_sha256) behind the result. State the metric definition, unit, grain (incident x service x window), window and cutoff with every answer. For v1 slices without a regular cadence grid, report n_visible without claiming a slot grid.
+[9] Version rule: per (source_name, source_record_id) use only the highest version available at the cutoff. The same key and version with different payload_sha256 or business_sha256 is SOURCE_VERSION_CONFLICT: report the conflict and never average versions. Never deduplicate by correlation_id.
+[10] For deploy-change questions, pin the metric service and the deployed service separately, use symmetric half-open windows around the absolute deploy_anchor_utc, and report delta only when both sides have full coverage; otherwise report both side means/counts with PARTIAL_COVERAGE.
+```
+
+Đối chiếu có thể tái lập từ chính tài liệu này: nối mười chuỗi trên
+theo thứ tự, chuẩn hoá khoảng trắng rồi SHA-256 cho
+`030408a58ff27ec0eb8dcaa8c73bac32a6ba2da2047f3b111a6f29bf3258d11e`
+(trùng `text_instruction_token_sha256` của bản gửi và bản đọc lại trong
+`apply-results.json`). Digest canonical của toàn bộ payload đã gửi là
+`c665c579ccbc57bda85df79a19d45ee91545e4e03926caade6dc2e7008f89749`
+(`config_self_check.payload_sha256` trong `probe-results.json`).

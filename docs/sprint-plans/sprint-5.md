@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: T13b xong (2026-12-11), đang T13c.** T01–T13b đóng; live Gold 36/36, readback ALL_PASS zero delta; tiếp hiệu chuẩn dev + smoke A6.
+**Trạng thái: T13c xong (2026-12-11), đang T13d.** T01–T13c đóng (T13c PASS vòng 2 dưới gate chunk đã sửa); tiếp holdout + audit độc lập.
 
 ## Vì sao có sprint này
 
@@ -132,10 +132,9 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
     - Chốt snapshot code đã review + SHA; không materialize live trước checkpoint.
 - [x] **S05-T13b — Push/sync và materialize live.** Phụ thuộc: T13a, quyền push/sync. **Light + review** (A7, A8). Review `t13b-c1` PASS vòng 1: three-place SHA `4dd8bf2`, fleet SUCCESS Gold 36/36, `final_readback` ALL_PASS zero delta, v1 nguyên; bằng chứng `artifacts/sprint-5/s05-t13b/`.
     - Đã push đúng ref, cập nhật Databricks Git folder, xác nhận ba nơi cùng SHA; từ Git folder trong phiên sạch đã publish structured theo từng incident/cutoff, publish corpus, materialize chunk; **readback từng stage**, đối chiếu key/business hash/file hash v1 và v2.
-- [~] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6).
-    - Chạy baseline lexical trên dev với filter pin; báo metrics theo track. Sửa **dữ liệu** khi lệch dải đã duyệt **[0.50, 0.85]**; không sửa nhãn. Khi sửa: materialize batch mới, readback, chạy lại validator + oracle, tạo freeze ID mới trước holdout. Chạy smoke trên runtime S04 **không đổi**: sentinel phải được retrieve/giao trong cả đường corpus và log/tool result; kiểm scope, call/role, allowlist, projection, export/media.
-    - Quyết định gate A5 (2026-12-11, ask timeout → mặc định A; chủ dự án có thể ghi đè B/C): gate = chân chunk freeze-defined (9/15 trong dải), document 15/15 là tính chất cấu trúc. Lý do: pool ≤3 dưới filter pin khóa document ở 15/15 (`s05-t13c/probes/diag-document-pool.json`).
-- [ ] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6).
+- [x] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6). Review `t13c-c1` PASS vòng 2 dưới gate đã sửa (chunk 9/15 trong dải; document 15/15 là tính chất cấu trúc); A6 smoke pass; freeze `cc407677` giữ, holdout chưa mở; bằng chứng `artifacts/sprint-5/s05-t13c/`.
+    - Quyết định gate A5 (2026-12-11): gate = chân chunk freeze-defined (9/15 trong dải), document 15/15 là tính chất cấu trúc. Lý do: pool ≤3 dưới filter pin khóa document ở 15/15 (`s05-t13c/probes/diag-document-pool.json`).
+- [~] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6).
     - Người/agent khác người sinh dữ liệu rà mâu thuẫn ngữ nghĩa, vai trò chứng cứ, bẫy không có đường giải, sentinel lọt output được phép chia sẻ; chạy holdout sau freeze, báo riêng kết quả lệch.
 - [ ] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).
     - Guide có lệnh, tham số, seed, kỳ vọng, giới hạn; media UI theo thứ tự nếu có thao tác UI (không chụp login/MFA, secrets, body corpus); nêu rõ phần chưa kiểm.

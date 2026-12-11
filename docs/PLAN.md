@@ -10,7 +10,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ## Trạng thái và thứ tự
 
-**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02, S03 và S04 (snapshot `3afc2878`; bằng chứng `artifacts/sprint-4/`; [kế hoạch](sprint-plans/sprint-4.md)). S05 (mở rộng dữ liệu) đã có [kế hoạch chi tiết](sprint-plans/sprint-5.md), chưa triển khai; các sprint cũ dời số +1.** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
+**Đã đóng S01 (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01), S02, S03, S04 (snapshot `3afc2878`; bằng chứng `artifacts/sprint-4/`; [kế hoạch](sprint-plans/sprint-4.md)) và S05 (đóng 2026-12-11: live Gold 36/36, holdout 8/15, freeze `cc407677`; [kế hoạch](sprint-plans/sprint-5.md), guide `sprint-5-reproduction.md`); các sprint cũ dời số +1.** Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không phải khung ngày giờ. `[ ]` = chưa bắt đầu, `[~]` = đang thực hiện, `[x]` = đã hoàn thành; ghi rõ blocker và liên kết bằng chứng khi trạng thái thay đổi.
 
 | Trạng thái | Sprint / milestone | Phụ thuộc chính |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 | [x] | [S02 — Nền dữ liệu sự cố giả lập](#s02) | Xác minh notebook compute, quyền Unity Catalog và đường đồng bộ trên Free Edition; SQL Warehouse kiểm riêng cho smoke UI |
 | [x] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
 | [x] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; đã probe model/trace thật trên notebook đích (checkpoint `3afc2878`) |
-| [ ] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | S02–S03: contract, corpus và retrieval baseline; S04: contract điều tra giữ nguyên. [Kế hoạch chi tiết](sprint-plans/sprint-5.md) |
+| [x] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | Đóng 2026-12-11: live Gold 36/36, readback zero delta, holdout 8/15, freeze `cc407677`. [Kế hoạch](sprint-plans/sprint-5.md), guide `sprint-5-reproduction.md` |
 | [ ] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | S01: quyền và tính năng; S05: dữ liệu và bẫy; S04 chỉ khi tích hợp vào agent |
 | [ ] | [S07 — Memory với Lakebase](#s07) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
 | [ ] | [S08 — Context compaction](#s08) | S04: baseline; S07: ranh giới giữa memory và context của lượt chạy |

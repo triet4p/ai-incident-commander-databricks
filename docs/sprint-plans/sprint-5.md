@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: T13d xong (2026-12-11), đang T13e (cuối).** T01–T13d đóng (T13d PASS vòng 1: holdout 8/15 trong dải, audit 0 finding); còn guide tái tạo + đóng bằng chứng.
+**Trạng thái: SPRINT ĐÃ ĐÓNG (2026-12-11).** T01–T13e đóng, mọi review PASS (T13c PASS vòng 2 dưới gate chunk đã sửa). Live: Bronze 32.024, Silver đúng 24 quarantine thiết kế, corpus v2 108/64, Gold 36/36, holdout 8/15 trong dải, freeze `cc407677`, snapshot `90d6c2d9`. Guide `docs/sprint-5-reproduction.md`.
 
 ## Vì sao có sprint này
 
@@ -135,7 +135,7 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
 - [x] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6). Review `t13c-c1` PASS vòng 2 dưới gate đã sửa (chunk 9/15 trong dải; document 15/15 là tính chất cấu trúc); A6 smoke pass; freeze `cc407677` giữ, holdout chưa mở; bằng chứng `artifacts/sprint-5/s05-t13c/`.
     - Quyết định gate A5 (2026-12-11): gate = chân chunk freeze-defined (9/15 trong dải), document 15/15 là tính chất cấu trúc. Lý do: pool ≤3 dưới filter pin khóa document ở 15/15 (`s05-t13c/probes/diag-document-pool.json`).
 - [x] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6). Review `t13d-c1` PASS vòng 1: holdout mở 1 lần, chunk 8/15 (cạnh dưới) tách riêng khỏi dev, audit 0 finding, sentinel 0 leak, freeze nguyên; bằng chứng `artifacts/sprint-5/s05-t13d/`.
-- [~] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).
+- [x] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8). Review `t13e-c1` PASS vòng 1: guide 285 dòng, mọi lệnh verify lại đúng như viết, full suite 625 passed/2 skipped; bằng chứng `artifacts/sprint-5/s05-t13e/`.
     - Guide có lệnh, tham số, seed, kỳ vọng, giới hạn; media UI theo thứ tự nếu có thao tác UI (không chụp login/MFA, secrets, body corpus); nêu rõ phần chưa kiểm.
 
 ## Gói bàn giao

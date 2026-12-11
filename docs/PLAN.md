@@ -19,7 +19,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 | [x] | [S03 — Retrieval và chất lượng chứng cứ](#s03) | S02: corpus và case tham chiếu; kiểm khả dụng AI Search trên Free Edition đích |
 | [x] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; đã probe model/trace thật trên notebook đích (checkpoint `3afc2878`) |
 | [x] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | Đóng 2026-12-11: live Gold 36/36, readback zero delta, holdout 8/15, freeze `cc407677`. [Kế hoạch](sprint-plans/sprint-5.md), guide `sprint-5-reproduction.md` |
-| [ ] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | S01: quyền và tính năng; S05: dữ liệu và bẫy; S04 chỉ khi tích hợp vào agent |
+| [x] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | Đóng 2026-12-11 nhánh chặn quota (owner duyệt): lab Genie + SQL chuẩn đạt review, live SQL/hỏi Genie chờ quota; [kế hoạch](sprint-plans/sprint-6.md), guide `sprint-6-reproduction.md` |
 | [ ] | [S07 — Memory với Lakebase](#s07) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
 | [ ] | [S08 — Context compaction](#s08) | S04: baseline; S07: ranh giới giữa memory và context của lượt chạy |
 | [ ] | [S09 — MCP và chỉ nạp công cụ khi cần](#s09) | S01: kết nối và quyền; S04: hành vi công cụ để đối chiếu |
@@ -79,7 +79,8 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S06
 
-**Genie cho dữ liệu có cấu trúc**
+**[Genie cho dữ liệu có cấu trúc — Kế hoạch Sprint 6](sprint-plans/sprint-6.md)**
+**Trạng thái: ĐÃ ĐÓNG (2026-12-11, owner duyệt nhánh chặn quota ngày).** T01–T03, T05–T08 review PASS; T04 live SQL + T06 hỏi Genie chặn quota (evidence A1/A2, review nhánh chặn PASS); lab Genie S06-only tạo live + readback khớp; runtime không-chọn-tích-hợp; guide `sprint-6-reproduction.md`; lệnh mở lại live khi quota có lại.
 
 - **Mục tiêu:** Thực hành Genie Agent (tên cũ là Genie Space) cho truy vấn định lượng; phân biệt với retrieval trên runbook và đường truy vấn dữ liệu chuẩn.
 - **Artifact demo:** Demo câu hỏi vận hành với từ vựng, instructions, câu hỏi mẫu và trusted SQL; đối chiếu với truy vấn chuẩn trên dữ liệu v2 (S05), so với v1. Nếu workspace chặn Genie, ghi rõ quyền/tính năng bị chặn và giữ ví dụ truy vấn đối chiếu để học thiết kế context cho dữ liệu có cấu trúc.

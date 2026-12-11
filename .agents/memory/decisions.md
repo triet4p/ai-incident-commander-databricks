@@ -118,3 +118,10 @@
 **Alternatives considered:** Leave the band open until measurement; use a wider band such as [0.30, 0.95]; gate on recall@3 instead of hit@3.
 **Reason:** The owner approved this range so later retrieval work (hybrid/vector/rerank) has a measurable headroom: not saturating at 1.0 and not degenerate.
 **Consequences:** T13c reports dev metrics against this band; a new batch or freeze ID requires re-measuring before holdout. The band is a calibration gate, not a quality claim about the agent, and it does not apply to structured-track or holdout results.
+
+## [2026-12-11] Close S06 on the quota-blocked branch with owner approval
+
+**Decision:** Close **S06 — Genie cho dữ liệu có cấu trúc** with live SQL (T04) and live Genie asking (T06) documented as quota-blocked, and record the reopen commands in `docs/sprint-6-reproduction.md` §7 instead of waiting for quota.
+**Alternatives considered:** Hold S06 `[~]` blocked until a new UTC date resets the Free Edition daily quota, then run T04-A3/T06-full live; narrow the sprint scope to drop live evidence entirely.
+**Reason:** The owner stated quota will not be available soon, and the blocked branches already passed evidence review (T04 c1r1, T06 c1r1 — quota proven same-day A1+A2, no live claimed, local parts complete), so waiting blocks S07+ for no evidence gain; dropping live would lose the committed reopen path.
+**Consequences:** S06 counts as done with `SQL live` and `Genie UI asking` marked blocked in the guide; a future session runs the guide §7 reopen commands (T04-A3 live, T06-full asking) when quota returns, without replanning the sprint.

@@ -1,6 +1,6 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
-**Trạng thái: T13c xong (2026-12-11), đang T13d.** T01–T13c đóng (T13c PASS vòng 2 dưới gate chunk đã sửa); tiếp holdout + audit độc lập.
+**Trạng thái: T13d xong (2026-12-11), đang T13e (cuối).** T01–T13d đóng (T13d PASS vòng 1: holdout 8/15 trong dải, audit 0 finding); còn guide tái tạo + đóng bằng chứng.
 
 ## Vì sao có sprint này
 
@@ -134,9 +134,8 @@ M2–M3 chỉ chuẩn bị mã và fixture; lần publish/materialize thật tr�
     - Đã push đúng ref, cập nhật Databricks Git folder, xác nhận ba nơi cùng SHA; từ Git folder trong phiên sạch đã publish structured theo từng incident/cutoff, publish corpus, materialize chunk; **readback từng stage**, đối chiếu key/business hash/file hash v1 và v2.
 - [x] **S05-T13c — Hiệu chuẩn dev trên v2 và smoke A6.** Phụ thuộc: T13b. **Light + review** (A5, A6). Review `t13c-c1` PASS vòng 2 dưới gate đã sửa (chunk 9/15 trong dải; document 15/15 là tính chất cấu trúc); A6 smoke pass; freeze `cc407677` giữ, holdout chưa mở; bằng chứng `artifacts/sprint-5/s05-t13c/`.
     - Quyết định gate A5 (2026-12-11): gate = chân chunk freeze-defined (9/15 trong dải), document 15/15 là tính chất cấu trúc. Lý do: pool ≤3 dưới filter pin khóa document ở 15/15 (`s05-t13c/probes/diag-document-pool.json`).
-- [~] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6).
-    - Người/agent khác người sinh dữ liệu rà mâu thuẫn ngữ nghĩa, vai trò chứng cứ, bẫy không có đường giải, sentinel lọt output được phép chia sẻ; chạy holdout sau freeze, báo riêng kết quả lệch.
-- [ ] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).
+- [x] **S05-T13d — Holdout và audit độc lập.** Phụ thuộc: T13c. **Light + review** (A3, A5, A6). Review `t13d-c1` PASS vòng 1: holdout mở 1 lần, chunk 8/15 (cạnh dưới) tách riêng khỏi dev, audit 0 finding, sentinel 0 leak, freeze nguyên; bằng chứng `artifacts/sprint-5/s05-t13d/`.
+- [~] **S05-T13e — Guide tái tạo và bằng chứng đóng.** Phụ thuộc: T13d. **Light + review** (A8).
     - Guide có lệnh, tham số, seed, kỳ vọng, giới hạn; media UI theo thứ tự nếu có thao tác UI (không chụp login/MFA, secrets, body corpus); nêu rõ phần chưa kiểm.
 
 ## Gói bàn giao

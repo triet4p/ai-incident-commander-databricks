@@ -132,3 +132,10 @@
 **Alternatives considered:** Ban all local execution (rejected: loses the deterministic filter net that caught real defects like the missing `document_key` and the `tiktoken` trap, and burns Free Edition quota on trivial iterations); accept CLI-observed as equivalent to platform (rejected: same cloud state, different compute/identity/credential chain).
 **Reason:** S07 proved the distinction matters: all live gates passed via local drivers against real cloud state, yet notebook-runtime identity and the live dispatcher remain unverified. Owner ruled: final features must run on Databricks compute; local tests were never banned.
 **Consequences:** Every task acceptance records `local` PASS and `platform` PASS separately (`chưa xác minh` + reopen condition when empty); review gates check the label, not just the numbers; S08+ plans carry the provenance boundary from the start.
+
+## [2026-12-12] Close S08 on the blocked branch with owner approval
+
+**Decision:** Close **S08 — Context compaction** with T07/platform (G0-platform/G2) unverified: local + CLI-observed PASS all gates (T02 c1r1, T04 c1r1, T05 c1r1+c1r3 ref-only, T06 c1r1, T08 c1r2+c2r1, T07 blocked-record c1r2), deep-review findings closed except declared platform gaps. Reopen path: guide `docs/sprint-8-reproduction.md` §8.3 (fresh checkpoint + notebook authorization).
+**Alternatives considered:** Hold S08 `[~]` until notebook compute authorization; narrow scope to drop platform evidence entirely.
+**Reason:** Owner approved blocked-branch close; local evidence fully reviewed (including a caught false-positive fixed in round 3), platform gaps have concrete reopen conditions, and holding blocks S09+.
+**Consequences:** S08 counts as done without platform claims; S09+ inherit the compaction contract (T02 spec) local-only until T07 reopens; a future session runs guide §8.3 platform cohort without replanning.

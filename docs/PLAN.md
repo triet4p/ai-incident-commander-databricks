@@ -21,7 +21,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 | [x] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | Đóng 2026-12-11: live Gold 36/36, readback zero delta, holdout 8/15, freeze `cc407677`. [Kế hoạch](sprint-plans/sprint-5.md), guide `sprint-5-reproduction.md` |
 | [x] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | Đóng 2026-12-11 nhánh chặn quota (owner duyệt): lab Genie + SQL chuẩn đạt review, live SQL/hỏi Genie chờ quota; [kế hoạch](sprint-plans/sprint-6.md), guide `sprint-6-reproduction.md` |
 | [ ] | [S07 — Memory với Lakebase](#s07) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
-| [ ] | [S08 — Context compaction](#s08) | S04: baseline; S07: ranh giới giữa memory và context của lượt chạy |
+| [x] | [S08 — Context compaction](#s08) | Đóng 2026-12-12 nhánh chặn (owner duyệt): local + CLI-observed PASS hết, platform/G2 chưa xác minh. [Kế hoạch](sprint-plans/sprint-8.md) |
 | [ ] | [S09 — MCP và chỉ nạp công cụ khi cần](#s09) | S01: kết nối và quyền; S04: hành vi công cụ để đối chiếu |
 | [ ] | [S10 — Multi-agent và điều tra dài hạn](#s10) | S04, S08–S09; dùng kết quả S06–S07 trong phạm vi đã xác nhận |
 | [ ] | [S11 — Đánh giá và giám sát](#s11) | Case tham chiếu từ S02, trace và cấu hình so sánh từ S03–S10 |
@@ -98,7 +98,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S08
 
-**Context compaction**
+**Context compaction — ĐÃ ĐÓNG 2026-12-12 theo nhánh bị chặn (owner duyệt; platform/G2 chưa xác minh, mở lại theo guide §8.3).**
 
 - **Mục tiêu:** Phân biệt cắt bỏ (trimming) với nén có chủ đích (compaction), quản lý context dài và giảm đưa chứng cứ dư thừa hoặc lỗi thời vào lượt tiếp theo.
 - **Artifact demo:** Chạy lại cùng timeline với lịch sử đầy đủ, trimming và compaction; trình bày các đoạn xung đột hoặc gây nhiễu và bản context sau khi nén.

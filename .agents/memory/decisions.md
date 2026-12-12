@@ -125,3 +125,10 @@
 **Alternatives considered:** Hold S06 `[~]` blocked until a new UTC date resets the Free Edition daily quota, then run T04-A3/T06-full live; narrow the sprint scope to drop live evidence entirely.
 **Reason:** The owner stated quota will not be available soon, and the blocked branches already passed evidence review (T04 c1r1, T06 c1r1 — quota proven same-day A1+A2, no live claimed, local parts complete), so waiting blocks S07+ for no evidence gain; dropping live would lose the committed reopen path.
 **Consequences:** S06 counts as done with `SQL live` and `Genie UI asking` marked blocked in the guide; a future session runs the guide §7 reopen commands (T04-A3 live, T06-full asking) when quota returns, without replanning the sprint.
+
+## [2026-12-12] Execution-runtime law: local tests mandatory, platform proof required for features
+
+**Decision:** Evidence carries one of three mandatory labels — `local` (logic/contract only), `CLI-observed` (cloud state exists), `platform` (feature proven, Databricks compute only). A final feature is done only with `platform` evidence. Local results must never enter platform flows (prompts, trusted assets, Genie questions, agent handoffs) as "platform-observed". Recorded in `.agents/rules/execution-evidence.md` and repo `AGENTS.md`.
+**Alternatives considered:** Ban all local execution (rejected: loses the deterministic filter net that caught real defects like the missing `document_key` and the `tiktoken` trap, and burns Free Edition quota on trivial iterations); accept CLI-observed as equivalent to platform (rejected: same cloud state, different compute/identity/credential chain).
+**Reason:** S07 proved the distinction matters: all live gates passed via local drivers against real cloud state, yet notebook-runtime identity and the live dispatcher remain unverified. Owner ruled: final features must run on Databricks compute; local tests were never banned.
+**Consequences:** Every task acceptance records `local` PASS and `platform` PASS separately (`chưa xác minh` + reopen condition when empty); review gates check the label, not just the numbers; S08+ plans carry the provenance boundary from the start.

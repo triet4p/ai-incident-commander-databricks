@@ -89,7 +89,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S07
 
-**Memory với Lakebase**
+**[Memory với Lakebase — Kế hoạch Sprint 7](sprint-plans/sprint-7.md)**
 
 - **Mục tiêu:** Phân biệt context của lượt chạy, memory trong phiên và trạng thái incident có thể dùng xuyên phiên; chỉ lấy memory có liên quan.
 - **Artifact demo:** Dừng rồi tiếp tục một cuộc điều tra từ phiên khác, giữ chứng cứ và giả thuyết còn mở; đối chiếu với một incident không được phép dùng lại trạng thái đó.

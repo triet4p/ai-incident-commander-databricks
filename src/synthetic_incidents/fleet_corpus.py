@@ -478,6 +478,15 @@ def _build_section(
         core_count -= 1
     sentences.extend(trap_sentences)
     text = _render_section(heading, sentences, extra_blocks, leading_block=leading_block)
+    if len(text) > high and trap_table is None and extra_blocks:
+        # The feature block (table/code) is optional decoration sized for an
+        # average core; when this section's own sentences run long, the block
+        # alone can push the span outside its byte class for some seeds.
+        # Dropping the block keeps every required trap sentence and lands the
+        # span back in class; configurations that fit keep the block, so
+        # their output is unchanged.
+        extra_blocks = []
+        text = _render_section(heading, sentences, extra_blocks, leading_block=leading_block)
     attempt = ordinal
     while len(text) < target:
         candidate, attempt = next_sentence(attempt)

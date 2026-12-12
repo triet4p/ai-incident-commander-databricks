@@ -337,6 +337,29 @@ def test_corpus_is_deterministic_seed_sensitive_and_v1_documents_are_unchanged(
     assert v1.logical_sha256 == "3df5c231219a6237e2f0b02008b46141f659e270e28259d64c210f052da2fc98"
 
 
+def test_corpus_generation_fits_section_classes_for_overflow_seed(
+    fleet_dataset: SyntheticDataset,
+) -> None:
+    # Seed 20261212 pushes one small section's optional feature table over
+    # its byte-class ceiling; generation must still succeed, stay
+    # deterministic, and keep the default seed's section class ledger.
+    seeded = generate_dataset(GeneratorConfig(scenario="fleet-v2", seed=20261212))
+    again = generate_dataset(GeneratorConfig(scenario="fleet-v2", seed=20261212))
+    assert again.logical_sha256 == seeded.logical_sha256
+    assert seeded.logical_sha256 != fleet_dataset.logical_sha256
+    seeded_stats = fleet_corpus_statistics(seeded.records)
+    fleet_stats = fleet_corpus_statistics(fleet_dataset.records)
+    for key in (
+        "document_count",
+        "file_count",
+        "section_count",
+        "section_byte_classes",
+        "chunk_count",
+        "long_file_count",
+    ):
+        assert seeded_stats[key] == fleet_stats[key]
+
+
 def test_corpus_statistics_helper_reports_the_fleet_ledger(fleet_dataset: SyntheticDataset) -> None:
     stats = fleet_corpus_statistics(fleet_dataset.records)
     assert stats["document_count"] == 64

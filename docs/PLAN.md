@@ -20,7 +20,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 | [x] | [S04 — Single-agent baseline](#s04) | S02–S03: nguồn chứng cứ; đã probe model/trace thật trên notebook đích (checkpoint `3afc2878`) |
 | [x] | [S05 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc](#s05) | Đóng 2026-12-11: live Gold 36/36, readback zero delta, holdout 8/15, freeze `cc407677`. [Kế hoạch](sprint-plans/sprint-5.md), guide `sprint-5-reproduction.md` |
 | [x] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | Đóng 2026-12-11 nhánh chặn quota (owner duyệt): lab Genie + SQL chuẩn đạt review, live SQL/hỏi Genie chờ quota; [kế hoạch](sprint-plans/sprint-6.md), guide `sprint-6-reproduction.md` |
-| [ ] | [S07 — Memory với Lakebase](#s07) | S01: kết nối và quyền; S04: luồng điều tra nhiều lượt |
+| [x] | [S07 — Memory với Lakebase](#s07) | Đóng 2026-12-12 (owner duyệt): local PASS hết + live lab `s07-memory-lab` (checkpoint, negative, budget, pha ấm đo được; notebook-identity/pha lạnh chưa xác minh). [Kế hoạch](sprint-plans/sprint-7.md), guide `sprint-7-reproduction.md` |
 | [x] | [S08 — Context compaction](#s08) | Đóng 2026-12-12 nhánh chặn (owner duyệt): local + CLI-observed PASS hết, platform/G2 chưa xác minh. [Kế hoạch](sprint-plans/sprint-8.md) |
 | [ ] | [S09 — MCP và chỉ nạp công cụ khi cần](#s09) | S01: kết nối và quyền; S04: hành vi công cụ để đối chiếu |
 | [ ] | [S10 — Multi-agent và điều tra dài hạn](#s10) | S04, S08–S09; dùng kết quả S06–S07 trong phạm vi đã xác nhận |
@@ -89,7 +89,7 @@ Trọng tâm không phải thêm nhiều tính năng mà là kiểm chứng **co
 
 ### S07
 
-**[Memory với Lakebase — Kế hoạch Sprint 7](sprint-plans/sprint-7.md)**
+**[Memory với Lakebase — Kế hoạch Sprint 7](sprint-plans/sprint-7.md) — ĐÃ ĐÓNG 2026-12-12 (owner duyệt; live lab có checkpoint/negative/budget/pha ấm, notebook-identity/pha lạnh và dispatcher live chưa xác minh).**
 
 - **Mục tiêu:** Phân biệt context của lượt chạy, memory trong phiên và trạng thái incident có thể dùng xuyên phiên; chỉ lấy memory có liên quan.
 - **Artifact demo:** Dừng rồi tiếp tục một cuộc điều tra từ phiên khác, giữ chứng cứ và giả thuyết còn mở; đối chiếu với một incident không được phép dùng lại trạng thái đó.

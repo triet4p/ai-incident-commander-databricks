@@ -140,6 +140,12 @@ Kết quả xác nhận import/version trong phiên workspace hiện tại; T23 
 
 ## 2. Tạo staged fixture ở local
 
+### Sinh raw trên compute (đường hiện hành)
+
+Entrypoint: `notebooks/raw_generate.py`, chạy trên compute serverless từ Databricks Git folder đã đồng bộ SHA (theo [runbook đồng bộ Git](git-sync-runbook.md)). Notebook không nhận dữ liệu từ máy dev: nó sinh dataset trong bộ nhớ trên compute từ các widget `scenario` (`walkthrough-a` cho v1, `fleet-v2` cho v2), `seed`, `scenario_clock_utc`, `traffic_scale` (mặc định trong notebook: seed `20261212`, clock `2030-04-15T14:20:00Z`, traffic scale `1.0`), ghi staged fixture vào thư mục tạm cục bộ rồi upload từng file bằng `dbutils.fs.put(..., overwrite=False)` vào `/Volumes/ai_incident_commander/bronze_layer/incident_corpus/fixtures/<batch_id>/`. Nếu thư mục batch đã tồn tại, notebook chỉ đọc lại và đối chiếu, không ghi đè — chạy lại cùng pin dùng để kiểm tra không có delta ngoài hợp đồng. Cuối lượt, notebook đọc lại bằng manifest/hash và từng record rồi mới báo thành công; output chỉ gồm metadata, đếm theo source và SHA-256 của file, không gồm nội dung bản ghi. Định dạng thư mục/manifest xuất ra giống hệt cấu trúc ở phần dưới.
+
+Đường lệnh local dưới đây là đường cũ trước S09, giữ làm tham chiếu định dạng fixture; không dùng để tạo batch chạy mới:
+
 Lệnh này chỉ sinh input local; không kết nối Databricks và không upload:
 
 ```powershell

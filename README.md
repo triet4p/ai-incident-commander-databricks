@@ -81,7 +81,7 @@ Bài lab SRE dùng dữ liệu hoàn toàn giả lập trên **Databricks Free E
 ## Chạy trên Databricks
 
 1. [Đồng bộ và đối chiếu Git folder](docs/git-sync-runbook.md) trước khi chạy notebook/job.
-2. Sinh raw trên Databricks, sau đó chạy pipeline từ raw đến Gold/corpus. Các entrypoint pipeline hiện có là `notebooks/pipeline_run.py` (v1) và `notebooks/fleet_pipeline_run.py` (v2); không lấy batch đầu vào từ máy dev. Việc hoàn thiện và xác minh entrypoint sinh raw trên compute thuộc [S09](docs/sprint-plans/sprint-9.md).
+2. Sinh raw trên Databricks bằng `notebooks/raw_generate.py` chạy từ Git folder đã sync (widget `scenario`/`seed`/`scenario_clock_utc`/`traffic_scale`; notebook sinh dữ liệu trên compute và ghi staged fixture thẳng vào `/Volumes/ai_incident_commander/bronze_layer/incident_corpus/fixtures/<batch_id>/`), sau đó chạy pipeline từ raw đến Gold/corpus bằng `notebooks/pipeline_run.py` (v1) và `notebooks/fleet_pipeline_run.py` (v2); không lấy batch đầu vào từ máy dev. Chi tiết entrypoint sinh raw: [hợp đồng chạy notebook](docs/notebook-pipeline.md).
 3. Chạy kiểm tra và tái hiện thao tác trên đúng bề mặt Databricks, ghi evidence theo [quy tắc](.agents/rules/execution-evidence.md). Nếu còn thiếu bước trên platform thì ghi blocker; không quay về các lệnh sinh/stage/ingest/chấm local.
 
 ## Ghi chú phạm vi

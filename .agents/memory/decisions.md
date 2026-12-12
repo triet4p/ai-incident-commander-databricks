@@ -139,3 +139,24 @@
 **Alternatives considered:** Hold S08 `[~]` until notebook compute authorization; narrow scope to drop platform evidence entirely.
 **Reason:** Owner approved blocked-branch close; local evidence fully reviewed (including a caught false-positive fixed in round 3), platform gaps have concrete reopen conditions, and holding blocks S09+.
 **Consequences:** S08 counts as done without platform claims; S09+ inherit the compaction contract (T02 spec) local-only until T07 reopens; a future session runs guide §8.3 platform cohort without replanning.
+
+## [2026-12-12] No local data, all execution on Databricks
+
+**Decision:** No local data, ever. All data (fixtures, corpus, checkpoints, traces, evidence sources) lives on Databricks (UC Volumes / Lakebase / Workspace); all working code runs on Databricks compute. Local runs only quick script smoke tests (syntax/imports/pure logic with minimal inline values) — no reading fixtures from local disk, no generating evidence locally. Recorded in `.agents/rules/execution-evidence.md` (item 2) and repo `AGENTS.md`.
+**Alternatives considered:** Keep local harnesses as the determinism net (rejected by owner: learning Databricks requires the real thing; local runs proved logic but never proved platform behavior).
+**Reason:** Owner ruling: features must run on platform to mean anything; S01–S08 proved artifacts and logic, but everything was orchestrated from the dev machine with no living system on Databricks.
+**Consequences:** Existing local fixtures/corpus must migrate to UC Volumes/Lakebase; harnesses become Databricks jobs/notebooks; local runs are smoke-only. Evidence generated on compute, synced back as records. Migration scope to be planned (S09 or dedicated migration).
+
+## [2026-12-12] Close S08 with platform evidence, deferred items to advisor
+
+**Decision:** Close **S08 — Context compaction** on owner order with platform evidence: T07 cohort (2 serverless jobs SUCCESS, oracle 43/43), T05 ref-verify (2 jobs, scorer 28/28), model trace (1 inference on pinned COMPACT input, usage 573/64/637) — all review-PASS. Explicitly NOT verified: T08 guide c2 content (written, review stopped), data-move-01 migration review (stopped, no verdict, local `data/` intact), model answer quality, S04 citation issuance, post-TTL behavior. Deferred to advisor discussion, not silently dropped.
+**Alternatives considered:** Hold S08 open until guide-c2 review + migration review PASS (rejected by owner: close now, discuss with advisor, continue after).
+**Reason:** Core platform proof is review-complete; remaining items are recorded with reopen paths instead of blocking the sprint.
+**Consequences:** S08 counts as done at platform level for cohort/ref-verify/single-trace; guide c2 and migration resume on advisor outcome without replanning the sprint body.
+
+## [2026-12-12] Data must follow the real flow
+
+**Decision:** Only the initial raw data is synthetic. Everything downstream is derived by running the real pipeline in causal order: chat data exists only after chatting, session data only from gold tables with traceability back. No standing mid-pipeline fixtures — no checked-in result files, no hand-written intermediate data feeding later steps. Fixtures exist only as raw-seeds + generator code executed on platform. Recorded in `.agents/rules/execution-evidence.md` (item 3).
+**Alternatives considered:** Keep curated fixtures per sprint (rejected by owner: fixtures bypass the pipeline and can't prove the flow works).
+**Reason:** Learning Databricks means proving the real data flow end to end; a fixture at layer N asserts what the pipeline should produce instead of running it.
+**Consequences:** No legacy: checked-in fixture-result files (S03/S05/S07/S08 cohort files) are trash — delete, don't keep. Any rerun regenerates from raw seeds on Databricks. Reviewed logic stays in specs/guides, not in data files.

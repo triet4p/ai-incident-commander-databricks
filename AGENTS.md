@@ -7,8 +7,9 @@ Kế hoạch: `docs/PLAN.md` · Bối cảnh: `docs/PROJECT_CONTEXT.md` · Quy t
 
 - Ba nhãn evidence bắt buộc: `local` (chỉ chứng minh logic/hợp đồng) · `CLI-observed`
   (chỉ chứng minh state cloud tồn tại) · `platform` (mới chứng minh tính năng).
-- **Tính năng cuối chỉ xong khi có bằng chứng `platform`.** Test local bắt buộc nhưng không bao
-  giờ thay platform.
+- **Tính năng cuối chỉ xong khi có bằng chứng `platform`.** KHÔNG data local, KHÔNG chạy local
+  sinh evidence: mọi data nằm trên Databricks, mọi code thực thi chính chạy trên compute;
+  local chỉ smoke test script. Chi tiết: `.agents/rules/execution-evidence.md`.
 - **Chứng cứ chỉ có giá trị trong đúng runtime đã lấy nó.** Cấm đưa kết quả local vào prompt,
   trusted asset, Genie, hay handoff agent trên platform dưới danh nghĩa "platform quan sát".
 - Acceptance ghi hai dòng riêng: `local` PASS gì / `platform` PASS gì; trống thì `chưa xác minh`.

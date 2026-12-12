@@ -1,5 +1,7 @@
 # SQL chuẩn tham số hóa cho bộ ca Sprint 6 (S06-T03)
 
+> **Đặc tả tham chiếu — kiểm logic local bên dưới là hồ sơ lịch sử, không chạy lại.** Tái dùng SQL đã duyệt trên warehouse Databricks với pin Gold của lượt mới; kết quả DuckDB cũ không phải đối chứng live. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này chốt bộ SQL chuẩn đối chứng cho các ca S06-C01..C09 trong
 [đặc tả bộ ca Sprint 6](sprint-6-case-spec.md), theo tiêu chí A1–A2 của
 [kế hoạch Sprint 6](sprint-plans/sprint-6.md#tiêu-chí-nghiệm-thu). SQL chỉ

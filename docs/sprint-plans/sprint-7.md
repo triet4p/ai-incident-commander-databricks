@@ -1,6 +1,8 @@
 # Sprint 7 — Memory với Lakebase
 
-**Trạng thái:** Chưa bắt đầu. [Milestone S07](../PLAN.md#s07) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
+> **Kế hoạch lịch sử.** Không chạy harness local để dựng state hoặc nghiệm thu Lakebase. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
+**Trạng thái lịch sử:** Đã đóng sau khi có kết quả lab Lakebase; notebook identity, dispatcher live và pha lạnh chờ replay. [Milestone S07](../PLAN.md#s07) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
 
 ## Mục tiêu và artifact demo
 

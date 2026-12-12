@@ -1,12 +1,10 @@
 # Hướng dẫn tái tạo Sprint 6 — SQL chuẩn và Genie cho dữ liệu có cấu trúc
 
-Tài liệu này cho phép một phiên sạch tái tạo Sprint 6 theo đúng quyền thực
-có trên workspace Free Edition của dự án: pin cùng fixture/selector, chọn
-đúng nhánh chạy (SQL live / cấu hình và hỏi Genie / probe runtime), chạy lại
-mẫu nhỏ, và phân biệt bằng chứng thật với phần bị chặn quota tại ngày chốt
-2026-12-11. Mọi tuyên bố dưới đây đều đối chiếu được với tài liệu và bằng
-chứng đã lọc của S06-T01..S06-T07; guide này là bản tổng hợp, không tạo bằng
-chứng live mới.
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Scope và câu hỏi cũ là tư liệu; SQL/Genie mới chạy trên Databricks từ cùng Gold snapshot do replay dựng. Không chạy harness/probe nghiệp vụ local. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
+Hồ sơ ghi lại fixture/selector, cấu hình Genie, SQL chuẩn và các cổng bị
+chặn quota tại lần đóng ngày 2026-12-11. Kết quả dưới đây thuộc các lượt
+S06-T01..S06-T07, không phải evidence live mới.
 
 Ranh giới xuất bản của guide: không nhãn case riêng, không kỳ vọng riêng
 ngoài các số đã công bố trong [đặc tả bộ ca](sprint-6-case-spec.md) và

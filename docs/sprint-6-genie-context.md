@@ -1,5 +1,7 @@
 # Đặc tả cấu hình context Genie cho lab Sprint 6 (S06-T05)
 
+> **Đặc tả tham chiếu — không chạy lại script cấu hình từ artifact local.** Tái dùng cấu hình đã duyệt, không nạp data, nhãn hay kết quả local vào Genie/trusted asset. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này chốt cấu hình context tối thiểu dùng chung cho lab Genie của
 [Sprint 6](sprint-plans/sprint-6.md) (S06-T05, tiêu chí A3–A4): nguồn Unity
 Catalog được phép, từ vựng và đơn vị canonical, instructions, câu hỏi mẫu

@@ -1,5 +1,7 @@
 # Chạy live SQL chuẩn Sprint 6 trên warehouse dự án (S06-T04)
 
+> **Hồ sơ lịch sử — không chạy lại probe local bên dưới.** Lượt mới chạy SQL phiên bản hóa trên warehouse Databricks với pin data của replay và giữ statement output theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này ghi kết quả bước kiểm quota ngày và chạy demo SQL chuẩn của
 [S06-T04](sprint-plans/sprint-6.md#m2--dựng-và-chạy-đường-sql-chuẩn) theo
 tiêu chí A1–A2: đầu tiên xác định giới hạn ngày Free Edition còn chặn hay

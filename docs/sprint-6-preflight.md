@@ -1,5 +1,7 @@
 # Preflight Free Edition cho Sprint 6 — Genie
 
+> **Hồ sơ lịch sử — không chạy lại probe local bên dưới.** Phân biệt cấu hình quan sát được với SQL/Genie thực thi; dùng [luật hiện hành](../.agents/rules/execution-evidence.md) cho preflight mới.
+
 Tài liệu này chốt điều kiện môi trường cho [kế hoạch Sprint 6](sprint-plans/sprint-6.md)
 (S06-T01, tiêu chí A3) tại thời điểm probe 2026-12-11. Mọi kiểm tra đều là đọc
 qua Databricks CLI với profile đã duyệt `AI-Incident-Commander`, ngoại trừ một

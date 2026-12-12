@@ -1,5 +1,7 @@
 # Chuẩn bị kịch bản smoke tái lập cho agent điều tra
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh đọc fixture/case local.** Chỉ dùng input inline tối thiểu cho smoke logic; ca replay phải có nguồn từ pipeline trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 > Trạng thái: đây là bản **chuẩn bị kịch bản và kiểm tra trường input**, không phải bằng chứng chạy model, judge hay runtime Databricks. Code trong repo không gọi dịch vụ, không đọc `data/`, không sinh output theo case riêng và không công bố kết luận chất lượng. Kịch bản dùng để chạy thật ở bước có route model đã duyệt; khi đó mới đối chiếu quan sát Gold, citation và trace.
 
 Tài liệu này nối [hợp đồng điều tra](agent-investigation-contract.md), [chế độ cấp context và phiên](context-delivery-session.md) và [trace an toàn](safe-trace-recording.md). Nó chỉ định nghĩa **cách đặt hai ca điều tra và một follow-up** trên cùng một cấu hình, để phần chạy thật sau này không phải đổi scope giữa chừng.

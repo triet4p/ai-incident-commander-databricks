@@ -1,5 +1,7 @@
 # Chấm retrieval-only bằng kỳ vọng riêng tư
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Có thể dùng lại thuật toán và rubric contract, không dùng export, bộ nhãn hoặc scorer chạy local để tạo verdict. Chấm trên Databricks compute với quyền scorer cách ly theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Bộ scorer **local-only** (`retrieval_scoring.py`, `retrieval_expected.py`, `retrieval_export.py`) chấm kết quả truy hồi đã export. Nó không phải notebook Databricks, không được import hay chạy trong workspace, không đọc corpus/Volume và không tự sinh nhãn. Đầu vào chỉ gồm:
 
 1. Một file kỳ vọng riêng tư dưới `data/` (ignored), do người chấm tự viết trước khi xem kết quả.

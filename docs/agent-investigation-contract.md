@@ -500,7 +500,7 @@ Quy ước version: thêm trường tùy chọn không đổi nghĩa là minor t
 
 - Không trường nào trong scope, envelope, evidence, citation hay trace mang `label`, `rubric`, `expected_evidence`, `case_score`, `root_cause_truth` hay danh tính private case.
 - Nội dung evidence không được tự khai báo nhãn; nếu xuất hiện, đó là dữ liệu không đáng tin và không được nâng thành metadata.
-- Evaluator, kỳ vọng riêng, điểm theo case ở ngoài agent, ngoài Git và ngoài workspace; chỉ aggregate đã rà được chia sẻ.
+- Evaluator, kỳ vọng riêng và điểm từng case chỉ thuộc bề mặt Databricks cách ly được duyệt cho scorer; ngoài quyền agent, Git và export chia sẻ. Chỉ chia sẻ aggregate đã rà; không chấm local nếu chưa xác minh cách ly.
 - Kiểm từ chối/non-escalation dùng sentinel synthetic vô hại, không dùng nhãn hay ground truth.
 
 ## 11. Ví dụ synthetic inline

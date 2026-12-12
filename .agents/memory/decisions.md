@@ -160,3 +160,17 @@
 **Alternatives considered:** Keep curated fixtures per sprint (rejected by owner: fixtures bypass the pipeline and can't prove the flow works).
 **Reason:** Learning Databricks means proving the real data flow end to end; a fixture at layer N asserts what the pipeline should produce instead of running it.
 **Consequences:** No legacy: checked-in fixture-result files (S03/S05/S07/S08 cohort files) are trash — delete, don't keep. Any rerun regenerates from raw seeds on Databricks. Reviewed logic stays in specs/guides, not in data files.
+
+## [2026-12-12] Replay S01–S08 from raw before adding features
+
+**Decision:** Make S09 the Databricks-first replay gate for S01–S08: execute versioned source from the Databricks Git folder and recreate the project’s synthetic data from raw on Databricks.
+**Alternatives considered:** Finish file migration alone or start MCP using the existing mix of local, CLI-observed and platform evidence.
+**Reason:** Owner requires a living, reproducible system on Databricks; relocating files or rerunning selected demos cannot prove causal lineage or that each target runtime can perform the work.
+**Consequences:** Historical evidence and closures keep their original scope. S09 needs new platform evidence and retires the incompatible run paths. MCP, multi-agent, evaluation and deployment move to S10, S11, S12 and S13 respectively; they consume only capabilities verified for their target runtimes.
+
+## [2026-12-12] Enforce Databricks-first beyond the replay sprint
+
+**Decision:** Apply the [execution and evidence rules](../rules/execution-evidence.md) to all future work: keep project data on Databricks, run versioned code from its Git folder, and accept only target-runtime evidence for features.
+**Alternatives considered:** Leave the requirements in the S09 plan; treat ignored `data/` or old upload scripts as supported fallbacks.
+**Reason:** Earlier project rules, README and operational guides still told agents to generate or score data locally. A sprint plan alone does not override those instructions at their entry points.
+**Consequences:** This supersedes earlier entries that allow local project data, offline fixture generation, detached source uploads or local scoring. Those entries remain for history. A guide describing a retired route is not authority to execute it.

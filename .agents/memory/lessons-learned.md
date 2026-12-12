@@ -1,5 +1,7 @@
 # Lessons learned
 
+> Historical records, not execution instructions. Do not reuse local `data/` paths or old upload/scorer workarounds. Follow the [current execution and evidence rules](../rules/execution-evidence.md).
+
 ## [2026-12-02] Unity Catalog reports BIGINT columns as LONG
 
 **Symptom:** The post-create Bronze schema guard rejected `ingest_batch` even though the declared table schema matched the contract.

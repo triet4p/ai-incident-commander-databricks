@@ -1,5 +1,7 @@
 # Chạy pipeline dữ liệu bằng notebook Databricks
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Dùng để đọc giao diện notebook, bất biến và evidence đã lấy. Không sinh/stage/validate/upload fixture local, không chạy từ source rời. Sinh raw và chạy từ Git folder trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md) và [kế hoạch S09](sprint-plans/sprint-9.md).
+
 T23 giữ nguyên fixture thất bại trước đó cùng các row `PARTIAL`/quarantine; không sửa hay replay fixture này. Một fixture riêng dùng cùng topology clock, natural keys và `source_version` hiện có đã chạy đủ Bronze → Silver → Gold → corpus trên Serverless. Một thử nghiệm riêng tạo lỗi có thể đảo ngược tại URI corpus mới chưa tồn tại: Bronze, Silver và Gold đã bền vững trước khi Corpus dừng; sau khi chỉ bỏ marker do thử nghiệm tạo, replay chính xác cùng code SHA, input, manifest và widgets đạt `COMPLETE`. Rerun sau hoàn tất không chạy stage nào.
 
 ## Trạng thái các stage

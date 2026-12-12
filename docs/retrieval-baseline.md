@@ -39,7 +39,7 @@ Envelope mang `snapshot.batch_id`, `manifest_version`, `snapshot_sha256`, `query
 | `as_of_utc` | Có | Cutoff có offset ISO-8601, ví dụ `2030-04-15T14:20:00Z`. |
 | `k` | Có | Mặc định `3`; phải là số nguyên dương. |
 | `validity_policy` | Có | `CURRENT_AT_AS_OF` (mặc định) hoặc `INCLUDE_HISTORICAL`. |
-| `query_set_path` | Không | Đường JSON trong `data/` bị ignore; nếu trống dùng bộ demo synthetic inline. |
+| `query_set_path` | Có cho nghiệm thu | Đường dẫn tập query đã duyệt trên Databricks, không chứa nhãn. Demo inline mặc định chỉ để minh họa, không phải ca nghiệm thu. |
 
 File query set là danh sách nhỏ (`1..20`) gồm **duy nhất** `case_id` và `query_text`:
 
@@ -51,7 +51,7 @@ File query set là danh sách nhỏ (`1..20`) gồm **duy nhất** `case_id` và
 ]
 ```
 
-Đây là fixture tổng hợp để chạy thử, **không** phải câu hỏi case thật và không chứa expected evidence. Với câu hỏi công khai thật, chỉ đặt file trong `data/` cục bộ (đã ignore), không đưa vào Git, Volume, index hay output chia sẻ. Notebook từ chối field lạ để chặn nhãn evaluator lọt vào kết quả; identity/runtime của việc đọc file local đó vẫn do người chạy kiểm.
+Ví dụ này minh họa hợp đồng, không phải dữ liệu nghiệm thu. Tập query dùng để chạy thật phải ở bề mặt Databricks được duyệt, không chứa expected evidence; notebook từ Git folder đọc tập query trong đúng scope. Không nạp tập query từ `data/` hoặc đưa rubric vào corpus/index/output chia sẻ.
 
 ## Tái tạo
 
@@ -88,7 +88,7 @@ Test cũng kiểm biên cutoff (availability bằng cutoff được tính, `vali
 - Token hóa chỉ dùng ASCII và độ dài tối thiểu 3; văn bản không có token ASCII sẽ không sinh match. Không có stopword, phrase search hay similarity ngữ nghĩa; đây là lựa chọn thiết kế để đo, không phải giới hạn của Databricks.
 - Đơn vị `DOCUMENT` thô: một hit có thể chứa nhiều expected span; khi so với chunk ở bước sau phải dùng cùng chuẩn chứng cứ và quy tắc chống tính lặp do overlap, nếu không thì không được quy khác biệt cho riêng chunking.
 - Không có LLM, system prompt, tool calling, orchestration, context preload, scorer private, native endpoint/index hay bảng Delta mới trong phạm vi này. Chưa có bằng chứng quota/embedding/query native; mọi tuyên bố native vẫn là gap mở của T01/T09/T12.
-- Không đưa dữ liệu thực, ground truth, secret hay kết quả chấm theo case vào Git/workspace/export. `data/` bị ignore; ignore không xóa dữ liệu đã có trong history, nên phải rà tracked tree trước khi đồng bộ.
+- Dữ liệu ở Databricks; ground truth và điểm từng case chỉ scorer được phép đọc. Không đưa dataset, secrets hay điểm riêng vào Git, agent hoặc export chia sẻ. Rà tracked tree trước khi đồng bộ; `.gitignore` không xóa history.
 
 ## Liên quan
 

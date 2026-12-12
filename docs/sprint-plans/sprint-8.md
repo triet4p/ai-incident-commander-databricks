@@ -1,6 +1,8 @@
 # Sprint 8 — Context compaction
 
-**Trạng thái:** Chưa bắt đầu. [Milestone S08](../PLAN.md#s08) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
+> **Kế hoạch lịch sử.** Không dùng fixture/output compaction local, không chạy lại script từ artifact cũ. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
+**Trạng thái lịch sử:** Đã đóng với evidence cohort, ref-verify và một inference; guide c2 và migration chưa qua review. [Milestone S08](../PLAN.md#s08) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
 
 ## Mục tiêu và artifact demo
 

@@ -22,6 +22,8 @@ Dữ liệu có thể là synthetic để tránh phụ thuộc dữ liệu propr
 
 ## Nguyên tắc ranh giới kiến trúc
 
+- Databricks là nơi lưu dữ liệu và chạy nghiệp vụ. Sinh raw trên compute và tạo dữ liệu dẫn xuất theo luồng thật; notebook và code nghiệp vụ chạy từ Git folder đã đối chiếu SHA. Máy dev chỉ soạn, smoke và điều khiển/quan sát. Nghiệm thu trên runtime đích theo [luật thực thi và provenance](../.agents/rules/execution-evidence.md), không theo runbook local lịch sử.
+
 - Thiết kế hướng đến context phù hợp theo nhu cầu: chỉ đưa vào thông tin, kết quả tool và chỉ dẫn liên quan; ưu tiên truy xuất đúng lúc thay vì nạp mọi thứ vào prompt.
 - Thiết lập baseline single-agent trước. Chỉ thêm specialist/subagent khi có câu hỏi đánh giá cụ thể; kết quả bàn giao giữa các agent nên giới hạn ở bằng chứng, kết luận, bất định và trạng thái cần thiết, không mặc định chuyển toàn bộ lịch sử.
 - Coi memory theo phiên, memory dài hạn, dữ liệu truy xuất và trạng thái tác vụ là các khái niệm cần phân biệt. Nơi lưu trữ và cách triển khai còn mở.

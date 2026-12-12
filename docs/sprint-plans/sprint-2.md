@@ -1,5 +1,7 @@
 # Sprint 2 — Nền dữ liệu sự cố giả lập
 
+> **Kế hoạch lịch sử.** Yêu cầu sinh và upload dữ liệu từ local không còn hiệu lực; replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
 **Trạng thái: Hoàn thành.** [S02 trong kế hoạch tổng thể](../PLAN.md#s02) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Kết quả và điều chỉnh phạm vi S01](sprint-1.md#quyết-định-và-điểm-chặn).
 
 ## Mục tiêu và ranh giới

@@ -1,5 +1,7 @@
 # Sprint 4 — Single-agent baseline
 
+> **Kế hoạch lịch sử.** Không nâng kết quả local thành runtime PASS hay dùng demo fixture thay nguồn thật. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
 **Trạng thái: Đã đóng (T01–T18 đạt gate; snapshot `3afc2878`).** [S04 trong kế hoạch tổng thể](../PLAN.md#s04) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Bàn giao S03](sprint-3.md) · [Quy tắc dự án](../../.agents/rules/project.md).
 
 ## Mục tiêu và phạm vi

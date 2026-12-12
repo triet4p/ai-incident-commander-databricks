@@ -1,5 +1,7 @@
 # Đặc tả bộ ca Sprint 6 cho truy vấn định lượng (S06-T02)
 
+> **Đặc tả tham chiếu, không phải runbook hiện hành.** Dùng lại định nghĩa metric và ca biên, không chạy probe local hoặc đọc nhãn S06 từ `data/`. Replay dùng Gold mới và scorer/đối chứng trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này chốt bộ ca, selector và kỳ vọng local cho các task SQL chuẩn
 (S06-T03/T04) và Genie (S06-T05/T06) trong [kế hoạch Sprint 6](sprint-plans/sprint-6.md),
 theo tiêu chí A1–A2. Mọi kỳ vọng số đều tính local từ fixture xác định

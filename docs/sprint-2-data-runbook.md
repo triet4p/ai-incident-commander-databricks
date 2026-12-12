@@ -1,5 +1,7 @@
 # Tự dựng và chạy dữ liệu Sprint 2
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Không sinh, đọc, stage hoặc chuyển fixture/case từ local. Replay S02 bằng raw được tạo trên Databricks và notebook Git folder theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Hướng dẫn này dành cho người học muốn tự tạo fixture giả lập, đưa dữ liệu qua Bronze → Silver → Gold và bàn giao corpus trên Databricks Free Edition. Đây là luồng **notebook Databricks** mặc định: transform chạy trong notebook compute, tiến độ được suy ra từ output bền vững, và CLI local chỉ dùng để sinh fixture/kiểm thử. Các bước thao tác UI Catalog Explorer/SQL Editor để smoke trên workspace là phần thủ công riêng của T13; SQL Editor chỉ đọc, không thay thế việc chạy notebook.
 
 Hướng dẫn end-to-end cho notebook (staging, Environment/dependency setup, Jobs parameters/widgets, completion, rerun và readback) nằm tại [runbook notebook, §0 và §7](notebook-pipeline.md#0-cài-dependency-trên-notebook-compute) và [submission/rerun evidence](notebook-pipeline.md#7-chạy-toàn-luồng-bằng-một-notebook). Theo hướng dẫn đó thay vì lặp cấu hình ở đây; [T23 evidence](../artifacts/sprint-2/s02-t23/strict-resume.md) ghi nhận lần chạy hoàn chỉnh và exact rerun.

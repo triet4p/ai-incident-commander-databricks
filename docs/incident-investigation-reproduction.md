@@ -1,5 +1,7 @@
 # Tái tạo điều tra sự cố từ notebook Databricks
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay dùng source từ Git folder và Gold/corpus của pipeline mới, không dùng demo synthetic observation, dữ liệu hay output local làm chứng cứ. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 > **Trạng thái hiện tại:** T14 chưa đạt kiểm chứng end-to-end vì evidence sanitized mới nhất ghi nhận một Gold `HIT` đã giao, sau đó `ERROR` / `INVALID_ANSWER`; không có câu trả lời được publish hay citation pass. Các probe trước đó từng dừng ở `OUTPUT_TRUNCATED` hoặc `PAYLOAD_LIMIT`; không gộp các phân loại khác nhau thành một nguyên nhân. T15 giữ native retrieval **tắt**; `ONLINE`/`ready` không chứng minh cutoff/as-of. Demo hai ca present/missing, follow-up, mở lại trace và UI evidence chưa được xác minh hoàn tất. Hướng dẫn mô tả code và cách tự làm lại; không thay bằng chứng runtime.
 >
 > Hãy phân biệt **Đã quan sát** (được hồ sơ sanitized xác nhận), **Có trong code** (chưa chứng minh chạy ở runtime), **Hướng dẫn** (cần tự làm lại) và **Chưa xác minh**. Một notebook/job `SUCCESS` tự nó không chứng minh đã gọi model, dùng tool, đọc đúng dữ liệu hay ghi trace.

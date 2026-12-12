@@ -1,5 +1,7 @@
 # Sprint 1 — Khởi tạo và kiểm chứng khả thi
 
+> **Kế hoạch lịch sử.** Phạm vi và kết quả đóng sprint được giữ nguyên; thực thi mới theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
 **Trạng thái: Hoàn thành (theo phạm vi điều chỉnh được người dùng duyệt 2026-12-01).** [S01 trong kế hoạch tổng thể](../PLAN.md#s01) · [Bối cảnh dự án](../PROJECT_CONTEXT.md) · [Quyết định đã ghi nhận](../../.agents/memory/decisions.md)
 
 ## Mục tiêu và tiêu chí hoàn thành

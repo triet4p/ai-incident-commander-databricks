@@ -1,6 +1,8 @@
 # Sprint 6 — Genie cho dữ liệu có cấu trúc
 
-**Trạng thái:** Chưa bắt đầu. [Milestone S06](../PLAN.md#s06) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
+> **Kế hoạch lịch sử.** Không lấy fixture/kết quả local để đối chiếu SQL hay cấu hình Genie. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
+**Trạng thái lịch sử:** Đã đóng theo nhánh bị chặn quota; SQL live và lượt hỏi Genie chờ replay. [Milestone S06](../PLAN.md#s06) · [Giới hạn Free Edition](../PLAN.md#free-edition-giới-hạn-đã-đối-chiếu-và-phần-phải-thử) · [Bối cảnh dự án](../PROJECT_CONTEXT.md).
 
 ## Mục tiêu và artifact demo
 

@@ -1,5 +1,7 @@
 # Đối chiếu Genie với SQL chuẩn Sprint 6 (S06-T06)
 
+> **Hồ sơ lịch sử — không chạy lại script local bên dưới.** Lượt mới dùng câu trả lời Genie thật và SQL đối chứng trên cùng pin Databricks, không nạp kết quả local vào câu hỏi hay context. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này ghi lượt hỏi thật lên lab Genie riêng của Sprint 6 trong
 [Sprint 6](sprint-plans/sprint-6.md) (S06-T06, tiêu chí A4): cùng bộ input
 tối thiểu đã pin ở [đặc tả bộ ca](sprint-6-case-spec.md), trên lab đã tạo

@@ -1,5 +1,7 @@
 # Sprint 5 — Mở rộng dữ liệu có cấu trúc và phi cấu trúc
 
+> **Kế hoạch lịch sử.** Giữ gate hiệu chuẩn đã duyệt; hướng dẫn `data/`, `CLI-first` và nhãn ngoài workspace không còn hiệu lực. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
 **Trạng thái: SPRINT ĐÃ ĐÓNG (2026-12-11).** T01–T13e đóng, mọi review PASS (T13c PASS vòng 2 dưới gate chunk đã sửa). Live: Bronze 32.024, Silver đúng 24 quarantine thiết kế, corpus v2 108/64, Gold 36/36, holdout 8/15 trong dải, freeze `cc407677`, snapshot `90d6c2d9`. Guide `docs/sprint-5-reproduction.md`.
 
 ## Vì sao có sprint này

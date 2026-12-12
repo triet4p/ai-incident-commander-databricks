@@ -1,5 +1,7 @@
 # Hợp đồng dữ liệu sự cố giả lập
 
+> **Đặc tả tham chiếu, không phải runbook hiện hành.** Giữ schema, khóa và lineage. Mọi ví dụ sinh, lưu hoặc nạp fixture/case local và lệnh pipeline local bên dưới là lịch sử, không chạy lại. Theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 > Hợp đồng này mô tả mô hình dữ liệu sự cố giả lập. S02-T05 đã triển khai nạp Bronze có guard; S02-T06 triển khai Silver normalization, integrity checks và quarantine; S02-T07 bổ sung Gold diagnostic timeline và truy vấn context bounded theo cutoff/window, có lineage về Bronze và phát hiện telemetry thiếu. S02-T08 bổ sung corpus file có version/hash trong managed Bronze Volume và allowlist manifest Gold. [Summary T07](../artifacts/sprint-2/s02-t07/summary.md) ghi smoke Gold và preservation; [Summary T08](../artifacts/sprint-2/s02-t08/summary.md) ghi Volume/manifest workspace smoke. Corpus, runner đầu-cuối, least-privilege, identity retrieval riêng và giới hạn UI/quyền còn lại chưa được xác nhận.
 
 ## Phạm vi và bằng chứng workspace

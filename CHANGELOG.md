@@ -69,8 +69,7 @@
 
 ### Changed
 
-- Changed the default data-transform path from CLI/SQL Warehouse commands to Databricks notebooks; the local CLI now generates fixtures, runs tests, and supports legacy read/verification only.
-- Retained the evaluator validator and synthetic tests while moving generated outputs and actual public/private case documents to the ignored project-root `data/` directory.
+- Updated the project run instructions: generate raw data on Databricks, run notebooks and verification code from the pinned Databricks Git folder, and verify features on their target runtime. The README no longer offers a local data pipeline; older runbooks are marked as historical.
 - Changed the adapter's default provider model to the approved `hy4-flash` ID without changing the OpenCode Go route or silently substituting a similar catalog entry.
 - Changed the investigation adapter to omit the application-imposed output-token ceiling while retaining provider limits, response-size bounds, timeout and loop safety; truncated responses remain sanitized.
 - Changed final investigation responses to request one JSON-only object with all five answer sections; runtime JSON parsing and citation validation remain in force.

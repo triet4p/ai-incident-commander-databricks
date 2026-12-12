@@ -1,5 +1,7 @@
 # Điểm vào notebook và giao diện `ResponsesAgent` của agent điều tra
 
+> **Ràng buộc khi chạy:** notebook, `project_src_path` và dependencies phải từ cùng Databricks Git folder đã pin SHA; nguồn đọc của lượt nghiệm thu phải do pipeline Databricks tạo. Fixture inline chỉ để smoke logic, không dùng để nghiệm thu. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 > Trạng thái: **bằng chứng tiền runtime**. Notebook, adapter và wrapper là mã thật,
 > nhưng chưa có notebook nào chạy trên compute Databricks, chưa gọi model, chưa
 > export trace và chưa chạy native retrieval. Mọi kết luận runtime vẫn thuộc T14–T17.

@@ -1,5 +1,7 @@
 # Probe đường gọi Genie từ runtime đích Sprint 6 (S06-T07)
 
+> **Hồ sơ lịch sử — không chạy lại probe local bên dưới.** Nếu route được duyệt, thực thi probe từ Git folder đúng identity Databricks, không dùng readback local để chứng minh runtime. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này ghi lượt probe có điều kiện cho tiêu chí A5 của
 [Sprint 6](sprint-plans/sprint-6.md): xét đường gọi Genie từ runtime đích
 (notebook) thay vì chỉ xác minh lab qua CLI/UI. Kết quả của lượt này là

@@ -1,5 +1,7 @@
 # Tự tái tạo baseline single-agent trên notebook Databricks
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Giữ trace/gate cũ để đối chiếu; lần mới chạy từ Git folder với dữ liệu do pipeline hiện hành sinh ra, không dùng snapshot cũ để bỏ bước hay dùng smoke local thay inference thật. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Hướng dẫn này nối các tài liệu đã có thành **một trình tự duy nhất** để người học tự chạy lại agent chẩn đoán chỉ đọc (`notebooks/agent_investigation.py`) trên **Databricks Free Edition notebook compute**: đồng bộ đúng snapshot → cài dependency trong phiên sạch → chọn snapshot/cutoff tường minh → probe có giới hạn → case đủ chứng cứ / thiếu chứng cứ / follow-up cùng phiên → đọc citation/gap → mở lại trace đã lọc → dừng an toàn.
 
 Các tài liệu nền vẫn là nguồn chuẩn cho từng concern; trang này không thay chúng:

@@ -1,14 +1,10 @@
 # Hướng dẫn tái tạo Sprint 8 — Context compaction (full / trimming / compaction)
 
-Tài liệu này cho phép một phiên sạch tái tạo Sprint 8 theo đúng quyền
-thực có: đối chiếu pin/identity, nạp fixture synthetic đã đóng băng,
-chạy cổng preflight → đặc tả phép chiếu → ca biên/oracle → harness ba
-mode → đối chiếu giữ–mất/truy nguồn → đo lượng context, tất cả ở
-nhánh **local** không cần quyền cloud; rồi đối chiếu nhánh
-**platform** đã chạy thật trên notebook compute (cohort ba mode,
-ref-verify neo checkpoint, model-trace một lượt inference) với lệnh
-tái lập và điều kiện mở lại cho phần còn thiếu. Mọi tuyên bố
-đối chiếu được với bằng chứng đã lọc của S08-T01..S08-T07 và các lượt
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay compaction dựng timeline từ lượt điều tra thật; probe, harness, verify và scorer chạy từ Git folder trên Databricks. Không dùng JSON cohort/output local hoặc upload notebook rời để tái hiện. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
+Hồ sơ ghi lại nhánh local cũ và nhánh **platform** đã chạy thật trên
+notebook compute: cohort ba mode, ref-verify với checkpoint và trace
+một lượt inference. Các kết quả đối chiếu với evidence S08-T01..S08-T07 và các lượt
 live `s08-t07-live/` / `s08-t05-live/` / `s08-t06-live/` (đều PASS c1r1);
 bản ghi nhánh chặn cũ `s08-t07/` giữ nguyên như lịch sử; lượt chạy
 mẫu của T08 (sáu lệnh local từ phiên sạch, đối chiếu hash trước/sau

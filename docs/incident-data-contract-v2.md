@@ -1,5 +1,7 @@
 # Hợp đồng dữ liệu v2 — ngữ nghĩa mới trong ABI đọc hiện có
 
+> **Ranh giới hiện hành:** giữ ABI và đặc tả bẫy; mô tả về nhãn “ngoài workspace” là lịch sử. Nhãn mới phải ở bề mặt Databricks cách ly dành cho scorer, không ở máy dev hay trong quyền agent. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Hợp đồng này bổ sung cho [hợp đồng dữ liệu sự cố giả lập](synthetic-incident-data-contract.md). Nó chốt ngữ nghĩa dữ liệu v2 (đơn vị canonical, alias dùng lại theo thời gian, tính hợp lệ so với khả dụng, độ bao phủ trace một phần, replay và danh tính deployment khi rollback) trong giới hạn schema đọc hiện có: không bảng Silver/Gold mới, không cột mới, không đổi hằng version, không đổi fingerprint snapshot v1. Đầu vào đếm và grain lấy từ [ledger mục tiêu v2](synthetic-data-targets.md); các trần nền tảng (một endpoint, một warehouse `2X-Small`, không index trong sprint này) lấy từ [preflight nền tảng](data-platform-preflight.md).
 
 ## 1. Định danh batch, selector và profile v2

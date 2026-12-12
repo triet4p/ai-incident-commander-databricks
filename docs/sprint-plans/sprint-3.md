@@ -1,5 +1,7 @@
 # Sprint 3 — Retrieval và chất lượng chứng cứ
 
+> **Kế hoạch lịch sử.** Giữ tiêu chí truy hồi; không dùng export/local evaluator cũ để nghiệm thu. Replay theo [luật hiện hành](../../.agents/rules/execution-evidence.md) và [S09](sprint-9.md).
+
 **Trạng thái: Hoàn thành.** [S03 trong kế hoạch tổng thể](../PLAN.md#s03) · [Bàn giao S02](sprint-2.md) · [Quy tắc dự án](../../.agents/rules/project.md).
 
 ## Mục tiêu và ngoài phạm vi

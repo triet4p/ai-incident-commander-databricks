@@ -1,5 +1,7 @@
 # Trace tối thiểu cho một lần điều tra
 
+> **Ràng buộc khi chạy:** trace/artefact nghiệm thu do runtime Databricks tạo và lưu trên Databricks; smoke local chỉ kiểm logic lọc với input inline, không làm evidence của một lượt chạy thật. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Trang này mô tả projection trace allowlist trước khi ghi/export. Mặc định code
 không gọi model, Databricks hay mạng; bridge chỉ gọi MLflow khi operator bật rõ
 đúng experiment sau khi filter client-side đã cài.

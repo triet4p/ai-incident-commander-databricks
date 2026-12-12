@@ -1,5 +1,7 @@
 # Tái tạo Sprint 5 (fleet-v2) từ một phiên sạch
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Không stage/upload fleet fixture từ local hoặc chấm/validate local. Lượt mới sinh từ raw trên Databricks, chấm trên compute với ACL scorer theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 > **Trạng thái tài liệu:** hướng dẫn tái tạo chính thức của Sprint 5, viết và kiểm chứng lại trong S05-T13e (2026-12-11). Mỗi lệnh dưới đây ghi rõ đầu ra kỳ vọng và kết quả đã quan sát khi chạy lại; phần nào **chưa** kiểm chứng trong T13e được nói thẳng như vậy, không suy diễn từ hồ sơ cũ.
 >
 > **Quy ước đọc:**

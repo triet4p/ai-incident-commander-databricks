@@ -1,5 +1,7 @@
 # Bộ sinh dữ liệu sự cố giả lập
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Có thể dùng lại logic generator và hợp đồng raw. Cấm lệnh generate/stage/ingest local để tạo đầu vào Databricks; chỉ sinh raw trên compute từ source trong Git folder theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Lệnh `generate` tạo fixture nguồn/tài liệu giả lập theo [hợp đồng dữ liệu](synthetic-incident-data-contract.md) và ba walkthrough trong [đặc tả kịch bản](synthetic-incident-scenarios.md). Lệnh chạy cục bộ, không gọi dịch vụ ngoài, không đọc dữ liệu thật và không kết nối Databricks. `ingest-bronze` là lệnh riêng, chỉ chạy khi người dùng chỉ rõ profile và SQL Warehouse.
 
 ## Chuẩn bị

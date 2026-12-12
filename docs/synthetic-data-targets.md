@@ -1,5 +1,7 @@
 # Mục tiêu dữ liệu v2 và kiểm kê fixture v1
 
+> **Đặc tả tham chiếu và kiểm kê lịch sử — không chạy lại lệnh kiểm kê local.** Giữ mục tiêu/gate đã duyệt, tạo và đo dữ liệu mới trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Tài liệu này chốt khung đo cho Sprint 5: số liệu v1 đo được trên fixture hiện tại, mục tiêu v2 chọn đúng một giá trị trong mỗi dải của kế hoạch, quota case và giao thức hiệu chuẩn. Mọi con số đều kèm mẫu số, đơn vị và cách đo; không có tuyên bố chất lượng retrieval hay agent.
 
 Phạm vi của tài liệu này chỉ là khung đo. Nó không đổi generator, schema hay pipeline, không chốt quyết định thuộc S05-T02 về hợp đồng đọc, và không publish lên Databricks. Các quyết định cần đổi giao diện đọc được nêu tên riêng ở mục 9 để T02 quyết, không tự áp dụng ở đây.

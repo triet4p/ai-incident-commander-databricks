@@ -1,14 +1,10 @@
 # Hướng dẫn tái tạo Sprint 7 — Memory với checkpoint xuyên phiên (Lakebase)
 
-Tài liệu này cho phép một phiên sạch tái tạo Sprint 7 theo đúng quyền thực
-có trên workspace Free Edition của dự án: đối chiếu pin/identity, nạp
-fixture local, chạy đúng cổng preflight → hợp đồng/store-read →
-negative control + context budget ở nhánh local, rồi đi tiếp nhánh live
-đã mở (lab `s07-memory-lab` duy nhất, checkpoint A v1) theo trình tự
-phiên sạch của mục 4.4 trong TTL của record. Hết TTL, reader đúng hợp
-đồng phải báo cũ: mục 8 ghi cách kiểm lại lab đã có và tạo checkpoint
-tươi (việc ghi lượt mới cần ủy quyền riêng) trước khi chạy lại các số
-live. Mọi tuyên bố đều đối chiếu được với bằng chứng đã lọc của
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Checkpoint mới phải do session điều tra thật trên Databricks sinh và được đúng runtime Databricks đọc lại. Cấm tạo từ fixture, dùng driver/harness local để thay đường notebook hoặc bơm checkpoint cũ. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
+Hồ sơ ghi lại phiên bản hợp đồng và đường nghiệm thu cũ: fixture/harness local
+rồi kiểm riêng lab `s07-memory-lab` với checkpoint A v1. TTL và identity trong
+hồ sơ chỉ có giá trị cho lượt đó. Mọi tuyên bố đối chiếu với bằng chứng đã lọc của
 S07-T01..S07-T07 (nhánh local, blocked-live lịch sử, drill và các đợt
 live); guide là bản tổng hợp — lượt chạy mẫu c2 (bốn lệnh local khớp
 pin + một lệnh đọc live trong TTL) được ghi riêng ở

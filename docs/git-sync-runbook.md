@@ -1,6 +1,6 @@
 # Đồng bộ Git folder Databricks an toàn
 
-Hướng dẫn này đồng bộ một snapshot đã được duyệt theo thứ tự **local → GitHub → Databricks Git folder**. Dùng cho code/notebook/config công khai, không phải upload fixture hay dữ liệu. Tất cả lệnh Git dưới đây chạy từ PowerShell tại gốc repository; thay các placeholder bằng giá trị đã xác minh, không ghi token/password vào lệnh hoặc tài liệu.
+Hướng dẫn này đồng bộ một snapshot đã được duyệt theo thứ tự **local → GitHub → Databricks Git folder**. Chỉ đồng bộ code, notebook và cấu hình không nhạy cảm; không upload fixture, data, output hay notebook rời. Chạy code nghiệp vụ và bộ kiểm từ đúng Git folder/branch/SHA; không trỏ `project_src_path` hay dependency sang checkout khác. Lệnh Git dưới đây chạy từ PowerShell tại gốc repository và chỉ thao tác source/metadata. Xem [luật thực thi và evidence](../.agents/rules/execution-evidence.md).
 
 ## Điều kiện và nguyên tắc dừng
 
@@ -158,4 +158,4 @@ Apply environment rồi chạy lại các cell trong Python process mới khởi
 
 Hồ sơ nghiệm thu T21 ghi nhận rằng tại lần đồng bộ đó, local `HEAD`, GitHub `refs/heads/main` và Databricks Git folder `head_commit_id` cùng bằng commit đã duyệt `9a07b981f0345e1a10ca54b4d9c83c56dcbe487495f356ebcc3b7137e5d35134`; Git folder sạch trước/sau update. Năm notebook được nhận dạng/export và 41 hash source/dependency trong allowlist khớp nhau. Push là fast-forward thông thường và Repo update không dùng force/discard. Đây là kết quả lịch sử được tóm tắt tại đây, không khẳng định ref hiện vẫn ở cùng SHA.
 
-T21 **không** chạy notebook nghiệp vụ hay pipeline. T23 vẫn là gate riêng cho cài requirements/kiểm tra import trong phiên sạch và chạy/rerun notebook thực tế; chỉ làm theo [runbook notebook](notebook-pipeline.md) khi điều kiện T21/T22 và các kiểm tra ref/SHA hiện tại đã đạt. Code notebook trong Git folder đã đồng bộ không chứng minh notebook đã chạy thành công.
+T21 **không** chạy notebook nghiệp vụ hay pipeline. Đồng bộ code không chứng minh notebook đã chạy; dùng [kế hoạch replay S09](sprint-plans/sprint-9.md) để xác minh compute, sinh raw trong Databricks và chạy lại các gate. [Hồ sơ notebook T23](notebook-pipeline.md) chỉ mô tả cách đã chạy trước đây; không làm lại bước stage/upload local.

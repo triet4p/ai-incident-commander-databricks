@@ -1,5 +1,7 @@
 # Dữ liệu đánh giá cục bộ
 
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Các path `data/` và validator local chỉ ghi cách đã dùng trước S09. Lượt mới dùng input do Databricks tạo và nhãn chỉ ở phạm vi Databricks được duyệt cho scorer. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+
 Mọi dữ liệu thực tế của dự án phải nằm trong thư mục `data/` ở gốc repository. `.gitignore` loại trừ toàn bộ thư mục này, bất kể file là input công khai, rubric riêng tư hay output sinh tự động. Dữ liệu vẫn ở cùng thư mục dự án; không chuyển sang repository, branch hay worktree khác.
 
 ## Phân loại dữ liệu

@@ -83,7 +83,7 @@ Walkthrough này có chuỗi bằng chứng đa nguồn, một tín hiệu đố
 
 Các nguồn có thể đưa vào retrieval là allowlist theo từng incident: topology cần thiết, metrics/logs/traces được phép, deployment, alert, incident/events chỉ ghi nhận quan sát, runbook đúng phiên bản và postmortem lịch sử đã công bố. Câu hỏi/context có thể nêu phạm vi sự cố và cutoff. Tài liệu đặc tả này là tài liệu thiết kế, không phải corpus retrieval.
 
-Input case công khai chỉ lưu cục bộ tại `data/public/historical-agent-inputs.json`. Chỉ giữ `case_id` và `agent_input` trung tính; không thêm kết luận, nhãn, đáp án hoặc metadata nội bộ vào input hay retrieval. Đây là case document thực tế nên bị ignore và không được đưa vào Git history.
+Input case dùng khi chạy thật phải nằm trên Databricks và truy được về dữ liệu của lượt replay. Chỉ cấp `case_id` và `agent_input` trung tính; không thêm kết luận, nhãn, đáp án hoặc metadata nội bộ vào input hay retrieval. Không lấy case từ `data/` local hoặc đưa vào Git.
 
 ## Tài liệu liên quan
 

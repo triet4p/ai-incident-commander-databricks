@@ -230,7 +230,7 @@ Quy ước filter:
 | `revision_state` | Có | `CLEAN`, `HISTORICAL`, `REVISION_CONFLICT`. |
 | `snippet` | Không | Trích đoạn giới hạn để đọc; không phải nguồn thẩm quyền và không chứa toàn văn trong export chia sẻ. |
 
-Không có trường nào mang nhãn evaluator, expected evidence, rubric, kết luận root cause hay quyền truy cập. Nếu cần hiển thị body, chỉ hiển thị trong phiên local được phép; export chia sẻ chỉ chứa metadata/khóa/span và trích đoạn đã rà. Một hit chỉ có nghĩa trong envelope scope của nó; nếu export tách rời, phải kèm `snapshot`, `as_of_utc`, `unit_config_sha256`, `k` và filter để không mất ngữ cảnh as-of.
+Không có trường nào mang nhãn evaluator, expected evidence, rubric, kết luận root cause hay quyền truy cập. Nếu cần hiển thị body, chỉ hiển thị trong bề mặt Databricks được cấp quyền; record chia sẻ chỉ chứa metadata/khóa/span và trích đoạn đã rà. Một hit chỉ có nghĩa trong envelope scope của nó; nếu export tách rời, phải kèm `snapshot`, `as_of_utc`, `unit_config_sha256`, `k` và filter để không mất ngữ cảnh as-of.
 
 ### 4.3 Trạng thái kết quả: phân biệt rỗng, thiếu và lỗi
 
@@ -357,8 +357,8 @@ Mọi body, snippet, metadata, tiêu đề, link hoặc chuỗi giống lệnh t
 ### 6.3 Ranh giới evaluator và dữ liệu
 
 - Corpus, manifest, Volume, index, notebook, export và media chỉ chứa nội dung synthetic được phép và metadata cần cho truy hồi.
-- Mọi dataset, case document thực tế và output truy hồi/eval cục bộ nằm dưới `data/` (đã ignore); Git chỉ chứa mã, hướng dẫn/config không nhạy cảm và fixture synthetic inline. Ignore không xóa dữ liệu đã có trong history.
-- Expected evidence, rubric, nhãn case và kết quả chấm theo case là **riêng tư**: chỉ nằm cục bộ dưới `data/` (đã ignore) hoặc ngoài Databricks workspace, không lên Volume/index/notebook/export/ảnh/video và không vào Git.
+- Dataset, case document và output truy hồi/eval ở Databricks; không lưu/chấm trên máy dev. Git chỉ chứa mã, hướng dẫn/config không nhạy cảm và smoke input synthetic inline tối thiểu.
+- Expected evidence, rubric, nhãn và kết quả chấm theo case chỉ thuộc bề mặt Databricks đã duyệt dành riêng cho scorer. Không vào Git, corpus/index, notebook/output agent, export chia sẻ hay ảnh/video. Chưa chứng minh ACL thì chưa chạy nhánh chấm.
 - Không suy nhãn từ thứ hạng, từ tài liệu "trông đúng" hay từ score. Nếu S02 không có nhãn ở grain đoạn, scorer phải xác lập kỳ vọng riêng có biện minh (S11), không lấy kết quả retrieval làm ground truth.
 - Không gửi ground truth/private case vào bất kỳ lần thử từ chối truy cập nào.
 
@@ -386,7 +386,7 @@ Trước khi chạy bất kỳ so sánh nào, tạo một bản ghi bất biến
 | --- | --- |
 | `comparison_id` | ID duy nhất của phép so sánh. |
 | `frozen_at_utc` | Thời điểm khóa. |
-| `queries` | Danh sách `case_id` công khai, `query_sha256`, `as_of_utc`, `validity_policy`, `filters`, `k`. Query text đầy đủ ở `data/`, không vào Git. |
+| `queries` | Danh sách `case_id` công khai, `query_sha256`, `as_of_utc`, `validity_policy`, `filters`, `k`. Query text đầy đủ chỉ ở bề mặt Databricks được duyệt, không vào Git. |
 | `snapshot` | `batch_id`, `manifest_version`, `snapshot_sha256`, số row đã xác minh. |
 | `configs` | `engine.id`, `unit_kind`, `unit_config_sha256`, `ranking.config_sha256`, `score_kind`. |
 | `metrics_version` | Phiên bản định nghĩa chấm, ví dụ `retrieval-metrics-v1`. |
@@ -719,7 +719,7 @@ Hợp đồng này **không** thay thế bằng chứng runtime cho A1/A2/A4/A5;
 - [Hợp đồng dữ liệu sự cố giả lập](synthetic-incident-data-contract.md) — nguồn manifest, `document_version`, hash/lineage và corpus S02.
 - [Chạy pipeline bằng notebook Databricks](notebook-pipeline.md) — batch/manifest, corpus publication và ranh giới stage.
 - [Kịch bản sự cố synthetic](synthetic-incident-scenarios.md) — ngữ nghĩa runbook/postmortem và walkthrough.
-- [Dữ liệu đánh giá cục bộ](evaluation-data.md) — `data/` ignored, rubric/input riêng tư và ranh giới evaluator.
+- [Hồ sơ đánh giá lịch sử](evaluation-data.md) — xem cấu trúc và ranh giới evaluator; không dùng đường local cũ.
 - [Kế hoạch Sprint 3](sprint-plans/sprint-3.md) — A1–A6, T02 và thứ tự task.
 - [Bằng chứng preflight AI Search](../artifacts/sprint-3/s03-t01/summary.md) · [review](../artifacts/sprint-3/s03-t01/review.md) — trạng thái native đã biết/chưa biết.
 - [Quyết định kiến trúc](../.agents/memory/decisions.md) — các quyết định nền được giữ nguyên.

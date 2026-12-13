@@ -9,7 +9,11 @@
 # MAGIC   checkpoint schema, table and effective privileges are present.
 # MAGIC   The connect is staged (DNS, TCP, TLS, auth) so a failure names the
 # MAGIC   closed phase with per-phase timings and the raw error class /
-# MAGIC   SQLSTATE / errno — never an error message, token or DSN.
+# MAGIC   SQLSTATE / errno — never an error message, token or DSN. An
+# MAGIC   auth-stage failure also carries a closed auth code
+# MAGIC   (AUTH_REJECTED, SERVER_CLOSED, LIBPQ_TLS_FAILED or
+# MAGIC   AUTH_UNSPECIFIED). Endpoint hosts are tried direct first, then
+# MAGIC   pooled; the host actually used is named in the output.
 # MAGIC   No checkpoint payload is read and no model is called.
 # MAGIC - `write` — run one real investigation turn, then append a checkpoint
 # MAGIC   built only from evidence that turn actually delivered, guarded by the
@@ -115,10 +119,13 @@ from incident_investigation import (
     SparkTimelineSource,
     StoreUnavailable,
     ToolDispatcher,
+    attempt_ordered_hosts,
     build_neutral_scenarios,
     build_record,
+    classify_auth_error,
     classify_record,
     connect_staged,
+    ordered_endpoint_hosts,
     payload_bytes_of,
     preflight_summary,
     raw_error_fields,
@@ -151,11 +158,14 @@ def _workspace_client():
     return WorkspaceClient()
 
 
-def _resolve_target(client) -> dict[str, str]:
+def _resolve_targets(client) -> list[dict[str, str]]:
     endpoint = client.postgres.get_endpoint(endpoint_name)
     hosts = getattr(getattr(endpoint, "status", None), "hosts", None)
-    host = getattr(hosts, "host", None)
-    if not host:
+    candidates = ordered_endpoint_hosts(
+        getattr(hosts, "host", None),
+        getattr(hosts, "read_write_pooled_host", None),
+    )
+    if not candidates:
         raise StoreUnavailable("resolve", "ENDPOINT_HOST_MISSING")
     branch = endpoint_name.rsplit("/endpoints/", 1)[0]
     database_name = ""
@@ -170,7 +180,21 @@ def _resolve_target(client) -> dict[str, str]:
     user = getattr(me, "user_name", None) or getattr(me, "display_name", None)
     if not user:
         raise StoreUnavailable("resolve", "IDENTITY_MISSING")
-    return {"host": str(host), "dbname": database_name, "user": str(user)}
+    return [
+        {
+            "host": host,
+            "host_kind": kind,
+            "dbname": database_name,
+            "user": str(user),
+        }
+        for kind, host in candidates
+    ]
+
+
+def _resolve_target(client) -> dict[str, str]:
+    # Primary (direct-first) target only; the pooled fallback is a
+    # preflight diagnostic, so write/resume keep the previous host choice.
+    return _resolve_targets(client)[0]
 
 
 def _connect(client, target: dict[str, str]):
@@ -219,7 +243,10 @@ if mode == "preflight":
     dns_address_class: str | None = None
 
     def _unavailable(
-        stage: str, code: str, cause: BaseException | None = None
+        stage: str,
+        code: str,
+        cause: BaseException | None = None,
+        extra: dict[str, object] | None = None,
     ) -> None:
         payload: dict[str, object] = {
             "mode": mode,
@@ -230,24 +257,52 @@ if mode == "preflight":
         }
         if dns_address_class is not None:
             payload["dns_address_class"] = dns_address_class
+        if stage == "auth" and cause is not None:
+            auth_code = classify_auth_error(cause)
+            if auth_code:
+                payload["auth_error_code"] = auth_code
         payload.update(raw_error_fields(cause))
+        if extra:
+            payload.update(extra)
         _exit(payload)
 
     started = time.perf_counter()
     try:
-        target = _resolve_target(client)
+        targets = _resolve_targets(client)
     except StoreUnavailable as error:
         marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
         _unavailable(error.stage, error.code, error.__cause__)
     marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
-    staged = connect_staged(
-        target["host"], open_connection=lambda: _connect(client, target)
-    )
-    marks.update(staged.phases_ms)
-    dns_address_class = staged.dns_address_class
-    if staged.connection is None:
-        _unavailable(staged.failed_stage or "auth", staged.reason, staged.error)
-    connection = staged.connection
+
+    def _connect_one(target):
+        return connect_staged(
+            target["host"], open_connection=lambda: _connect(client, target)
+        )
+
+    outcome = attempt_ordered_hosts(targets, _connect_one)
+    if outcome.connection is None:
+        first_target = outcome.first_target
+        first_staged = outcome.first_staged
+        if first_target is not None and first_staged is not None:
+            marks.update(first_staged.phases_ms)
+            dns_address_class = first_staged.dns_address_class
+            _unavailable(
+                first_staged.failed_stage or "auth",
+                first_staged.reason,
+                first_staged.error,
+                extra={
+                    "host_kind": first_target["host_kind"],
+                    "host_used": first_target["host"],
+                    "host_attempts": list(outcome.failures),
+                },
+            )
+        _unavailable("auth", "STORE_UNREACHABLE")
+    chosen_staged = outcome.chosen_staged
+    chosen_target = outcome.chosen_target
+    if chosen_staged is not None:
+        marks.update(chosen_staged.phases_ms)
+        dns_address_class = chosen_staged.dns_address_class
+    connection = outcome.connection
     marks["connect_ms"] = marks["auth_ms"]
     started = time.perf_counter()
     try:
@@ -257,10 +312,27 @@ if mode == "preflight":
     except StoreUnavailable as error:
         connection.close()
         marks["query_ms"] = int((time.perf_counter() - started) * 1000)
-        _unavailable(error.stage, error.code, error.__cause__)
+        _unavailable(
+            error.stage,
+            error.code,
+            error.__cause__,
+            extra=(
+                {
+                    "host_kind": chosen_target["host_kind"],
+                    "host_used": chosen_target["host"],
+                }
+                if chosen_target is not None
+                else None
+            ),
+        )
     marks["query_ms"] = int((time.perf_counter() - started) * 1000)
     connection.close()
     summary.update({"mode": mode, **marks})
+    if chosen_target is not None:
+        summary["host_kind"] = chosen_target["host_kind"]
+        summary["host_used"] = chosen_target["host"]
+    if outcome.failures:
+        summary["host_attempts"] = list(outcome.failures)
     if dns_address_class is not None:
         summary["dns_address_class"] = dns_address_class
     _exit(summary)

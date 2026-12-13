@@ -56,6 +56,12 @@ from .demo_observation_source import (
     DemoSyntheticTimelineSource,
 )
 from .dispatcher import DispatchResult, ProposedToolCall, ToolDispatcher
+from .endpoint_connection import (
+    OrderedHostsOutcome,
+    attempt_ordered_hosts,
+    classify_auth_error,
+    ordered_endpoint_hosts,
+)
 from .envelope import Counts, Limits, ReasonCode, TimelineEnvelope, ToolStatus
 from .evidence import EvidenceType, SnapshotMetadata, SnapshotState, TimelineObservation
 from .gold_query import TimelineFetch, decode_cursor, encode_cursor, render_timeline_sql
@@ -207,6 +213,10 @@ __all__ = [
     "LakebaseCheckpointStore",
     "MLFLOW_AVAILABLE",
     "PreflightConnection",
+    "OrderedHostsOutcome",
+    "attempt_ordered_hosts",
+    "classify_auth_error",
+    "ordered_endpoint_hosts",
     "RefCandidate",
     "StoreUnavailable",
     "build_record",

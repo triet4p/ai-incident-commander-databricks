@@ -338,7 +338,7 @@ class InvestigationEntrypoint:
         if answer is not None:
             for _, claim in answer.claims():
                 citations.update(claim.citations)
-        return self._handoff_model.summary(frozenset(citations))
+        return self._handoff_model.summary(frozenset(citations), turn.index)
 
     @property
     def usage(self) -> dict[str, int]:

@@ -35,6 +35,7 @@ from tests._investigation_fixtures import (
     cited_answer,
     config_values,
     dispatcher,
+    first_citation,
     propose,
 )
 
@@ -360,3 +361,30 @@ def test_build_handoff_request_rejects_scope_mismatch() -> None:
             paired_results=turn.run.paired_results,
         )
     assert raised.value.code == "HANDOFF_SCOPE_MISMATCH"
+
+
+def test_handoff_summary_is_bound_to_the_turn_that_ran_it() -> None:
+    specialist = CapturingModel([specialist_answer()])
+    coordinator = CapturingModel([coordinator_answer(), cited_answer()])
+    entrypoint, _ = _handoff_entrypoint(specialist, coordinator)
+
+    first = entrypoint.ask("What happened to checkout-api latency?")
+    assert first.run.stop is StopStatus.COMPLETED
+    first_summary = entrypoint.handoff_summary(first)
+    assert first_summary["merged"] is True
+    assert first_summary["merged_citations"]
+
+    second = entrypoint.follow_up("Does the same cutoff still support that?")
+    assert second.run.stop is StopStatus.COMPLETED
+    # The specialist does not run again, and nothing from turn one leaks
+    # into the follow-up turn's handoff reporting.
+    assert specialist.calls == 1
+    assert entrypoint.handoff_summary(second) == {}
+    assert coordinator.requests[1].paired_results
+    assert first_citation(coordinator.requests[1])
+    exit_payload = build_probe_exit_result(
+        entrypoint=entrypoint, trace=entrypoint.project_trace()
+    )
+    assert exit_payload["handoff"] == {}
+    # The first turn keeps its own bound summary afterwards.
+    assert entrypoint.handoff_summary(first)["merged"] is True

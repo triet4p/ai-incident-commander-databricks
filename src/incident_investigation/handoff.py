@@ -383,10 +383,26 @@ class HandoffCoordinatorModel:
     _assessment: SpecialistAssessment | None = field(default=None, init=False)
     _specialist_steps: int = field(default=0, init=False)
     _coordinator_steps: int = field(default=0, init=False)
+    # Turn binding: the handoff runs on the first turn only, and its summary
+    # is reported for that turn alone.  A follow-up turn never inherits the
+    # earlier assessment, citations or step counts.  Turns are counted by
+    # round-0 steps; a turn stopped before its first model step can desync
+    # the count, which only ever omits the handoff section (fail-closed).
+    _current_turn: int = field(default=0, init=False)
+    _turn_started: bool = field(default=False, init=False)
+    _handoff_turn: int | None = field(default=None, init=False)
 
     def next_step(self, request: ModelRequest) -> ModelStepResult:
+        if request.round_index == 0 and self._turn_started:
+            self._current_turn += 1
+            self._coordinator_steps = 0
+        self._turn_started = True
         self._coordinator_steps += 1
-        if self._assessment is not None or request.round_index != 0:
+        if (
+            self._handoff_turn is not None
+            or request.round_index != 0
+            or self._current_turn != 0
+        ):
             return self.coordinator.next_step(request)
         try:
             handoff = build_handoff_request(
@@ -430,6 +446,7 @@ class HandoffCoordinatorModel:
                 detail = "HANDOFF_SPECIALIST_REJECTED"
             raise ModelStepFailed(detail) from None
         self._assessment = specialist_model.assessment
+        self._handoff_turn = self._current_turn
         try:
             block = self._assessment.coordinator_block()
         except HandoffRejected as error:
@@ -450,9 +467,15 @@ class HandoffCoordinatorModel:
         )
         return self.coordinator.next_step(merged)
 
-    def summary(self, answer_citations: frozenset[str]) -> dict[str, object]:
-        """Body-free handoff projection plus merge linkage to an answer."""
-        if self._assessment is None:
+    def summary(
+        self, answer_citations: frozenset[str], turn_index: int
+    ) -> dict[str, object]:
+        """Body-free handoff projection bound to the turn that ran it.
+
+        Any other turn — including a later follow-up that reused the earlier
+        evidence without a new specialist inference — reports nothing.
+        """
+        if self._assessment is None or self._handoff_turn != turn_index:
             return {}
         value = self._assessment.mapping()
         merged = sorted(set(self._assessment.used_citations) & set(answer_citations))

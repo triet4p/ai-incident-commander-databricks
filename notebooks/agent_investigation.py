@@ -37,6 +37,16 @@ dbutils.widgets.text(
     "preload_plan_json", "", "PRELOADED only: JSON list of tool proposals; empty = no preload"
 )
 dbutils.widgets.text(
+    "handoff_enabled", "false", "Opt-in coordinator/specialist handoff (false/true)"
+)
+dbutils.widgets.text("handoff_id", "", "Handoff id when enabled, e.g. handoff-run-01")
+dbutils.widgets.text("handoff_task", "", "Bounded specialist subtask when enabled")
+dbutils.widgets.text(
+    "handoff_specialist_tools",
+    "",
+    "Comma-separated preload tool names forming the specialist subset",
+)
+dbutils.widgets.text(
     "demo_synthetic_observation", "false", "Demo only: synthetic sentinel timeline source"
 )
 dbutils.widgets.dropdown(
@@ -113,6 +123,7 @@ from incident_investigation import (
     MLFLOW_AVAILABLE,
     ContextMode,
     DemoSyntheticTimelineSource,
+    EntrypointRejected,
     InvestigationEntrypoint,
     InvestigationResponsesAgent,
     InvestigationScope,
@@ -183,23 +194,39 @@ budget_values = {
     )
 }
 budget = RunBudget.from_widget_values(budget_values, profile=budget_profile)
-config = NotebookConfig(
-    scope=scope,
-    strategy=strategy,
-    budget=budget,
-    run_id=dbutils.widgets.get("run_id").strip() or "run-notebook-preview",
-    model_adapter_config_id=(
-        dbutils.widgets.get("model_adapter_config_id").strip() or "adapter-unselected"
-    ),
-    secret_scope=dbutils.widgets.get("secret_scope").strip() or "unset-scope",
-    secret_key=dbutils.widgets.get("secret_key").strip() or "unset-key",
-    trace_sink_id=dbutils.widgets.get("trace_sink_id").strip(),
-    trace_export_approved=(
-        dbutils.widgets.get("trace_export_approved").strip().lower() == "true"
-    ),
-    probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
-    preload_plan=preload_plan,
+handoff_enabled = (
+    dbutils.widgets.get("handoff_enabled").strip().lower() == "true"
 )
+handoff_specialist_tools = tuple(
+    name.strip()
+    for name in dbutils.widgets.get("handoff_specialist_tools").split(",")
+    if name.strip()
+)
+try:
+    config = NotebookConfig(
+        scope=scope,
+        strategy=strategy,
+        budget=budget,
+        run_id=dbutils.widgets.get("run_id").strip() or "run-notebook-preview",
+        model_adapter_config_id=(
+            dbutils.widgets.get("model_adapter_config_id").strip()
+            or "adapter-unselected"
+        ),
+        secret_scope=dbutils.widgets.get("secret_scope").strip() or "unset-scope",
+        secret_key=dbutils.widgets.get("secret_key").strip() or "unset-key",
+        trace_sink_id=dbutils.widgets.get("trace_sink_id").strip(),
+        trace_export_approved=(
+            dbutils.widgets.get("trace_export_approved").strip().lower() == "true"
+        ),
+        probe_enabled=dbutils.widgets.get("run_probe").strip().lower() == "true",
+        preload_plan=preload_plan,
+        handoff_enabled=handoff_enabled,
+        handoff_id=dbutils.widgets.get("handoff_id").strip(),
+        handoff_task=dbutils.widgets.get("handoff_task").strip(),
+        handoff_specialist_tools=handoff_specialist_tools,
+    )
+except EntrypointRejected as error:
+    dbutils.notebook.exit(json.dumps({"stop": "BLOCKED", "reason": error.code}))
 trace_bridge = None
 if config.trace_export_approved:
     try:
@@ -314,11 +341,30 @@ model = OpenCodeGoChatAdapter(
     credential=resolve_credential,
     timeout_s=budget.model_request_timeout_s,
 )
+# The specialist is a second provider session behind the same secret
+# reference; its usage is observed separately and never merged into the
+# coordinator counters.
+specialist_usage: dict[str, int] = {}
+specialist_model = None
+if config.handoff_enabled:
+    def observe_specialist_usage(counts: dict[str, int]) -> None:
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            value = counts.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                specialist_usage[key] = value
+
+    specialist_model = OpenCodeGoChatAdapter(
+        session_id="ses_" + config.run_id.replace("run-", "") + "-specialist",
+        usage_observer=observe_specialist_usage,
+        credential=resolve_credential,
+        timeout_s=budget.model_request_timeout_s,
+    )
 entrypoint = InvestigationEntrypoint(
     config=config,
     dispatcher=dispatcher,
     model=model,
     proof_tracker=proof_tracker,
+    specialist_model=specialist_model,
 )
 agent = InvestigationResponsesAgent(entrypoint=entrypoint)
 
@@ -361,6 +407,8 @@ probe_exit = build_probe_exit_result(
     entrypoint=entrypoint,
     trace=entrypoint.project_trace(),
 )
+if probe_exit.get("handoff"):
+    probe_exit["handoff"]["specialist_usage"] = dict(sorted(specialist_usage.items()))
 if trace_bridge is None:
     probe_exit["trace"]["export_state"] = "EXPORT_DISABLED"
 elif not entrypoint.session.turns:

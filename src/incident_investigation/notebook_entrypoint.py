@@ -21,6 +21,7 @@ from enum import StrEnum
 
 from .citation_gate import FinalAnswer
 from .dispatcher import ProposedToolCall, ToolDispatcher
+from .handoff import HandoffCoordinatorModel
 from .investigation_session import InvestigationSession, SessionTurn
 from .native_context import ContextMode
 from .probe_proof import ProbeProofTracker
@@ -40,6 +41,8 @@ from .tool_loop import PairedToolResult, StopStatus
 
 _RUN_ID = re.compile(r"run-[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}\Z")
+_HANDOFF_ID = re.compile(r"handoff-[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z")
+_MAX_HANDOFF_TASK_CHARS = 1024
 
 
 class EntrypointRejected(ValueError):
@@ -78,6 +81,12 @@ class NotebookConfig:
     trace_export_approved: bool = False
     probe_enabled: bool = False
     preload_plan: tuple[ProposedToolCall, ...] = ()
+    # Opt-in coordinator/specialist handoff. Disabled by default: when every
+    # field below is at its default the single-agent path is unchanged.
+    handoff_enabled: bool = False
+    handoff_id: str = ""
+    handoff_task: str = ""
+    handoff_specialist_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if _RUN_ID.fullmatch(self.run_id) is None:
@@ -99,6 +108,44 @@ class NotebookConfig:
         ):
             raise EntrypointRejected("TRACE_SINK_NOT_APPROVED")
         object.__setattr__(self, "preload_plan", tuple(self.preload_plan))
+        object.__setattr__(
+            self, "handoff_specialist_tools", tuple(self.handoff_specialist_tools)
+        )
+        self._validate_handoff()
+
+    def _validate_handoff(self) -> None:
+        """Fail closed on a partial or out-of-contract handoff configuration.
+
+        Runs at construction, before any source read or model request.  The
+        specialist subset must be a strict subset of the preloaded tools:
+        a subset covering every preload would hand the specialist the whole
+        delivered context and prove nothing about bounded transfer.
+        """
+        configured = bool(
+            self.handoff_id
+            or self.handoff_task.strip()
+            or self.handoff_specialist_tools
+        )
+        if not self.handoff_enabled:
+            if configured:
+                raise EntrypointRejected("HANDOFF_NOT_ENABLED")
+            return
+        if self.strategy is not ContextMode.PRELOADED or not self.preload_plan:
+            raise EntrypointRejected("HANDOFF_REQUIRES_PRELOADED")
+        if _HANDOFF_ID.fullmatch(self.handoff_id) is None:
+            raise EntrypointRejected("HANDOFF_ID_INVALID")
+        task = self.handoff_task.strip()
+        if not task or len(task) > _MAX_HANDOFF_TASK_CHARS:
+            raise EntrypointRejected("HANDOFF_TASK_INVALID")
+        subset = self.handoff_specialist_tools
+        preload_tools = {proposal.tool_name for proposal in self.preload_plan}
+        if (
+            not subset
+            or len(set(subset)) != len(subset)
+            or any(not _TOKEN.fullmatch(name) for name in subset)
+            or not set(subset) < preload_tools
+        ):
+            raise EntrypointRejected("HANDOFF_SUBSET_INVALID")
 
     @property
     def session_id(self) -> str:
@@ -229,6 +276,7 @@ class InvestigationEntrypoint:
         model: object,
         recorder: TraceRecorder | None = None,
         proof_tracker: ProbeProofTracker | None = None,
+        specialist_model: object | None = None,
     ) -> None:
         if dispatcher.scope_sha256 != config.scope.scope_sha256:
             raise EntrypointRejected("SCOPE_MISMATCH")
@@ -236,15 +284,33 @@ class InvestigationEntrypoint:
             raise EntrypointRejected("SECRET_REF_MISSING")
         if proof_tracker is not None and config.strategy is not ContextMode.ON_DEMAND:
             raise EntrypointRejected("PROOF_REQUIRES_ON_DEMAND")
+        if config.handoff_enabled and specialist_model is None:
+            raise EntrypointRejected("HANDOFF_SPECIALIST_MISSING")
+        if specialist_model is not None and not config.handoff_enabled:
+            raise EntrypointRejected("HANDOFF_NOT_ENABLED")
         self._config = config
         self._usage: dict[str, int] = {}
         self._recorder = recorder or TraceRecorder()
         self._proof_tracker = proof_tracker
+        self._handoff_model: HandoffCoordinatorModel | None = None
+        session_model: object = model
+        if config.handoff_enabled:
+            assert specialist_model is not None
+            self._handoff_model = HandoffCoordinatorModel(
+                coordinator=model,  # type: ignore[arg-type] - ModelStep is structural
+                specialist=specialist_model,  # type: ignore[arg-type]
+                dispatcher=dispatcher,
+                handoff_id=config.handoff_id,
+                task=config.handoff_task,
+                subset_tools=frozenset(config.handoff_specialist_tools),
+                budget=config.budget,
+            )
+            session_model = self._handoff_model
         self._session = InvestigationSession(
             session_id=config.session_id,
             scope=config.scope,
             dispatcher=dispatcher,
-            model=model,  # type: ignore[arg-type] - ModelStep is structural
+            model=session_model,  # type: ignore[arg-type] - ModelStep is structural
             strategy=config.strategy,
             budget=config.budget,
             preload_plan=config.preload_plan,
@@ -262,6 +328,17 @@ class InvestigationEntrypoint:
     @property
     def proof_tracker(self) -> ProbeProofTracker | None:
         return self._proof_tracker
+
+    def handoff_summary(self, turn: SessionTurn) -> dict[str, object]:
+        """Body-free handoff projection for one turn; empty when disabled."""
+        if self._handoff_model is None:
+            return {}
+        answer = turn.run.answer
+        citations: set[str] = set()
+        if answer is not None:
+            for _, claim in answer.claims():
+                citations.update(claim.citations)
+        return self._handoff_model.summary(frozenset(citations))
 
     @property
     def usage(self) -> dict[str, int]:

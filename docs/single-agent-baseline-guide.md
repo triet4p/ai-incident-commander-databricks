@@ -189,6 +189,21 @@ Lưu ý schema đóng: `search_evidence` chỉ nhận `query_text` (bắt buộc
 
 **Đã quan sát:** cả hai proposal được dispatch trước model step đầu tiên (round 0); timeline cho envelope hash giống hệt lần đọc on-demand cùng điều kiện, search cho cùng số evidence key nhưng envelope khác vì call/provenance khác. So sánh hai chiến lược trên cùng case/snapshot/cutoff/budget: hồ sơ ghi khác biệt quan sát được (số step, số claim/gap) và **không tuyên bố chiến lược nào tốt hơn** — một mẫu đơn lẻ có phương sai model, không kết luận ưu thế.
 
+### 5.3 Handoff opt-in: điều phối viên + chuyên trách trong một lượt
+
+Mặc định tắt (`handoff_enabled=false`): đường single-agent ở §5.1–5.2 không đổi. Chỉ bật đường này khi đã có plan `PRELOADED` hợp lệ, và đặt thêm bốn widget:
+
+- `handoff_enabled=true`
+- `handoff_id` — định danh dạng `handoff-<...>`, ví dụ `handoff-run-01`
+- `handoff_task` — nhiệm vụ bounded giao cho chuyên trách (tối đa 1024 ký tự)
+- `handoff_specialist_tools` — danh sách tool ngăn cách bằng dấu phẩy, là **tập con thật sự** của các tool trong `preload_plan_json` (ví dụ `read_incident_timeline` khi plan có thêm `search_evidence`)
+
+Cấu hình thiếu/sai (thiếu một trong bốn widget, subset trống/rộng bằng toàn bộ plan/tool lạ, bật handoff dưới `ON_DEMAND`) bị từ chối bằng nhãn `HANDOFF_*` trước mọi lần đọc nguồn hay gọi model; bật mà không có specialist model cũng dừng tại điểm dựng entrypoint.
+
+Thứ tự một lượt đã bật handoff: (1) hai phép đọc preload dispatch ở round 0 như §5.2; (2) runtime dựng handoff từ các kết quả subset đã deliver và **verify** — subset rỗng, kết quả không phải `HIT` có citation, sai scope/contract đều fail-closed (`HANDOFF_SUBSET_*`/`HANDOFF_SCOPE_MISMATCH`) trước inference chuyên trách; (3) chuyên trách chạy đúng **một** inference chỉ thấy envelope subset, policy vai riêng và `handoff_task` — không thấy envelope ngoài subset, không thấy toàn bộ transcript, và bị chặn nếu đề xuất tool call (`HANDOFF_SPECIALIST_TOOL_FORBIDDEN`) hoặc trích citation ngoài tập ref (`HANDOFF_SPECIALIST_REF_INVALID`); (4) điều phối viên nhận nhận định của chuyên trách như **dữ liệu chưa tin cậy** kèm đúng các citation ID đã cấp cho subset, rồi publish duy nhất qua citation gate hiện hành trên toàn bộ kết quả đã deliver trong phiên. Chuyên trách không tự cấp citation; không có state nào được lưu để resume giữa các phiên, và quyền/tool không chuyển cho vai nào.
+
+Đọc kết quả: mục `handoff` trong probe exit (chỉ xuất hiện khi handoff thật sự chạy ở lượt cuối) cho `handoff_id`, `subset_call_ids`, số ref, citation chuyên trách đã dùng, citation đã merge vào đáp án cuối (`merged_citations`/`merged_citation_count`), số claim/gap/bất định của chuyên trách, và số bước từng vai (`specialist_steps`/`coordinator_steps`; `provider.steps_completed` vẫn đếm vòng của lượt điều phối, nên tổng inference = steps đó + `specialist_steps`). Usage token của chuyên trách nằm ở `handoff.specialist_usage`, tách khỏi `provider.usage` của điều phối viên. Fail-closed thì lượt dừng với `stop.status=ERROR`, `stop.detail` là một nhãn `HANDOFF_*`, `answer.published=false` và không có citation nào được cấp thêm.
+
 ## 6. Ba lần chạy demo và budget đã làm việc thật
 
 Mọi arm dưới đây dùng `budget_profile=custom`. Giá trị **đã làm việc** trong hồ sơ (không phải mặc định widget) là:

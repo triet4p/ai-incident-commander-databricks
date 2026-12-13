@@ -110,8 +110,19 @@ _DETAILS = frozenset(
         "UNSUPPORTED_CHANNEL",
         "ASSISTANT_CALL_MISMATCH",
         "INVALID_ASSISTANT_TOOL_CALL",
+        "HANDOFF_SUBSET_EMPTY",
+        "HANDOFF_SUBSET_UNVERIFIED",
+        "HANDOFF_SCOPE_MISMATCH",
+        "HANDOFF_REF_UNRESOLVED",
+        "HANDOFF_SPECIALIST_TOOL_FORBIDDEN",
+        "HANDOFF_SPECIALIST_EMPTY",
+        "HANDOFF_SPECIALIST_REF_INVALID",
+        "HANDOFF_SPECIALIST_REJECTED",
+        "HANDOFF_ASSESSMENT_TOO_LARGE",
     }
 )
+
+_HANDOFF_ROLES = frozenset({"COORDINATOR", "SPECIALIST"})
 
 
 def _known(value: object, allowed: frozenset[str]) -> str | None:
@@ -192,6 +203,60 @@ def _failed_answer_diagnostic(value: object) -> dict[str, str] | None:
         "rejection_subtype": subtype,
         "finish_reason_class": finish_reason,
         "content_json_type": content_type,
+    }
+
+
+def _handoff_projection(entrypoint: InvestigationEntrypoint) -> dict[str, object] | None:
+    """Project the opt-in handoff of the last turn; omit it entirely otherwise.
+
+    Every field is re-validated against identifier shapes and counts.  Claim
+    and task text never enter this projection.
+    """
+    getter = getattr(entrypoint, "handoff_summary", None)
+    turns = tuple(getattr(getattr(entrypoint, "session", None), "turns", ()) or ())
+    if not callable(getter) or not turns:
+        return None
+    raw = getter(turns[-1])
+    if not isinstance(raw, Mapping) or not raw:
+        return None
+    handoff_id = _identifier(raw.get("handoff_id"))
+    scope = _identifier(raw.get("scope_sha256"))
+    if not handoff_id or not scope:
+        return None
+    if _known(raw.get("from_role"), _HANDOFF_ROLES) is None or _known(
+        raw.get("to_role"), _HANDOFF_ROLES
+    ) is None:
+        return None
+
+    def _identifiers(value: object) -> list[str]:
+        return [
+            item
+            for item in _items(value)
+            if isinstance(item, str) and _identifier(item)
+        ]
+
+    return {
+        "handoff_id": handoff_id,
+        "from_role": raw["from_role"],
+        "to_role": raw["to_role"],
+        "scope_sha256": scope,
+        "subset_call_ids": _identifiers(raw.get("subset_call_ids")),
+        "ref_count": _count(raw.get("ref_count")),
+        "specialist_used_citations": _identifiers(
+            raw.get("specialist_used_citations")
+        ),
+        "specialist_fact_claim_count": _count(
+            raw.get("specialist_fact_claim_count")
+        ),
+        "specialist_gap_count": _count(raw.get("specialist_gap_count")),
+        "specialist_uncertainty_count": _count(
+            raw.get("specialist_uncertainty_count")
+        ),
+        "merged": raw.get("merged") is True,
+        "merged_citations": _identifiers(raw.get("merged_citations")),
+        "merged_citation_count": _count(raw.get("merged_citation_count")),
+        "specialist_steps": _count(raw.get("specialist_steps")),
+        "coordinator_steps": _count(raw.get("coordinator_steps")),
     }
 
 
@@ -297,6 +362,8 @@ def build_probe_exit_result(
             "granted_citations": grant_ids,
         },
         "proof": build_proof_projection(getattr(entrypoint, "proof_tracker", None)),
+        # Present only when the opt-in handoff actually ran on the last turn.
+        "handoff": _handoff_projection(entrypoint) or {},
         "trace": {
             "run_id": _identifier(getattr(trace, "run_id", "")),
             "turn_count": len(_items(getattr(trace, "turns", ()))),

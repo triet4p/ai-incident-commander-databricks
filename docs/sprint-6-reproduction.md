@@ -1,6 +1,6 @@
 # Hướng dẫn tái tạo Sprint 6 — SQL chuẩn và Genie cho dữ liệu có cấu trúc
 
-> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Scope và câu hỏi cũ là tư liệu; SQL/Genie mới chạy trên Databricks từ cùng Gold snapshot do replay dựng. Không chạy harness/probe nghiệp vụ local. Xem [luật hiện hành](../.agents/rules/execution-evidence.md) và [chốt baseline S09](../artifacts/sprint-9/t13-close/closeout.md) (ma trận gate + lệnh mở lại từng nhánh).
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Scope và câu hỏi cũ là tư liệu; SQL/Genie mới chạy trên Databricks từ cùng Gold snapshot do replay dựng. Không chạy harness/probe nghiệp vụ local. Xem [luật hiện hành](../.agents/rules/execution-evidence.md) và [sprint-9-runbook](sprint-9-runbook.md) (ma trận gate + lệnh mở lại từng nhánh).
 
 Hồ sơ ghi lại fixture/selector, cấu hình Genie, SQL chuẩn và các cổng bị
 chặn quota tại lần đóng ngày 2026-12-11. Kết quả dưới đây thuộc các lượt

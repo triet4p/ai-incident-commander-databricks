@@ -1,6 +1,6 @@
 # Tái tạo Sprint 5 (fleet-v2) từ một phiên sạch
 
-> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Không stage/upload fleet fixture từ local hoặc chấm/validate local. Lượt mới sinh từ raw trên Databricks, chấm trên compute với ACL scorer theo [luật hiện hành](../.agents/rules/execution-evidence.md) và [chốt baseline S09](../artifacts/sprint-9/t13-close/closeout.md) (ma trận gate + lệnh mở lại từng nhánh).
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Không stage/upload fleet fixture từ local hoặc chấm/validate local. Lượt mới sinh từ raw trên Databricks, chấm trên compute với ACL scorer theo [luật hiện hành](../.agents/rules/execution-evidence.md) và [sprint-9-runbook](sprint-9-runbook.md) (ma trận gate + lệnh mở lại từng nhánh).
 
 > **Trạng thái tài liệu:** hướng dẫn tái tạo chính thức của Sprint 5, viết và kiểm chứng lại trong S05-T13e (2026-12-11). Mỗi lệnh dưới đây ghi rõ đầu ra kỳ vọng và kết quả đã quan sát khi chạy lại; phần nào **chưa** kiểm chứng trong T13e được nói thẳng như vậy, không suy diễn từ hồ sơ cũ.
 >

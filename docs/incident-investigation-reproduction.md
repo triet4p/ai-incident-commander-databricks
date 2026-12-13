@@ -1,6 +1,6 @@
 # Tái tạo điều tra sự cố từ notebook Databricks
 
-> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay dùng source từ Git folder và Gold/corpus của pipeline mới, không dùng demo synthetic observation, dữ liệu hay output local làm chứng cứ. Xem [luật hiện hành](../.agents/rules/execution-evidence.md) và [chốt baseline S09](../artifacts/sprint-9/t13-close/closeout.md) (ma trận gate + lệnh mở lại từng nhánh).
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay dùng source từ Git folder và Gold/corpus của pipeline mới, không dùng demo synthetic observation, dữ liệu hay output local làm chứng cứ. Xem [luật hiện hành](../.agents/rules/execution-evidence.md) và [sprint-9-runbook](sprint-9-runbook.md) (ma trận gate + lệnh mở lại từng nhánh).
 
 > **Trạng thái hiện tại:** T14 chưa đạt kiểm chứng end-to-end vì evidence sanitized mới nhất ghi nhận một Gold `HIT` đã giao, sau đó `ERROR` / `INVALID_ANSWER`; không có câu trả lời được publish hay citation pass. Các probe trước đó từng dừng ở `OUTPUT_TRUNCATED` hoặc `PAYLOAD_LIMIT`; không gộp các phân loại khác nhau thành một nguyên nhân. T15 giữ native retrieval **tắt**; `ONLINE`/`ready` không chứng minh cutoff/as-of. Demo hai ca present/missing, follow-up, mở lại trace và UI evidence chưa được xác minh hoàn tất. Hướng dẫn mô tả code và cách tự làm lại; không thay bằng chứng runtime.
 >

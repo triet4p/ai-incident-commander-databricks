@@ -14,8 +14,10 @@ import json
 
 try:
     from databricks.sdk import WorkspaceClient
+    from databricks.sdk.service.sql import StatementResultFormat
 except ImportError:  # pragma: no cover - exercised only on compute
     WorkspaceClient = None  # type: ignore[assignment]
+    StatementResultFormat = None  # type: ignore[assignment]
 
 FUNCTION_NAME = "ai_incident_commander.gold_layer.read_incident_timeline_v1"
 
@@ -58,7 +60,7 @@ def _run_statement(client, warehouse_id: str, statement: str) -> dict:
         warehouse_id=warehouse_id,
         statement=statement,
         wait_timeout="50s",
-        format="JSON_ARRAY",
+        format=StatementResultFormat.JSON_ARRAY,
     )
     status = executed.status.state if executed.status else None
     columns = []

@@ -22,7 +22,7 @@ Runbook tracked này là đường tới baseline Sprint 9 cho người nhận c
 | S05 fleet v2 + gate dữ liệu | **Pipeline PASS; gate định lượng dev FAIL có điều kiện** | Pipeline/snapshot/freeze PASS; **dev k=3: 7/15 ngoài dải {8..12}**; holdout 10/15 báo riêng, không cứu dev |
 | S06 SQL chuẩn | **PASS trừ correction — FAIL có điều kiện** | Ca rõ/thiếu/gate/replay/unit/grain PASS; **correction trước/sau cutoff FAIL trên Gold** ở cả hai cutoff |
 | S06 Genie | **PASS cho các lượt đã hỏi; không claim *verified*** | Các lượt đã hỏi khớp benchmark; UI chưa hiển thị tín hiệu verified; hai ca deploy/alias chưa có benchmark live |
-| S07 memory Lakebase | **GAP-BLOCKED ở cổng preflight** | Auth serverless → Lakebase FAIL (`SERVER_CLOSED`, direct+pooled) sau khi TLS qua; chưa có session A/B hay checkpoint/resume được verify — **chưa đạt end-to-end qua memory** |
+| S07 memory Lakebase | **GAP-BLOCKED ở cổng preflight** | Auth serverless-notebook-SP → Lakebase FAIL (`SERVER_CLOSED`, direct+pooled) sau khi TLS qua; giả thuyết sai-user đã loại trừ bằng quan sát (run `776243717590522`: `user` = đúng applicationId). Đường notebook-SP không phải đường support — **chưa đạt end-to-end qua memory; reopen duy nhất là App binding ở S13** |
 | S08 compaction | **PASS có điều kiện một phiên; độ ổn định là GAP** | Một phiên TRIM publish PASS; lượt lặp TRIM lật sang `CITATION_REJECTED`; oracle đóng băng và checkpoint đã verify vẫn GAP |
 
 Không nhánh nào được nâng trạng thái nhờ lượt rerun đối chiếu: các nhánh deterministic giữ nguyên kết quả, các nhánh FAIL/GAP giữ nguyên nhãn trên.
@@ -31,7 +31,7 @@ Không nhánh nào được nâng trạng thái nhờ lượt rerun đối chi�
 
 | Nhánh | Điều kiện mở lại | Bước đầu tiên |
 |---|---|---|
-| S07 memory (T11) | Cổng auth từ serverless notebook tới Lakebase thông bằng SP qua đường platform/admin được duyệt | Chạy lại preflight SP job `1101707887335526`; chỉ khi `failed_stage` qua `auth` mới chạy session A/B — không thử bằng admin |
+| S07 memory (T11) | App thật bind Lakebase bằng resource `postgres` (quyết định App-first S10) | Preflight App SP → session A ghi checkpoint thật → session B sạch đọc/verify/resume; không rerun notebook-SP, không thử bằng admin |
 | S03 native AI Search | Có index resolve được trên endpoint và quyền sync/query trong quota | Tạo/sync index cho corpus v2 rồi chạy lại nhánh native; lexical PASS không thay thế |
 | S04 follow-up (ca A) | Thiết kế lại ngân sách follow-up là quyết định task riêng | Một phiên mới với budget đã pin lại; kỳ vọng publish hoặc FAIL-closed có lý do đo được |
 | S05 gate dev k=3 | **Dev chạy lại trên cùng freeze `93b85edf…`** sau khi sửa retrieval/ranking ở task chất lượng riêng; **holdout tương lai bắt buộc freeze mới** — bộ holdout đã báo cáo coi như burned, cấm tái mở trên cùng freeze | Dev: producer dev → scorer dev trên freeze cũ; holdout: chỉ mở sau freeze mới khóa |

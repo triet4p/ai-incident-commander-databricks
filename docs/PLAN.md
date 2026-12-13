@@ -24,11 +24,11 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 | [x] | [S06 — Genie cho dữ liệu có cấu trúc](#s06) | Đóng 2026-12-11 nhánh chặn quota (owner duyệt): lab Genie + SQL chuẩn đạt review, live SQL/hỏi Genie chờ quota; [kế hoạch](sprint-plans/sprint-6.md), guide `sprint-6-reproduction.md` |
 | [x] | [S07 — Memory với Lakebase](#s07) | Đóng 2026-12-12 (owner duyệt): local PASS hết + live lab `s07-memory-lab` (checkpoint, negative, budget, pha ấm đo được; notebook-identity/pha lạnh chưa xác minh). [Kế hoạch](sprint-plans/sprint-7.md), guide `sprint-7-reproduction.md` |
 | [x] | [S08 — Context compaction](#s08) | Đóng 2026-12-12 (owner duyệt): cohort/ref-verify/một model trace PASS trên compute; guide c2 và migration chưa review, đưa vào S09. [Kế hoạch](sprint-plans/sprint-8.md) |
-| [ ] | [S09 — Dựng lại và nghiệm thu live S01–S08](#s09) | Kiểm kê và replay toàn bộ chức năng/thao tác S01–S08 theo luật data, source và provenance hiện hành; thiết lập baseline Databricks-first mới |
-| [ ] | [S10 — MCP và chỉ nạp công cụ khi cần](#s10) | Ca single-agent/lexical đã đạt ở S09; preflight MCP riêng trên Databricks đích. [Kế hoạch chi tiết](sprint-plans/sprint-10.md) |
-| [ ] | [S11 — Multi-agent và điều tra dài hạn](#s11) | Handoff cơ bản dùng baseline S09; phần mở rộng theo [evidence từng biến thể](sprint-plans/sprint-10.md#phụ-thuộc-s11s13-theo-biến-thể) |
-| [ ] | [S12 — Đánh giá và giám sát](#s12) | Evaluator cách ly trên Databricks; case/pins S09 và chỉ chấm biến thể đã chạy thật |
-| [ ] | [S13 — Triển khai và governance](#s13) | Chọn biến thể đã đánh giá ở S12; kiểm riêng App/DAB và identity/runtime triển khai |
+| [x] | [S09 — Dựng lại và nghiệm thu live S01–S08](#s09) | Đóng 2026-12-13 (owner duyệt): 12/13 task PASS evidence + deep review PASS (F1–F4); T11 GAP-BLOCKED giữ (notebook-SP không phải đường support, reopen duy nhất App binding S13). [Kế hoạch](sprint-plans/sprint-9.md), runbook `sprint-9-runbook.md` |
+| [ ] | [S10 — Hợp đồng công cụ cho MCP](#s10) | Đối chứng single-agent/lexical S09; UC function chỉ đọc và harness; MCP live ở S13. [Kế hoạch chi tiết](sprint-plans/sprint-10.md) |
+| [ ] | [S11 — Multi-agent và điều tra dài hạn](#s11) | Handoff trên compute không memory; phần mở rộng theo [evidence từng biến thể](sprint-plans/sprint-10.md#phụ-thuộc-s11s13-theo-biến-thể) |
+| [ ] | [S12 — Đánh giá và giám sát](#s12) | Evaluator cách ly trên Databricks; chỉ chấm biến thể đã chạy thật, gồm ứng viên App khi có evidence S13 |
+| [ ] | [S13 — Triển khai và governance](#s13) | Một App/DAB, preflight từng tích hợp; đưa chính ứng viên App qua tiêu chí S12 trước khi chọn demo |
 
 Ưu tiên **S09 trước công việc tính năng mới**. Dựng raw → pipeline → retrieval/điều tra → memory/compaction trên Databricks; SQL/Genie đối chiếu cùng Gold nhưng không chặn nhánh điều tra độc lập. Sau S09, chỉ xếp chi tiết S10–S13 theo runtime, scope và bằng chứng thực có. Nhánh bị chặn giữ điều kiện mở lại riêng; không dùng fallback để tính là native PASS và không đưa nhánh chưa đạt vào baseline, biến thể đánh giá hay triển khai.
 
@@ -119,12 +119,12 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 
 ### S10
 
-**[MCP và chỉ nạp công cụ khi cần — Kế hoạch Sprint 10](sprint-plans/sprint-10.md)**
+**[Hợp đồng công cụ cho MCP — Kế hoạch Sprint 10](sprint-plans/sprint-10.md)**
 
-- **Mục tiêu:** Thực hành mô tả công cụ rõ ràng, khám phá/nạp theo từng bước (progressive disclosure) và phân biệt quyền gọi với việc công cụ có xuất hiện trong context.
-- **Artifact demo:** Một tool MCP chỉ đọc; đối chiếu ba nhánh trên cùng case/pins: dispatcher S09, MCP nạp sẵn mô tả và MCP nạp mô tả theo nhu cầu.
-- **Hoàn thành khi:** Từ Git folder đã pin và đúng runtime/identity Databricks, trace live cho thấy tool được khám phá/nạp, gọi đúng scope và trả chứng cứ truy được; ca thiếu quyền hoặc tool không khả dụng dừng đúng. Bàn giao trace, pins và điều kiện mở lại. Liệt kê tool qua CLI hay demo nạp mô tả không phải MCP live.
-- **Phụ thuộc/rủi ro:** Chỉ lấy phần single-agent/lexical đã đạt theo [runbook S09](sprint-9-runbook.md); preflight riêng kết nối, xác thực, quyền và quota MCP. Không đổi mặc định single-agent; không gộp tuning retrieval, Lakebase, native hay Genie vào S10.
+- **Mục tiêu:** Hoàn thiện một UC function phiên bản hóa chỉ đọc, chữ ký cố định; chuẩn bị nạp mô tả theo nhu cầu mà không đồng nhất mô tả với quyền gọi.
+- **Artifact demo:** Một lượt đối chứng dispatcher S09 trên notebook/job, hợp đồng tool và harness chú thích thời điểm nạp mô tả, call/result ID, scope và ref.
+- **Hoàn thành khi:** Baseline và hợp đồng function có evidence trên đúng bề mặt Databricks; bàn giao source/version, pins, trace và assertions so sánh. Hai nhánh MCP live và ca deny live chuyển sang App ở S13, không đổi mặc định single-agent.
+- **Phụ thuộc/rủi ro:** Chỉ lấy phần single-agent/lexical đã đạt theo [runbook S09](sprint-9-runbook.md). UC function là tool, managed MCP là đường gọi, App là client; SQL MCP Gateway/legacy và đường gọi UC trực tiếp không phải evidence MCP. Không gộp retrieval tuning, Lakebase, native hay Genie vào S10.
 
 ### S11
 
@@ -133,7 +133,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 - **Mục tiêu:** Thử chia vai điều phối và chuyên trách nhằm kiểm chứng khi nào phân vai giúp điều tra, thay vì mặc định multi-agent tốt hơn.
 - **Artifact demo:** Chạy cùng một incident bằng single-agent và multi-agent; xem phần context chuyển giao, chứng cứ chuyên trách trả về và cách hợp nhất kết quả, kể cả khi các nguồn mâu thuẫn.
 - **Hoàn thành khi:** Handoff trên compute giữ scope, nguồn chứng cứ truy lại được, kết quả và bất định mà không sao chép toàn bộ trace; ca mâu thuẫn/thiếu nguồn không thành kết luận chắc chắn. So chất lượng, độ trễ và context với single-agent S09 trên cùng pin. Không thay baseline trước đối chiếu.
-- **Phụ thuộc/rủi ro:** Phân vai cơ bản không cần resume. T11-unblock vẫn ở S09/S07; chỉ mở nhánh memory sau verify/resume A/B, và nhánh compaction dựa checkpoint cần evidence T12 tương ứng. MCP cần PASS live đúng route/tool ở S10; native cần index sync/query thật; Genie cần agent dispatch thật, không chỉ UI. Xem [ma trận biến thể](sprint-plans/sprint-10.md#phụ-thuộc-s11s13-theo-biến-thể).
+- **Phụ thuộc/rủi ro:** Phân vai/handoff cơ bản chạy trên compute không memory/resume hay MCP. Evidence tích hợp MCP và đóng GAP nghiệp vụ T11/S07 chuyển sang App thật ở S13; compaction dựa checkpoint vẫn cần evidence T12 riêng. Native cần index sync/query thật; Genie cần agent dispatch thật, không chỉ UI. Xem [ma trận biến thể](sprint-plans/sprint-10.md#phụ-thuộc-s11s13-theo-biến-thể).
 
 ### S12
 
@@ -142,16 +142,16 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 - **Mục tiêu:** Đo độ tin cậy của kết luận và ảnh hưởng từng thay đổi context, không chỉ chấm văn phong của câu trả lời cuối.
 - **Artifact demo:** Bộ case và evaluator cách ly trên Databricks, trace/eval qua MLflow trong phạm vi workspace hỗ trợ, báo cáo so baseline với các biến thể đã chạy được.
 - **Hoàn thành khi:** Chấm trên Databricks compute, cùng case/snapshot/cutoff và điều kiện so sánh; nêu biến số không kiểm soát được. Đo độ đúng, bám chứng cứ, chứng cứ bỏ sót, độ trễ và context; phân tích ca thất bại và giới hạn scorer/judge. Lưu run config và kết quả để tái chạy, không đặt sẵn ngưỡng cải thiện hay giả định multi-agent phải thắng.
-- **Phụ thuộc/rủi ro:** Dùng pins/evidence S09 và trace thật từ S10–S11 theo biến thể; kiểm entrypoint/identity và quyền evaluator cách ly trước khi chấm có nhãn. Tách gap quota và bias của judge khỏi kết quả đo; không chấm giả cho biến thể chưa chạy. Retrieval-fix là follow-up riêng sau S09, không chặn dựng evaluator; trước khi chọn baseline phụ thuộc fleet, chạy lại producer → scorer dev trên cùng freeze `93b85edf…`. Holdout cũ đã dùng; khóa freeze mới trước gate holdout mới. Báo cáo S12 không thay verdict S05.
+- **Phụ thuộc/rủi ro:** Dùng pins/evidence S09 và trace thật theo biến thể; kiểm entrypoint/identity và quyền evaluator cách ly trước khi chấm có nhãn. Biến thể MCP/memory chỉ có live ở S13 thì đưa chính ứng viên App đó qua tiêu chí/evaluator S12 trước chọn demo; không chấm thay bằng smoke. Tách gap quota và bias của judge khỏi kết quả đo. Retrieval-fix là follow-up riêng sau S09, không chặn dựng evaluator; trước khi chọn baseline phụ thuộc fleet, chạy lại producer → scorer dev trên cùng freeze `93b85edf…`. Holdout cũ đã dùng; khóa freeze mới trước gate holdout mới. Báo cáo S12 không thay verdict S05.
 
 ### S13
 
 **Triển khai và governance**
 
 - **Mục tiêu:** Đưa biến thể đã đánh giá lên luồng demo có thể tái lập; thực hành Databricks Apps và Declarative Automation Bundles (DAB) khi quyền và môi trường cho phép.
-- **Artifact demo:** Demo triển khai và ghi chú cách triển khai lại, mở lại App, tra trace, quản lý phiên bản cấu hình/prompt và kiểm tra quyền truy cập.
-- **Hoàn thành khi:** Triển khai từ source/config phiên bản hóa và chứng minh luồng đầu-cuối dưới đúng App/serving identity với quyền tối thiểu, không lộ secrets và có đối chứng truy cập bị từ chối; kiểm cách mở lại và trace của runtime đó. Nêu ranh giới dữ liệu ra ngoài workspace và khả năng Free Edition chưa kiểm. Không dùng notebook PASS để báo deploy PASS.
-- **Phụ thuộc/rủi ro:** Sau S12, chỉ chọn biến thể đã đánh giá; preflight riêng cho App/DAB/runtime và kiểm lại quyền, ca âm, trace của các tích hợp đã chọn dưới đúng identity triển khai. App tự dừng, quota và quyền có thể gián đoạn; chỉ kiểm Agent Runtime nếu khả dụng và được chọn. Kết quả lab không phải cam kết production/enterprise.
+- **Artifact demo:** Một App/DAB phiên bản hóa. App là managed MCP client của UC function; Lakebase dùng `postgres` resource binding của chính App. Ghi cách redeploy/mở lại, quản lý cấu hình/prompt, tra trace và kiểm quyền.
+- **Hoàn thành khi:** Preflight từng tích hợp bằng đúng App identity. MCP: giữ [tám cổng T01 đã chuyển sang App](sprint-plans/sprint-10.md#s13--tích-hợp-live-trên-một-appdab); so dispatcher, MCP preload và MCP on-demand trên cùng App/pins, có trace/ref và deny thật. Lakebase: `PG*` do binding cấp và App SP mint credential, quyền tối thiểu (`CAN_CONNECT_AND_CREATE` khi cần tạo); A/B thật verify/resume, ref và ca âm. Chỉ đóng GAP nghiệp vụ App memory, không mở lại notebook-SP hay đổi verdict T11 cũ. Kiểm mở lại/redeploy và không dùng notebook PASS để báo deploy PASS.
+- **Phụ thuộc/rủi ro:** Nhận hợp đồng/harness S10 và evaluator S12; triển khai ứng viên để sinh evidence live, cho chính ứng viên App qua tiêu chí S12 rồi mới chọn demo. Nhánh quota/quyền chặn giữ GAP, chỉ demo biến thể đã đánh giá không phụ thuộc nhánh đó. Nêu quyền tối thiểu, ranh giới dữ liệu ra ngoài workspace và giới hạn Free Edition; chỉ kiểm Agent Runtime nếu khả dụng và được chọn.
 
 ## Free Edition: giới hạn đã đối chiếu và phần phải thử
 

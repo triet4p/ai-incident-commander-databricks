@@ -24,6 +24,7 @@ import ipaddress
 import re
 import socket
 import ssl
+import struct
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -705,6 +706,16 @@ def raw_error_fields(error: BaseException | None) -> dict[str, object]:
     }
 
 
+# PostgreSQL SSLRequest preamble: an 8-byte length-prefixed request code
+# (80877103). The server answers a single byte, ``S`` to accept the TLS
+# upgrade or ``N`` to decline it, before any TLS handshake begins.
+_SSL_REQUEST = struct.pack("!ii", 8, 80877103)
+
+
+class _SslRequestRefused(ConnectionError):
+    """The server closed the connection or declined the SSLRequest preamble."""
+
+
 def connect_staged(
     host: str,
     *,
@@ -712,17 +723,20 @@ def connect_staged(
     port: int = 5432,
     timeout_s: float = 30.0,
 ) -> PreflightConnection:
-    """Probe DNS, TCP and TLS in order, then run ``open_connection``.
+    """Probe DNS, TCP, SSLRequest and TLS in order, then run ``open_connection``.
 
-    The probes send no application data: DNS is a name lookup, TCP a bare
-    connect, TLS a handshake matching ``sslmode=require`` (encryption
-    without certificate verification), each socket closed immediately.
+    The probes send no query or credential data: DNS is a name lookup, TCP
+    a bare connect, the SSLRequest preamble the 8-byte PostgreSQL upgrade
+    request awaiting the server's ``S`` answer, and TLS a handshake
+    matching ``sslmode=require`` (encryption without certificate
+    verification), each socket closed immediately. ``tls`` is reported
+    only when the handshake itself fails after a correct preamble.
     ``open_connection`` performs the real authenticated connect (mint +
     driver connect in the notebook) and runs only once every probe has
     passed, so a failure names exactly one closed phase — ``dns``,
-    ``tcp``, ``tls`` or ``auth`` — instead of one opaque connect error.
-    A ``StoreUnavailable`` from ``open_connection`` keeps its reason code
-    and its raw cause.
+    ``tcp``, ``sslrequest``, ``tls`` or ``auth`` — instead of one opaque
+    connect error.  A ``StoreUnavailable`` from ``open_connection`` keeps
+    its reason code and its raw cause.
     """
     phases_ms: dict[str, int] = {}
 
@@ -762,6 +776,17 @@ def connect_staged(
     started = time.perf_counter()
     try:
         raw_socket.settimeout(timeout_s)
+        raw_socket.sendall(_SSL_REQUEST)
+        if raw_socket.recv(1) != b"S":
+            raise _SslRequestRefused("SSLRequest preamble refused or closed")
+    except Exception as error:
+        _mark("sslrequest_ms", started)
+        raw_socket.close()
+        return _fail("sslrequest", error, address_class)
+    _mark("sslrequest_ms", started)
+
+    started = time.perf_counter()
+    try:
         context = ssl.create_default_context()
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE

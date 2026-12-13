@@ -309,12 +309,34 @@ def test_store_connect_failure_is_unavailable_not_absent() -> None:
 
 
 class _FakeRawSocket:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        state: dict[str, object],
+        *,
+        ssl_response: bytes = b"S",
+        ssl_error: BaseException | None = None,
+    ) -> None:
+        self._state = state
+        self._ssl_response = ssl_response
+        self._ssl_error = ssl_error
         self.timeouts: list[float] = []
         self.closed = False
+        self.sent: list[bytes] = []
+        self.recv_sizes: list[int] = []
 
     def settimeout(self, timeout: float) -> None:
         self.timeouts.append(timeout)
+
+    def sendall(self, data: bytes) -> None:
+        self.sent.append(data)
+        self._state["events"].append("sendall")  # type: ignore[attr-defined]
+
+    def recv(self, size: int) -> bytes:
+        self.recv_sizes.append(size)
+        self._state["events"].append("recv")  # type: ignore[attr-defined]
+        if self._ssl_error is not None:
+            raise self._ssl_error  # type: ignore[misc]
+        return self._ssl_response
 
     def close(self) -> None:
         self.closed = True
@@ -335,6 +357,7 @@ class _FakeTlsContext:
         self.verify_mode = ssl.CERT_REQUIRED
 
     def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+        self._state["events"].append("wrap")  # type: ignore[attr-defined]
         self._state["wrap_calls"] = [
             (server_hostname, self.check_hostname, self.verify_mode)
         ]
@@ -352,9 +375,13 @@ def _install_probes(
     dns_error: BaseException | None = None,
     tcp_error: BaseException | None = None,
     tls_error: BaseException | None = None,
+    ssl_response: bytes = b"S",
+    ssl_error: BaseException | None = None,
 ) -> dict[str, object]:
-    state: dict[str, object] = {"tls_error": tls_error}
-    raw_socket = _FakeRawSocket()
+    state: dict[str, object] = {"tls_error": tls_error, "events": []}
+    raw_socket = _FakeRawSocket(
+        state, ssl_response=ssl_response, ssl_error=ssl_error
+    )
     state["raw_socket"] = raw_socket
 
     def fake_getaddrinfo(
@@ -401,7 +428,13 @@ def test_connect_staged_success_probes_then_authenticates(
     assert result.connection is sentinel
     assert result.failed_stage is None
     assert result.dns_address_class == "public"
-    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms", "auth_ms"}
+    assert set(result.phases_ms) == {
+        "dns_ms",
+        "tcp_ms",
+        "sslrequest_ms",
+        "tls_ms",
+        "auth_ms",
+    }
     assert all(
         isinstance(value, int) and value >= 0 for value in result.phases_ms.values()
     )
@@ -410,6 +443,11 @@ def test_connect_staged_success_probes_then_authenticates(
     assert state["raw_socket"].timeouts == [30.0]  # type: ignore[attr-defined]
     assert state["raw_socket"].closed is False  # type: ignore[attr-defined]
     assert state["tls_socket"].closed is True  # type: ignore[attr-defined]
+    # The PostgreSQL SSLRequest preamble (8-byte length, code 80877103)
+    # goes out and its one-byte answer is read before the TLS handshake.
+    assert state["raw_socket"].sent == [b"\x00\x00\x00\x08\x04\xd2\x16\x2f"]  # type: ignore[attr-defined]
+    assert state["raw_socket"].recv_sizes == [1]  # type: ignore[attr-defined]
+    assert state["events"] == ["sendall", "recv", "wrap"]
     # sslmode=require equivalent: encryption without certificate verification.
     assert state["wrap_calls"] == [("db.example.test", False, ssl.CERT_NONE)]
 
@@ -470,10 +508,52 @@ def test_connect_staged_tls_failure_closes_raw_socket(
     )
 
     assert result.failed_stage == "tls"
-    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms"}
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "sslrequest_ms", "tls_ms"}
+    # The handshake failed only after a correct preamble was accepted.
+    assert state["events"] == ["sendall", "recv", "wrap"]
     assert state["raw_socket"].closed is True  # type: ignore[attr-defined]
     assert calls == []
     assert raw_error_fields(result.error)["error_class"] == "SSLError"
+
+
+def test_connect_staged_sslrequest_refused_never_starts_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_probes(monkeypatch, ssl_response=b"N")
+    calls: list[str] = []
+    result = connect_staged(
+        "db.example.test", open_connection=lambda: calls.append("auth")
+    )
+
+    assert result.failed_stage == "sslrequest"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "sslrequest_ms"}
+    assert state["events"] == ["sendall", "recv"]
+    assert "wrap_calls" not in state
+    assert state["raw_socket"].closed is True  # type: ignore[attr-defined]
+    assert calls == []
+    assert raw_error_fields(result.error)["error_class"] == "_SslRequestRefused"
+
+
+def test_connect_staged_sslrequest_transport_failure_is_not_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_probes(
+        monkeypatch,
+        ssl_error=ConnectionResetError(104, "reset markertext"),
+    )
+    calls: list[str] = []
+    result = connect_staged(
+        "db.example.test", open_connection=lambda: calls.append("auth")
+    )
+
+    assert result.failed_stage == "sslrequest"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "sslrequest_ms"}
+    assert "wrap_calls" not in state
+    assert state["raw_socket"].closed is True  # type: ignore[attr-defined]
+    assert calls == []
+    fields = raw_error_fields(result.error)
+    assert fields["error_errno"] == 104
+    assert "markertext" not in str(fields)
 
 
 class _PgAuthError(Exception):
@@ -494,7 +574,13 @@ def test_connect_staged_auth_failure_keeps_sqlstate_and_mint_reason(
     result = connect_staged("db.example.test", open_connection=sqlstate_failure)
     assert result.failed_stage == "auth"
     assert result.reason == "STORE_UNREACHABLE"
-    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms", "auth_ms"}
+    assert set(result.phases_ms) == {
+        "dns_ms",
+        "tcp_ms",
+        "sslrequest_ms",
+        "tls_ms",
+        "auth_ms",
+    }
     fields = raw_error_fields(result.error)
     assert fields["error_class"] == "_PgAuthError"
     assert fields["error_sqlstate"] == "28000"

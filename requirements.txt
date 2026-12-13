@@ -5,7 +5,14 @@
 # runtime dependency of its own.
 pydantic>=2.11,<3
 mlflow>=3.0,<4
+psycopg[binary]>=3.2,<4
+databricks-sdk>=0.50,<1
 
+# psycopg talks to the PostgreSQL checkpoint store; the Databricks SDK is
+# used only from the notebook driver to mint a short-lived database
+# credential under the job identity and to resolve the endpoint host.
+# Neither value is ever stored in a widget, parameter, log or artifact.
+#
 # Import of MLflow is lazy in the core package: if the compute image does not
 # provide this range, the notebook stops with MLFLOW_UNAVAILABLE instead of
 # silently falling back to a second orchestration path.

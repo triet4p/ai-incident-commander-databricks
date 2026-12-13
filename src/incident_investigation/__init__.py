@@ -7,6 +7,26 @@ adapters perform no model call, network request or workspace write.
 
 from __future__ import annotations
 
+from .checkpoint_store import (
+    DEFAULT_TTL_SECONDS,
+    AppendResult,
+    CheckpointRejected,
+    CheckpointStore,
+    Classification,
+    Hypothesis,
+    LakebaseCheckpointStore,
+    RefCandidate,
+    StoreUnavailable,
+    build_record,
+    classify_record,
+    payload_bytes_of,
+    preflight_summary,
+    record_sha256_of,
+    ref_from_delivery_record,
+    ref_matches_record,
+    select_refs,
+    validate_hypotheses,
+)
 from .citation_gate import (
     CitationCheck,
     CitationFinding,
@@ -175,7 +195,25 @@ from .trace_bridge import (
 from .unit_reader import UnitReadArgs, UnitReader
 
 __all__ = [
+    "DEFAULT_TTL_SECONDS",
+    "AppendResult",
+    "CheckpointRejected",
+    "CheckpointStore",
+    "Classification",
+    "Hypothesis",
+    "LakebaseCheckpointStore",
     "MLFLOW_AVAILABLE",
+    "RefCandidate",
+    "StoreUnavailable",
+    "build_record",
+    "classify_record",
+    "payload_bytes_of",
+    "preflight_summary",
+    "record_sha256_of",
+    "ref_from_delivery_record",
+    "ref_matches_record",
+    "select_refs",
+    "validate_hypotheses",
     "PROBE_RESULT_SCHEMA",
     "AgentInput",
     "ArgsRejected",

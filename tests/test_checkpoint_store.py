@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import socket
+import ssl
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from incident_investigation import checkpoint_store
 from incident_investigation.checkpoint_store import (
     CheckpointRejected,
     Hypothesis,
@@ -14,7 +17,9 @@ from incident_investigation.checkpoint_store import (
     StoreUnavailable,
     build_record,
     classify_record,
+    connect_staged,
     payload_bytes_of,
+    raw_error_fields,
     record_sha256_of,
     ref_from_delivery_record,
     ref_matches_record,
@@ -301,3 +306,205 @@ def test_store_connect_failure_is_unavailable_not_absent() -> None:
     with pytest.raises(StoreUnavailable) as caught:
         store.read_current("lab-checkpoint", "incident-test-1")
     assert caught.value.stage == "connect"
+
+
+class _FakeRawSocket:
+    def __init__(self) -> None:
+        self.timeouts: list[float] = []
+        self.closed = False
+
+    def settimeout(self, timeout: float) -> None:
+        self.timeouts.append(timeout)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeTlsSocket:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeTlsContext:
+    def __init__(self, state: dict[str, object]) -> None:
+        self._state = state
+        self.check_hostname = True
+        self.verify_mode = ssl.CERT_REQUIRED
+
+    def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+        self._state["wrap_calls"] = [
+            (server_hostname, self.check_hostname, self.verify_mode)
+        ]
+        if self._state.get("tls_error") is not None:
+            raise self._state["tls_error"]  # type: ignore[misc]
+        tls_socket = _FakeTlsSocket()
+        self._state["tls_socket"] = tls_socket
+        return tls_socket
+
+
+def _install_probes(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ip: str = "93.184.216.34",
+    dns_error: BaseException | None = None,
+    tcp_error: BaseException | None = None,
+    tls_error: BaseException | None = None,
+) -> dict[str, object]:
+    state: dict[str, object] = {"tls_error": tls_error}
+    raw_socket = _FakeRawSocket()
+    state["raw_socket"] = raw_socket
+
+    def fake_getaddrinfo(
+        host: str, port: int, type: int = 0
+    ) -> list[tuple[object, ...]]:
+        if dns_error is not None:
+            raise dns_error
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))]
+
+    def fake_create_connection(
+        address: tuple[str, int], timeout: float | None = None
+    ) -> _FakeRawSocket:
+        state["tcp_address"] = address
+        state["tcp_timeout"] = timeout
+        if tcp_error is not None:
+            raise tcp_error
+        return raw_socket
+
+    monkeypatch.setattr(checkpoint_store.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(
+        checkpoint_store.socket, "create_connection", fake_create_connection
+    )
+    monkeypatch.setattr(
+        checkpoint_store.ssl,
+        "create_default_context",
+        lambda: _FakeTlsContext(state),
+    )
+    return state
+
+
+def test_connect_staged_success_probes_then_authenticates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_probes(monkeypatch)
+    sentinel = object()
+    calls: list[str] = []
+
+    def open_connection() -> object:
+        calls.append("auth")
+        return sentinel
+
+    result = connect_staged("db.example.test", open_connection=open_connection)
+
+    assert result.connection is sentinel
+    assert result.failed_stage is None
+    assert result.dns_address_class == "public"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms", "auth_ms"}
+    assert all(
+        isinstance(value, int) and value >= 0 for value in result.phases_ms.values()
+    )
+    assert calls == ["auth"]
+    assert state["tcp_address"] == ("db.example.test", 5432)
+    assert state["raw_socket"].timeouts == [30.0]  # type: ignore[attr-defined]
+    assert state["raw_socket"].closed is False  # type: ignore[attr-defined]
+    assert state["tls_socket"].closed is True  # type: ignore[attr-defined]
+    # sslmode=require equivalent: encryption without certificate verification.
+    assert state["wrap_calls"] == [("db.example.test", False, ssl.CERT_NONE)]
+
+
+def test_connect_staged_dns_failure_never_calls_auth_or_leaks_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_probes(
+        monkeypatch, dns_error=socket.gaierror(-2, "no such host markertext")
+    )
+    calls: list[str] = []
+    result = connect_staged(
+        "db.example.test", open_connection=lambda: calls.append("auth")
+    )
+
+    assert result.failed_stage == "dns"
+    assert result.connection is None
+    assert result.dns_address_class is None
+    assert set(result.phases_ms) == {"dns_ms"}
+    assert calls == []
+    fields = raw_error_fields(result.error)
+    assert fields == {
+        "error_class": "gaierror",
+        "error_sqlstate": None,
+        "error_errno": -2,
+    }
+    assert "markertext" not in str(fields)
+
+
+def test_connect_staged_tcp_failure_records_private_address_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_probes(
+        monkeypatch,
+        ip="10.1.2.3",
+        tcp_error=ConnectionRefusedError(111, "refused markertext location"),
+    )
+    calls: list[str] = []
+    result = connect_staged(
+        "db.example.test", open_connection=lambda: calls.append("auth")
+    )
+
+    assert result.failed_stage == "tcp"
+    assert result.dns_address_class == "private"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms"}
+    assert calls == []
+    assert raw_error_fields(result.error)["error_errno"] == 111
+    assert "markertext" not in str(raw_error_fields(result.error))
+
+
+def test_connect_staged_tls_failure_closes_raw_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _install_probes(monkeypatch, tls_error=ssl.SSLError("handshake markertext"))
+    calls: list[str] = []
+    result = connect_staged(
+        "db.example.test", open_connection=lambda: calls.append("auth")
+    )
+
+    assert result.failed_stage == "tls"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms"}
+    assert state["raw_socket"].closed is True  # type: ignore[attr-defined]
+    assert calls == []
+    assert raw_error_fields(result.error)["error_class"] == "SSLError"
+
+
+class _PgAuthError(Exception):
+    sqlstate = "28000"
+
+
+def test_connect_staged_auth_failure_keeps_sqlstate_and_mint_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_probes(monkeypatch)
+
+    def sqlstate_failure() -> object:
+        try:
+            raise _PgAuthError("auth markertext message")
+        except _PgAuthError as error:
+            raise StoreUnavailable("connect") from error
+
+    result = connect_staged("db.example.test", open_connection=sqlstate_failure)
+    assert result.failed_stage == "auth"
+    assert result.reason == "STORE_UNREACHABLE"
+    assert set(result.phases_ms) == {"dns_ms", "tcp_ms", "tls_ms", "auth_ms"}
+    fields = raw_error_fields(result.error)
+    assert fields["error_class"] == "_PgAuthError"
+    assert fields["error_sqlstate"] == "28000"
+    assert "markertext" not in str(fields)
+
+    def mint_failure() -> object:
+        raise StoreUnavailable("resolve", "CREDENTIAL_MINT_FAILED")
+
+    mint_result = connect_staged("db.example.test", open_connection=mint_failure)
+    assert mint_result.failed_stage == "auth"
+    assert mint_result.reason == "CREDENTIAL_MINT_FAILED"
+    assert mint_result.error is None
+    assert raw_error_fields(mint_result.error) == {}

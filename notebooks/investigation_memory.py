@@ -7,6 +7,9 @@
 # MAGIC - `preflight` — read-only: resolve the job identity, mint a short-lived
 # MAGIC   database credential in memory, connect, and report whether the
 # MAGIC   checkpoint schema, table and effective privileges are present.
+# MAGIC   The connect is staged (DNS, TCP, TLS, auth) so a failure names the
+# MAGIC   closed phase with per-phase timings and the raw error class /
+# MAGIC   SQLSTATE / errno — never an error message, token or DSN.
 # MAGIC   No checkpoint payload is read and no model is called.
 # MAGIC - `write` — run one real investigation turn, then append a checkpoint
 # MAGIC   built only from evidence that turn actually delivered, guarded by the
@@ -115,8 +118,10 @@ from incident_investigation import (
     build_neutral_scenarios,
     build_record,
     classify_record,
+    connect_staged,
     payload_bytes_of,
     preflight_summary,
+    raw_error_fields,
     ref_matches_record,
     select_refs,
 )
@@ -210,22 +215,40 @@ def _open_store(client) -> tuple[LakebaseCheckpointStore, dict[str, int]]:
 
 if mode == "preflight":
     client = _workspace_client()
+    marks: dict[str, int] = {}
+    dns_address_class: str | None = None
+
+    def _unavailable(
+        stage: str, code: str, cause: BaseException | None = None
+    ) -> None:
+        payload: dict[str, object] = {
+            "mode": mode,
+            "state": "UNAVAILABLE",
+            "failed_stage": stage,
+            "reason": code,
+            **marks,
+        }
+        if dns_address_class is not None:
+            payload["dns_address_class"] = dns_address_class
+        payload.update(raw_error_fields(cause))
+        _exit(payload)
+
     started = time.perf_counter()
     try:
         target = _resolve_target(client)
-        resolve_ms = int((time.perf_counter() - started) * 1000)
-        started = time.perf_counter()
-        connection = _connect(client, target)
-        connect_ms = int((time.perf_counter() - started) * 1000)
     except StoreUnavailable as error:
-        _exit(
-            {
-                "mode": mode,
-                "state": "UNAVAILABLE",
-                "failed_stage": error.stage,
-                "reason": error.code,
-            }
-        )
+        marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
+        _unavailable(error.stage, error.code, error.__cause__)
+    marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
+    staged = connect_staged(
+        target["host"], open_connection=lambda: _connect(client, target)
+    )
+    marks.update(staged.phases_ms)
+    dns_address_class = staged.dns_address_class
+    if staged.connection is None:
+        _unavailable(staged.failed_stage or "auth", staged.reason, staged.error)
+    connection = staged.connection
+    marks["connect_ms"] = marks["auth_ms"]
     started = time.perf_counter()
     try:
         summary = preflight_summary(
@@ -233,26 +256,13 @@ if mode == "preflight":
         )
     except StoreUnavailable as error:
         connection.close()
-        _exit(
-            {
-                "mode": mode,
-                "state": "UNAVAILABLE",
-                "failed_stage": error.stage,
-                "reason": error.code,
-                "resolve_ms": resolve_ms,
-                "connect_ms": connect_ms,
-            }
-        )
-    query_ms = int((time.perf_counter() - started) * 1000)
+        marks["query_ms"] = int((time.perf_counter() - started) * 1000)
+        _unavailable(error.stage, error.code, error.__cause__)
+    marks["query_ms"] = int((time.perf_counter() - started) * 1000)
     connection.close()
-    summary.update(
-        {
-            "mode": mode,
-            "resolve_ms": resolve_ms,
-            "connect_ms": connect_ms,
-            "query_ms": query_ms,
-        }
-    )
+    summary.update({"mode": mode, **marks})
+    if dns_address_class is not None:
+        summary["dns_address_class"] = dns_address_class
     _exit(summary)
 
 # COMMAND ----------

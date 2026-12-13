@@ -20,7 +20,11 @@ a short-lived database credential in memory under the job identity.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
+import socket
+import ssl
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -633,3 +637,150 @@ def preflight_summary(
     except Exception as error:
         raise StoreUnavailable("query") from error
     return summary
+
+
+@dataclass(frozen=True)
+class PreflightConnection:
+    """Outcome of one staged preflight connection attempt.
+
+    ``phases_ms`` holds elapsed milliseconds for every phase that was
+    attempted, including the failing one.  ``error`` is the raw cause of
+    the failing phase; callers expose only :func:`raw_error_fields` of
+    it, never its message.
+    """
+
+    connection: object | None
+    phases_ms: dict[str, int]
+    dns_address_class: str | None
+    failed_stage: str | None
+    reason: str
+    error: BaseException | None
+
+
+def _address_class(address: str) -> str:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return "other"
+    if parsed.is_loopback:
+        return "loopback"
+    if parsed.is_global:
+        return "public"
+    if parsed.is_private:
+        return "private"
+    return "other"
+
+
+def raw_error_fields(error: BaseException | None) -> dict[str, object]:
+    """Closed raw classification of ``error``: class, SQLSTATE, errno.
+
+    Walks the cause chain (bounded, cycle-safe) for the first SQLSTATE /
+    pgcode and errno found.  Error messages are never included.
+    """
+    if error is None:
+        return {}
+    sqlstate: str | None = None
+    errno_value: int | None = None
+    current: BaseException | None = error
+    seen: set[int] = set()
+    for _ in range(5):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        if sqlstate is None:
+            candidate = getattr(current, "sqlstate", None) or getattr(
+                current, "pgcode", None
+            )
+            if candidate:
+                sqlstate = str(candidate)
+        if errno_value is None:
+            candidate_errno = getattr(current, "errno", None)
+            if isinstance(candidate_errno, int):
+                errno_value = candidate_errno
+        current = current.__cause__ or current.__context__
+    return {
+        "error_class": type(error).__name__,
+        "error_sqlstate": sqlstate,
+        "error_errno": errno_value,
+    }
+
+
+def connect_staged(
+    host: str,
+    *,
+    open_connection: Callable[[], object],
+    port: int = 5432,
+    timeout_s: float = 30.0,
+) -> PreflightConnection:
+    """Probe DNS, TCP and TLS in order, then run ``open_connection``.
+
+    The probes send no application data: DNS is a name lookup, TCP a bare
+    connect, TLS a handshake matching ``sslmode=require`` (encryption
+    without certificate verification), each socket closed immediately.
+    ``open_connection`` performs the real authenticated connect (mint +
+    driver connect in the notebook) and runs only once every probe has
+    passed, so a failure names exactly one closed phase — ``dns``,
+    ``tcp``, ``tls`` or ``auth`` — instead of one opaque connect error.
+    A ``StoreUnavailable`` from ``open_connection`` keeps its reason code
+    and its raw cause.
+    """
+    phases_ms: dict[str, int] = {}
+
+    def _mark(phase: str, started: float) -> None:
+        phases_ms[phase] = int((time.perf_counter() - started) * 1000)
+
+    def _fail(
+        stage: str,
+        error: BaseException | None,
+        address_class: str | None = None,
+        *,
+        reason: str = "STORE_UNREACHABLE",
+    ) -> PreflightConnection:
+        return PreflightConnection(
+            None, phases_ms, address_class, stage, reason, error
+        )
+
+    started = time.perf_counter()
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except Exception as error:
+        _mark("dns_ms", started)
+        return _fail("dns", error)
+    _mark("dns_ms", started)
+    if not infos:
+        return _fail("dns", socket.gaierror(-2, "no address"))
+    address_class = _address_class(str(infos[0][4][0]))
+
+    started = time.perf_counter()
+    try:
+        raw_socket = socket.create_connection((host, port), timeout=timeout_s)
+    except Exception as error:
+        _mark("tcp_ms", started)
+        return _fail("tcp", error, address_class)
+    _mark("tcp_ms", started)
+
+    started = time.perf_counter()
+    try:
+        raw_socket.settimeout(timeout_s)
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        tls_socket = context.wrap_socket(raw_socket, server_hostname=host)
+    except Exception as error:
+        _mark("tls_ms", started)
+        raw_socket.close()
+        return _fail("tls", error, address_class)
+    _mark("tls_ms", started)
+    tls_socket.close()
+
+    started = time.perf_counter()
+    try:
+        connection = open_connection()
+    except StoreUnavailable as error:
+        _mark("auth_ms", started)
+        return _fail("auth", error.__cause__, address_class, reason=error.code)
+    except Exception as error:
+        _mark("auth_ms", started)
+        return _fail("auth", error, address_class)
+    _mark("auth_ms", started)
+    return PreflightConnection(connection, phases_ms, address_class, None, "", None)

@@ -52,7 +52,7 @@ databricks --profile AI-Incident-Commander jobs get-run <run_id> --output json
 databricks --profile AI-Incident-Commander jobs get-run-output <task_run_id> --output json
 ```
 
-Job đã pin theo nhánh: raw v1 `270362554967197` / raw v2 `69310637112142`; pipeline v1 `967615445444651`; retrieval baseline `143680462196064`; fleet pipeline `419898211204672`; fleet snapshot `952633885320859`; agent `965851362086584`; memory preflight `1101707887335526`; compaction zone_check `653802922064783`, `run_modes` `983783560220965`. Trên UI mở job theo run ID trên host workspace đích (dạng `…#job/<job_id>/run/<run_id>`).
+Job đã pin theo nhánh: raw v1 `270362554967197` / raw v2 `69310637112142`; pipeline v1 `967615445444651`; retrieval baseline `143680462196064`; fleet pipeline `419898211204672`; fleet snapshot `952633885320859`; agent `965851362086584`; memory preflight `1101707887335526` (lịch sử notebook-SP — không dùng để mở lại T11; đường mở lại duy nhất là App binding S13 theo §3); compaction zone_check `653802922064783`, `run_modes` `983783560220965`. Trên UI mở job theo run ID trên host workspace đích (dạng `…#job/<job_id>/run/<run_id>`).
 
 ### 4.1 Fleet: tái hiện freeze/verdict từ producer Git folder (F1)
 
@@ -85,5 +85,6 @@ databricks --profile AI-Incident-Commander api post /api/2.0/sql/statements --js
 ## 5. Ranh giới
 
 - Không chạy lại guide lịch sử bằng lệnh local trong thân guide; các guide sprint là hồ sơ đối chiếu, đường chạy hiện hành là mục 4 ở trên.
+- Cutover S10 (2026-12-13): probe SQL MCP của T01 giữ vai trò lịch sử — không sync/rerun, không dùng SQL tùy ý làm đường nghiệm thu. Tool là UC function `ai_incident_commander.gold_layer.read_incident_timeline_v1`; managed MCP chỉ nghiệm thu trên App ở S13 (xem [kế hoạch S10 §S13](sprint-plans/sprint-10.md#s13--tích-hợp-live-trên-một-appdab)). Dispatcher S09 giữ làm baseline/default.
 - Không chép raw evidence, nhãn scorer, corpus hay ground truth vào repo — runbook này chỉ chứa pin, nhãn gate tổng hợp và lệnh mở lại.
 - Mọi thay đổi số/verdict phải đến từ lượt chạy thật trên compute từ Git folder đã pin và được ghi ở hồ sơ lượt đó; runbook không tự nâng trạng thái.

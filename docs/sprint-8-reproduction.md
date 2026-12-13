@@ -1,6 +1,6 @@
 # Hướng dẫn tái tạo Sprint 8 — Context compaction (full / trimming / compaction)
 
-> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay compaction dựng timeline từ lượt điều tra thật; probe, harness, verify và scorer chạy từ Git folder trên Databricks. Không dùng JSON cohort/output local hoặc upload notebook rời để tái hiện. Xem [luật hiện hành](../.agents/rules/execution-evidence.md).
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Replay compaction dựng timeline từ lượt điều tra thật; probe, harness, verify và scorer chạy từ Git folder trên Databricks. Không dùng JSON cohort/output local hoặc upload notebook rời để tái hiện. Xem [luật hiện hành](../.agents/rules/execution-evidence.md) và [chốt baseline S09](../artifacts/sprint-9/t13-close/closeout.md) (ma trận gate + lệnh mở lại từng nhánh).
 
 Hồ sơ ghi lại nhánh local cũ và nhánh **platform** đã chạy thật trên
 notebook compute: cohort ba mode, ref-verify với checkpoint và trace

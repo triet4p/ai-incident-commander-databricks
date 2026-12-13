@@ -1,6 +1,6 @@
 # Tái tạo retrieval và AI Search native trên workspace đã ủy quyền
 
-> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Tái dùng assertion và quy tắc as-of, không tái dùng export local, file query/scorer local hoặc số đo cũ. Replay truy hồi và chấm trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md).
+> **Hồ sơ lịch sử — không chạy lại các lệnh bên dưới.** Tái dùng assertion và quy tắc as-of, không tái dùng export local, file query/scorer local hoặc số đo cũ. Replay truy hồi và chấm trên Databricks theo [luật hiện hành](../.agents/rules/execution-evidence.md) và [chốt baseline S09](../artifacts/sprint-9/t13-close/closeout.md) (ma trận gate + lệnh mở lại từng nhánh).
 
 > **Trạng thái tài liệu:** hướng dẫn permanent cho Sprint 3. Evidence UI T14 đã PASS; media chỉ tồn tại local dưới `artifacts/` bị Git ignore, không được nhúng vào Git hay đồng bộ lên workspace. Tài liệu **không** có ảnh/video public hay kết quả UI suy diễn. Các ref/SHA/quota bên dưới là hồ sơ đã quan sát tại thời điểm T11–T13, không phải cam kết cho lần chạy của người học.
 >

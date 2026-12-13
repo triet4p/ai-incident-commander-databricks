@@ -1,3 +1,4 @@
+# Databricks notebook source
 """Contract check for the pinned read-only timeline UC function.
 
 Run from the Databricks Git folder checkout on serverless compute. The harness

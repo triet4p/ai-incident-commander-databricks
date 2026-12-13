@@ -9,7 +9,8 @@
 # MAGIC   checkpoint schema, table and effective privileges are present.
 # MAGIC   The connect is staged (DNS, TCP, TLS, auth) so a failure names the
 # MAGIC   closed phase with per-phase timings and the raw error class /
-# MAGIC   SQLSTATE / errno — never an error message, token or DSN. An
+# MAGIC   SQLSTATE / errno — never an error message, token or DSN. The
+# MAGIC   resolved login `user` is reported alongside the stage timings. An
 # MAGIC   auth-stage failure also carries a closed auth code
 # MAGIC   (AUTH_REJECTED, SERVER_CLOSED, LIBPQ_TLS_FAILED or
 # MAGIC   AUTH_UNSPECIFIED). Endpoint hosts are tried direct first, then
@@ -241,6 +242,7 @@ if mode == "preflight":
     client = _workspace_client()
     marks: dict[str, int] = {}
     dns_address_class: str | None = None
+    resolved_user: str | None = None
 
     def _unavailable(
         stage: str,
@@ -257,6 +259,8 @@ if mode == "preflight":
         }
         if dns_address_class is not None:
             payload["dns_address_class"] = dns_address_class
+        if resolved_user is not None:
+            payload["user"] = resolved_user
         if stage == "auth" and cause is not None:
             auth_code = classify_auth_error(cause)
             if auth_code:
@@ -273,6 +277,7 @@ if mode == "preflight":
         marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
         _unavailable(error.stage, error.code, error.__cause__)
     marks["resolve_ms"] = int((time.perf_counter() - started) * 1000)
+    resolved_user = targets[0]["user"]
 
     def _connect_one(target):
         return connect_staged(
@@ -335,6 +340,8 @@ if mode == "preflight":
         summary["host_attempts"] = list(outcome.failures)
     if dns_address_class is not None:
         summary["dns_address_class"] = dns_address_class
+    if resolved_user is not None:
+        summary["user"] = resolved_user
     _exit(summary)
 
 # COMMAND ----------

@@ -25,7 +25,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 | [x] | [S07 — Memory với Lakebase](#s07) | Đóng 2026-12-12 (owner duyệt): local PASS hết + live lab `s07-memory-lab` (checkpoint, negative, budget, pha ấm đo được; notebook-identity/pha lạnh chưa xác minh). [Kế hoạch](sprint-plans/sprint-7.md), guide `sprint-7-reproduction.md` |
 | [x] | [S08 — Context compaction](#s08) | Đóng 2026-12-12 (owner duyệt): cohort/ref-verify/một model trace PASS trên compute; guide c2 và migration chưa review, đưa vào S09. [Kế hoạch](sprint-plans/sprint-8.md) |
 | [x] | [S09 — Dựng lại và nghiệm thu live S01–S08](#s09) | Đóng 2026-12-13 (owner duyệt): 12/13 task PASS evidence + deep review PASS (F1–F4); T11 GAP-BLOCKED giữ (notebook-SP không phải đường support, reopen duy nhất App binding S13). [Kế hoạch](sprint-plans/sprint-9.md), runbook `sprint-9-runbook.md` |
-| [ ] | [S10 — Hợp đồng công cụ cho MCP](#s10) | Đối chứng single-agent/lexical S09; UC function chỉ đọc và harness; MCP live ở S13. [Kế hoạch chi tiết](sprint-plans/sprint-10.md) |
+| [x] | [S10 — Hợp đồng công cụ cho MCP](#s10) | Đóng 2026-12-14 (owner duyệt App-first): T01–T04 PASS review; UC function v1 + dispatcher đối chứng + handoff S13; live/deny/quota dời S13. [Kế hoạch chi tiết](sprint-plans/sprint-10.md) |
 | [ ] | [S11 — Multi-agent và điều tra dài hạn](#s11) | Handoff trên compute không memory; phần mở rộng theo [evidence từng biến thể](sprint-plans/sprint-10.md#phụ-thuộc-s11s13-theo-biến-thể) |
 | [ ] | [S12 — Đánh giá và giám sát](#s12) | Evaluator cách ly trên Databricks; chỉ chấm biến thể đã chạy thật, gồm ứng viên App khi có evidence S13 |
 | [ ] | [S13 — Triển khai và governance](#s13) | Một App/DAB, preflight từng tích hợp; đưa chính ứng viên App qua tiêu chí S12 trước khi chọn demo |
@@ -128,7 +128,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 
 ### S11
 
-**Multi-agent và điều tra dài hạn**
+**[Multi-agent và điều tra dài hạn — Kế hoạch Sprint 11](sprint-plans/sprint-11.md)**
 
 - **Mục tiêu:** Thử chia vai điều phối và chuyên trách nhằm kiểm chứng khi nào phân vai giúp điều tra, thay vì mặc định multi-agent tốt hơn.
 - **Artifact demo:** Chạy cùng một incident bằng single-agent và multi-agent; xem phần context chuyển giao, chứng cứ chuyên trách trả về và cách hợp nhất kết quả, kể cả khi các nguồn mâu thuẫn.

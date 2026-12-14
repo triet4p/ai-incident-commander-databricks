@@ -215,7 +215,29 @@ def _coerce_rows(result: object) -> list[Mapping[str, object]]:
     ):
         raise RouteRejected("TOOL_ERROR")
     payload: object = result
-    if not isinstance(payload, (str, Mapping, list, tuple)):
+    if (
+        isinstance(payload, (list, tuple))
+        and payload
+        and all(
+            isinstance(item, Mapping)
+            and ("text" in item or "structuredContent" in item)
+            for item in payload
+        )
+    ):
+        # LangChain returns the MCP text content as a list of content blocks.
+        # That list is an envelope, not the rows themselves.
+        chunks: list[str] = []
+        for item in payload:
+            structured = item.get("structuredContent")
+            if isinstance(structured, Mapping):
+                payload = structured
+                break
+            text = item.get("text")
+            if isinstance(text, str):
+                chunks.append(text)
+        else:
+            payload = "".join(chunks)
+    elif not isinstance(payload, (str, Mapping, list, tuple)):
         content = getattr(result, "content", None)
         if isinstance(content, list):
             chunks: list[str] = []
@@ -234,6 +256,15 @@ def _coerce_rows(result: object) -> list[Mapping[str, object]]:
             payload = json.loads(payload)
         except json.JSONDecodeError as error:
             raise RouteRejected("RESULT_UNPARSEABLE") from error
+    if isinstance(payload, Mapping) and "columns" in payload and "rows" in payload:
+        columns = payload["columns"]
+        raw_rows = payload["rows"]
+        if isinstance(columns, (list, tuple)) and isinstance(raw_rows, (list, tuple)):
+            payload = [
+                dict(zip(columns, row))
+                for row in raw_rows
+                if isinstance(row, (list, tuple))
+            ]
     if isinstance(payload, (list, tuple)):
         rows = list(payload)
     elif isinstance(payload, Mapping):

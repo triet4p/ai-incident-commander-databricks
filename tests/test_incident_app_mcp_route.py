@@ -354,6 +354,74 @@ def test_join_ids_are_hard_but_reference_follows_the_row() -> None:
     assert changed["citation"]["citation_id"] != first["citation"]["citation_id"]
 
 
+class ContentBlockTool(FakeTool):
+    """Fake LangChain tool returning MCP content blocks instead of a bare dict."""
+
+    def __init__(self, row: dict[str, object], *, direct: bool = False) -> None:
+        super().__init__([row])
+        self.direct = direct
+
+    async def ainvoke(self, arguments: dict[str, object]) -> object:
+        self.calls.append(dict(arguments))
+        row = self.rows[0]
+        columns = list(row)
+        structured = {
+            "is_truncated": False,
+            "columns": columns,
+            "rows": [[row[name] for name in columns]],
+        }
+        if self.direct:
+            return [{"structuredContent": structured}]
+        return [{"type": "text", "text": json.dumps(structured)}]
+
+
+def test_content_block_text_json_rows_are_accepted_and_joined() -> None:
+    row = inline_row(
+        diagnostic_cutoff_utc="2030-04-15T14:20:00.000+0000",
+        event_time_utc="2030-04-15T14:10:00.000+0000",
+        source_available_at_utc="2030-04-15T14:10:00.000+0000",
+    )
+    tool = ContentBlockTool(row)
+    response, tool, _, _ = probe(tools=[tool])
+
+    assert response["status"] == "OK"
+    assert response["row_count"] == 1
+    assert tool.calls == [route.CLOSED_ARGUMENTS]
+    assert response["result"]["evidence_id"] == "alert-event-inline"
+    assert response["reference"]["ref_id"] == response["trace_event"]["result_ref_id"]
+    assert response["citation"]["citation_id"] == response["trace_event"]["citation_id"]
+    assert response["citation"]["ref_id"] == response["reference"]["ref_id"]
+    assert "INLINE_PAYLOAD_MUST_NOT_LEAK" not in json.dumps(response)
+
+
+def test_content_block_structured_content_rows_are_accepted() -> None:
+    tool = ContentBlockTool(inline_row(), direct=True)
+    response, tool, _, _ = probe(tools=[tool])
+
+    assert response["status"] == "OK"
+    assert response["row_count"] == 1
+    assert tool.calls == [route.CLOSED_ARGUMENTS]
+    assert response["trace_event"]["result_ref_id"] == response["reference"]["ref_id"]
+    assert response["citation"]["citation_id"] == response["trace_event"]["citation_id"]
+
+
+def test_content_block_parser_keeps_existing_guards() -> None:
+    plain, _, _, _ = probe(rows=[inline_row()])
+    assert plain["status"] == "OK"
+
+    rejecting_tool = ContentBlockTool(inline_row())
+    rejected, tool, _, _ = probe(
+        tools=[rejecting_tool], arguments={"p_service_id": "payments-api"}
+    )
+    assert rejected["reason"] == "ARG_OUT_OF_CONTRACT"
+    assert rejected["reference"] is None
+    assert tool.calls == []
+
+    accepted, _, _, _ = probe(tools=[ContentBlockTool(inline_row())])
+    assert accepted["status"] == "OK"
+    assert "INLINE_PAYLOAD_MUST_NOT_LEAK" not in json.dumps(accepted)
+
+
 def test_http_entry_point_fails_closed_without_forwarding_body() -> None:
     rejected = route.run_probe_request(
         {"arguments": {"p_service_id": "payments-api"}}, ENV

@@ -26,3 +26,9 @@ env:
     valueFrom: model-api-key
   - name: MCP_DENIED_PRINCIPAL_SECRET
     valueFrom: mcp-denied-principal-secret
+  # Lakebase Autoscaling endpoint the app service principal mints short-lived
+  # database credentials for. The PG* connection settings themselves are
+  # injected by the runtime for the bound `postgres` resource and are not
+  # declared here.
+  - name: LAKEBASE_ENDPOINT
+    value: "projects/s07-memory-lab/branches/production/endpoints/primary"

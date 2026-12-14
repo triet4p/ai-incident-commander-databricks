@@ -1,9 +1,14 @@
 # Runtime dependency for the probe app. The HTTP server and the bounded
-# model probe use only the standard library; the SDK is used solely to read
-# the effective runtime identity (current user) under the credentials the
-# Databricks Apps runtime injects for the app service principal. The range
-# matches the repository-level manifest so local and app environments agree.
-databricks-sdk>=0.50,<1
+# model probe use only the standard library; the SDK runs under the
+# credentials the Databricks Apps runtime injects for the app service
+# principal: to read the effective runtime identity (current user) and to
+# mint short-lived Lakebase database credentials for the bound endpoint.
+# Floor raised for this app only: the Lakebase probe mints database
+# credentials via generate_database_credential, added in SDK 0.81.
+databricks-sdk>=0.81,<1
+# PostgreSQL driver for the Lakebase binding probe (same range as the
+# repository-level manifest).
+psycopg[binary]>=3.2,<4
 # Managed UC-functions MCP client: DatabricksMCPServer.from_uc_function and
 # DatabricksMultiServerMCPClient (Databricks AI Bridge / LangChain API docs).
 databricks-langchain>=0.23,<1

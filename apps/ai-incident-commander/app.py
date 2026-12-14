@@ -23,6 +23,13 @@ bounded process it reports:
   pinned denied-principal credential supplied by an app secret resource.
   It fails closed when that credential is not configured and never falls
   back to the app service principal.
+- ``GET /probe/lakebase`` -- one bounded read-only Lakebase round trip: the
+  runtime-injected ``PG*`` settings for the bound ``postgres`` resource,
+  a short-lived database credential minted by the app service principal
+  through the SDK, ``SELECT 1``, and the privileges/role attributes
+  actually observed for the effective database identity. It fails closed
+  when the binding settings are absent and never accepts a credential
+  from request input.
 
 Business inference stays in the investigation core package; this probe never
 reads project data, tools, evidence or labels.
@@ -55,6 +62,7 @@ MAX_PROBE_BODY_BYTES = 4_096
 USER_AGENT = "ai-incident-commander/1.0"
 
 _MCP_ROUTE: object | None = None
+_LAKEBASE_PROBE: object | None = None
 
 
 def _load_mcp_route():
@@ -70,6 +78,21 @@ def _load_mcp_route():
         spec.loader.exec_module(module)
         _MCP_ROUTE = module
     return _MCP_ROUTE
+
+
+def _load_lakebase_probe():
+    """Load the sibling Lakebase probe module without changing the import path."""
+    global _LAKEBASE_PROBE
+    if _LAKEBASE_PROBE is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_lakebase_probe", Path(__file__).with_name("lakebase_probe.py")
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("LAKEBASE_PROBE_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _LAKEBASE_PROBE = module
+    return _LAKEBASE_PROBE
 
 _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 _QUOTA_ERROR_TYPES = frozenset({"QuotaExceededError", "insufficient_quota"})
@@ -317,6 +340,8 @@ class ProbeHandler(BaseHTTPRequestHandler):
             self._send_json(200, runtime_assertion(os.environ))
         elif self.path == "/probe/mcp/route":
             self._send_json(200, _load_mcp_route().route_assertion(os.environ))
+        elif self.path == "/probe/lakebase":
+            self._send_json(200, _load_lakebase_probe().run_lakebase_probe(os.environ))
         else:
             self._send_json(404, {"status": "not_found"})
 

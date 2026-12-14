@@ -55,7 +55,12 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 ## Deploy, redeploy, rollback
 
 Bundle tạo App resource nhưng không tự chạy App lên compute; bước deploy App
-là riêng (theo tài liệu Databricks Apps + Bundles):
+là riêng (theo tài liệu Databricks Apps + Bundles). Lưu ý quan sát trên
+workspace này: `apps deploy` một mình không tự bind resource mới khai trong
+`databricks.yml` — phải chạy `bundle deploy` để áp resource (gồm `postgres`
+binding tạo/tái dùng Postgres role của App service principal với quyền tối
+thiểu `CAN_CONNECT_AND_CREATE` trên đúng database đã pin) trước hoặc kèm
+`apps deploy`:
 
 ```bash
 # Trong thư mục chứa databricks.yml, từ checkout đã đồng bộ đúng SHA:
@@ -109,11 +114,19 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   observation text, measurement hay payload thô.
 - `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới
   principal thiếu `EXECUTE`: kỳ vọng `REJECTED`/`PERMISSION_DENIED` kèm
-  `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn
-  trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo
+  `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo
   `denied_principal_configured=true` (secret resource đã bind và có giá trị);
   nếu không, kết quả chỉ là `DENIED_PRINCIPAL_NOT_CONFIGURED` chứ không phải
   deny. Không sửa ACL production để tạo ca âm.
+- `GET /probe/lakebase` → một lượt kết nối Lakebase chỉ-đọc trong phiên App:
+  runtime inject `PG*` cho `postgres` resource đã bind, chính App service
+  principal mint credential database ngắn hạn qua SDK cho endpoint đã pin
+  (`LAKEBASE_ENDPOINT`), chạy `SELECT 1` và đọc `current_user`/
+  `current_database` cùng quyền `CONNECT`/`CREATE` và thuộc tính role quan
+  sát được. Response chỉ có nhãn đóng, identity rút gọn và boolean;
+  credential không bao giờ bị log/echo và không nhận credential từ request.
+  Thiếu binding thì trả `LAKEBASE_BINDING_MISSING` (fail-closed), không thử
+  kết nối. Chỉ `SELECT 1` là xác nhận preflight; không đọc/ghi dữ liệu vận hành.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

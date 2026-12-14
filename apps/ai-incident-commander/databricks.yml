@@ -39,6 +39,16 @@ resources:
             scope: ${var.secret_scope}
             key: ${var.denied_secret_key}
             permission: READ
+        # Lakebase database bound to this app: at deploy the platform creates
+        # (or reuses) a Postgres role named for the app service principal and
+        # grants CONNECT/CREATE on this database only. The runtime injects
+        # the PG* settings for the first bound database resource; no schema-level
+        # or table-level privilege is granted by this declaration.
+        - name: postgres
+          postgres:
+            branch: projects/s07-memory-lab/branches/production
+            database: projects/s07-memory-lab/branches/production/databases/databricks-postgres
+            permission: CAN_CONNECT_AND_CREATE
 
 targets:
   dev:

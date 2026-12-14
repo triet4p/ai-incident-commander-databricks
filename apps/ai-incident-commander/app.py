@@ -28,6 +28,15 @@ bounded process it reports:
   appends a checkpoint, a later session reads it back and may cite only when
   it classifies fresh against the presented incident/service/batch/snapshot
   and evidence references.
+- ``POST /probe/producer-output`` -- one claim-level producer run with no
+  caller input at all: the closed MCP route delivers the pinned Gold row
+  under the app service principal, a checkpoint built from exactly that
+  delivery is appended and read back fresh, and both legs are composed into
+  one ``answer-producer-output/v1`` case carrying the granted citation, the
+  delivered evidence keys, memory state and a ``trace_event`` whose join
+  fields appear on both sides of any later readback. Placing the bundle into
+  the scorer zone stays a separate trusted-setup step; this route writes
+  nothing and never sees labels.
 - ``GET /probe/lakebase`` -- one bounded read-only Lakebase round trip: the
   runtime-injected ``PG*`` settings for the bound ``postgres`` resource,
   a short-lived database credential minted by the app service principal
@@ -36,8 +45,10 @@ bounded process it reports:
   when the binding settings are absent and never accepts a credential
   from request input.
 
-Business inference stays in the investigation core package; this probe never
-reads project data, tools, evidence or labels.
+Business inference stays in the investigation core package; the probes read
+no project data and no labels. The producer-output route reads exactly one
+pinned Gold row through the closed MCP function above and the app-owned
+memory checkpoint built from that delivery -- nothing else.
 """
 
 from __future__ import annotations
@@ -71,6 +82,7 @@ USER_AGENT = "ai-incident-commander/1.0"
 _MCP_ROUTE: object | None = None
 _LAKEBASE_PROBE: object | None = None
 _MEMORY_CHECKPOINT: object | None = None
+_PRODUCER_OUTPUT: object | None = None
 
 
 def _load_mcp_route():
@@ -117,6 +129,54 @@ def _load_memory_checkpoint():
         spec.loader.exec_module(module)
         _MEMORY_CHECKPOINT = module
     return _MEMORY_CHECKPOINT
+
+
+def _load_producer_output():
+    """Load the sibling producer composer without changing imports."""
+    global _PRODUCER_OUTPUT
+    if _PRODUCER_OUTPUT is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_producer_output", Path(__file__).with_name("producer_output.py")
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("PRODUCER_OUTPUT_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PRODUCER_OUTPUT = module
+    return _PRODUCER_OUTPUT
+
+
+def _producer_memory_verify():
+    """Build the producer memory leg: append the delivery, then resume it.
+
+    The write payload and resume query arrive fully built by the composer
+    from the MCP delivery; this leg only supplies the bound Lakebase
+    connection factory. A store that cannot be built is reported as a
+    closed state, never as a fallback.
+    """
+    memory = _load_memory_checkpoint()
+
+    def verify(write_payload, resume_query):
+        try:
+            connect = _memory_connect()
+        except memory.StoreUnavailable:
+            return {"state": "STORE_UNAVAILABLE", "checkpoint_id": None}
+        written = memory.write_checkpoint(connect, write_payload)
+        if written.get("status") != "WRITTEN":
+            state = written.get("status")
+            return {
+                "state": state if isinstance(state, str) else "STORE_UNAVAILABLE",
+                "checkpoint_id": None,
+            }
+        resumed = memory.resume_checkpoint(connect, resume_query)
+        state = resumed.get("status")
+        checkpoint_id = resumed.get("checkpoint_id")
+        return {
+            "state": state if isinstance(state, str) else "STORE_UNAVAILABLE",
+            "checkpoint_id": checkpoint_id if isinstance(checkpoint_id, str) else None,
+        }
+
+    return verify
 
 
 def _memory_connect():
@@ -421,6 +481,17 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 200,
                 _load_mcp_route().run_denied_probe_request(
                     self._json_body(), os.environ
+                ),
+            )
+        elif self.path == "/probe/producer-output":
+            producer = _load_producer_output()
+            route = _load_mcp_route()
+            self._send_json(
+                200,
+                producer.run_producer_output(
+                    os.environ,
+                    mcp_run=lambda env: route.run_mcp_probe({}, env=env),
+                    memory_verify=_producer_memory_verify(),
                 ),
             )
         elif self.path == "/probe/memory/checkpoint":

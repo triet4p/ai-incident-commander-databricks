@@ -12,8 +12,9 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | --- | --- |
 | `databricks.yml` | Declarative Automation Bundle: một App và hai secret resource `model-api-key`, `mcp-denied-principal-secret` (chỉ tên scope/key). |
 | `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, pin cấu hình/prompt/model/trace bằng giá trị literal không nhạy cảm, và env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom`. |
-| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp` và `POST /probe/mcp/denied-principal`. |
+| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp`, `POST /probe/mcp/denied-principal` và `POST /probe/producer-output`. |
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
+| `producer_output.py` | Compose output producer claim-level (`answer-producer-output/v1`) ngay tại điểm giao hàng: MCP leg giao bằng chứng thật, memory leg ghi+rồi-đọc-lại checkpoint từ chính bằng chứng đó, claim/citation/grants suy từ lượt giao thực tế; không nhận input từ caller. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
 ## Pin đã khóa
@@ -148,6 +149,21 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   kèm reason đóng, store không khả dụng trả `STORE_UNAVAILABLE` — mọi trường
   hợp không fresh đều không trả ref và không được cấp citation. Không có
   fallback sang state trong process hay file local.
+- `POST /probe/producer-output` không nhận input nào từ caller (body bị bỏ
+  qua hoàn toàn; mọi pin của ca đã đóng trong code) → một lượt chạy producer:
+  route MCP đóng giao đúng hàng Gold đã pin và cấp citation trong lượt đó,
+  memory leg append checkpoint dựng từ chính hàng đã giao rồi resume đọc lại
+  với đúng pins/refs vừa trình (`FOUND_FRESH` mới coi là đã verify),
+  composer trả một case `answer-producer-output/v1` gồm `claims[]`
+  (mỗi evidence đã giao một claim `TIMELINE` trích citation được cấp),
+  `grants`, `delivered_evidence_keys`, `trace_complete` (chỉ `true` khi MCP
+  `OK` và memory `FOUND_FRESH`), metrics đơn vị gốc (`end_to_end_ms`,
+  `tool_calls`) và `trace_event` mang khóa nối `run_id`/`mcp_call_id`/
+  `citation_id`/`ref_id` cùng timing của lượt. MCP reject → case
+  `TRANSPORT_FAILED` không claim, không citation, không chạy memory leg.
+  Route này không ghi vào vùng scorer: việc đặt bundle vào vùng đã duyệt là
+  bước trusted-setup riêng (`notebooks/producer_output_place.py`) có
+  provenance ghi identity người đặt, thời điểm và khóa nối.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

@@ -137,7 +137,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 
 ### S12
 
-**Đánh giá và giám sát**
+**[Đánh giá và giám sát — Kế hoạch Sprint 12](sprint-plans/sprint-12.md)**
 
 - **Mục tiêu:** Đo độ tin cậy của kết luận và ảnh hưởng từng thay đổi context, không chỉ chấm văn phong của câu trả lời cuối.
 - **Artifact demo:** Bộ case và evaluator cách ly trên Databricks, trace/eval qua MLflow trong phạm vi workspace hỗ trợ, báo cáo so baseline với các biến thể đã chạy được.

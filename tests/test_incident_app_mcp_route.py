@@ -162,8 +162,63 @@ def test_route_assertion_uses_pinned_fqn_and_function_endpoint() -> None:
         == "PIN_MISMATCH"
     )
     assert route.route_assertion({"DATABRICKS_HOST": "http://invalid"})["reason"] == (
-        "HOST_PIN_MISSING"
+        "HOST_SCHEME_REJECTED"
     )
+
+
+@pytest.mark.parametrize(
+    "raw_host,expected",
+    [
+        (
+            "dbc-test.cloud.databricks.com",
+            "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
+            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+        ),
+        (
+            "https://dbc-test.cloud.databricks.com",
+            "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
+            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+        ),
+        (
+            "https://dbc-test.cloud.databricks.com/",
+            "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
+            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+        ),
+    ],
+)
+def test_runtime_hostname_is_normalized_without_changing_pinned_path(
+    raw_host: str, expected: str
+) -> None:
+    env = {**ENV, "DATABRICKS_HOST": raw_host}
+    assert route.expected_server_url(env) == expected
+    assertion = route.route_assertion(env)
+    assert assertion["status"] == "OK"
+    assert assertion["mcp_server_url"] == expected
+
+
+@pytest.mark.parametrize(
+    "raw_host,reason",
+    [
+        ("http://dbc-test.cloud.databricks.com", "HOST_SCHEME_REJECTED"),
+        ("ftp://dbc-test.cloud.databricks.com", "HOST_SCHEME_REJECTED"),
+        ("http:/dbc-test.cloud.databricks.com", "HOST_SCHEME_REJECTED"),
+        ("//dbc-test.cloud.databricks.com", "HOST_SCHEME_REJECTED"),
+        ("dbc-test.cloud.databricks.com/x", "HOST_PIN_MISSING"),
+        ("user@dbc-test.cloud.databricks.com", "HOST_PIN_MISSING"),
+        ("dbc-test.cloud.databricks.com:8443", "HOST_PIN_MISSING"),
+        ("dbc-test.cloud.databricks.com?x=1", "HOST_PIN_MISSING"),
+        ("", "HOST_PIN_MISSING"),
+    ],
+)
+def test_non_https_schemes_and_host_injection_are_rejected(
+    raw_host: str, reason: str
+) -> None:
+    with pytest.raises(route.RouteRejected) as error:
+        route.expected_server_url({**ENV, "DATABRICKS_HOST": raw_host})
+    assert error.value.reason == reason
+    assertion = route.route_assertion({**ENV, "DATABRICKS_HOST": raw_host})
+    assert assertion["status"] == "REJECTED"
+    assert assertion["reason"] == reason
 
 
 def test_positive_probe_forwards_closed_arguments_and_joins_identifiers() -> None:

@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -31,6 +32,12 @@ FUNCTION_NAME = "read_incident_timeline_v1"
 FUNCTION_FQN = f"{CATALOG}.{SCHEMA}.{FUNCTION_NAME}"
 MCP_CONNECTION_NAME = "gold-timeline-v1"
 EXECUTION_MODE = "DEFINER"
+
+# Databricks Apps injects DATABRICKS_HOST as a bare hostname while the SDK
+# accepts both forms. Only a hostname made of these characters is allowed to
+# enter the pinned MCP URL; a scheme, path, userinfo, port or query would be an
+# injection surface, so it is rejected before any URL is built.
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 
 # The only two arguments accepted by the pinned v1 function. A missing value
 # is allowed because the function supplies the same pinned default itself.
@@ -100,11 +107,23 @@ def _digest(value: Mapping[str, object]) -> str:
 
 def expected_server_url(env: Mapping[str, str]) -> str:
     """Build the one allowed MCP URL from pinned parts and the runtime host."""
-    host = (env.get("DATABRICKS_HOST") or "").rstrip("/")
-    if not host.startswith("https://"):
+    raw = (env.get("DATABRICKS_HOST") or "").strip()
+    if not raw:
+        raise RouteRejected("HOST_PIN_MISSING")
+    if "://" in raw or raw.lower().startswith(("http:", "ftp:", "//")):
+        if not raw.lower().startswith("https://"):
+            raise RouteRejected("HOST_SCHEME_REJECTED")
+        raw = raw[len("https://") :]
+    host = raw.rstrip("/")
+    if (
+        not host
+        or host.startswith(".")
+        or host.endswith(".")
+        or _HOSTNAME_RE.fullmatch(host) is None
+    ):
         raise RouteRejected("HOST_PIN_MISSING")
     path = "/".join((CATALOG, SCHEMA, FUNCTION_NAME))
-    return f"{host}/api/2.0/mcp/functions/{path}"
+    return f"https://{host}/api/2.0/mcp/functions/{path}"
 
 
 def validate_arguments(value: object) -> dict[str, str]:

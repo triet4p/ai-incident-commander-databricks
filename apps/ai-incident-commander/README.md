@@ -127,6 +127,25 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   credential không bao giờ bị log/echo và không nhận credential từ request.
   Thiếu binding thì trả `LAKEBASE_BINDING_MISSING` (fail-closed), không thử
   kết nối. Chỉ `SELECT 1` là xác nhận preflight; không đọc/ghi dữ liệu vận hành.
+- `POST /probe/memory/checkpoint` với body gồm `session_id`, `incident_id`,
+  `affected_service_id`, `batch_id` (batch Gold), `retrieval_snapshot_sha256`,
+  `evidence_refs` (mỗi ref: `evidence_key`, `evidence_kind`,
+  `content_sha256`, `source_pointer`) và `ttl_seconds` tùy chọn → ghi thêm
+  (append-only) checkpoint vào bảng `checkpoint_lab.memory_checkpoints_v1`
+  trong database Lakebase đã bind, khóa theo `(namespace_alias, incident_id,
+  checkpoint_version)` — không khóa theo process. Schema/bảng được tạo
+  idempotent (`IF NOT EXISTS`) bằng quyền `CREATE` tối thiểu của App service
+  principal. Response chỉ gồm nhãn đóng, `checkpoint_id` (hash toàn vẹn của
+  bản ghi) và các pin phạm vi.
+- `GET /probe/memory/resume?incident_id=…&affected_service_id=…&batch_id=…&retrieval_snapshot_sha256=…&evidence_refs=<evidence_key>:<content_sha256>[,…]`
+  → đọc lại checkpoint hiện tại của đúng incident đó trong phiên mới, đối
+  chiếu incident/service/batch/snapshot và từng ref đã trình bày, kiểm tra
+  TTL và integrity hash. Chỉ khi khớp toàn bộ và chưa hết TTL mới trả
+  `FOUND_FRESH` kèm `citation_allowed=true`, `checkpoint_id` và các ref đã
+  lưu; incident khác (dù cùng service) trả `ABSENT`, sai pin/ref trả `STALE`
+  kèm reason đóng, store không khả dụng trả `STORE_UNAVAILABLE` — mọi trường
+  hợp không fresh đều không trả ref và không được cấp citation. Không có
+  fallback sang state trong process hay file local.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

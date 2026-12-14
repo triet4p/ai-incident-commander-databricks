@@ -97,6 +97,33 @@ def _sdk_mint_credential(endpoint: str) -> str:
     return token
 
 
+def mint_database_credential(endpoint: str) -> str:
+    """Mint a short-lived database credential under the runtime identity."""
+    return _sdk_mint_credential(endpoint)
+
+
+def connect_postgres(
+    *,
+    host: str,
+    port: int,
+    dbname: str,
+    user: str,
+    password: str,
+    sslmode: str,
+    connect_timeout_s: float,
+) -> object:
+    """Open one PostgreSQL connection; the password never leaves the caller."""
+    return _psycopg_connect(
+        host=host,
+        port=port,
+        dbname=dbname,
+        user=user,
+        password=password,
+        sslmode=sslmode,
+        connect_timeout_s=connect_timeout_s,
+    )
+
+
 def _psycopg_connect(
     *,
     host: str,

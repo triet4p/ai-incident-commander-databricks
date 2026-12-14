@@ -23,6 +23,11 @@ bounded process it reports:
   pinned denied-principal credential supplied by an app secret resource.
   It fails closed when that credential is not configured and never falls
   back to the app service principal.
+- ``POST /probe/memory/checkpoint`` / ``GET /probe/memory/resume`` -- cross-
+  session investigation memory over the bound Lakebase database: one session
+  appends a checkpoint, a later session reads it back and may cite only when
+  it classifies fresh against the presented incident/service/batch/snapshot
+  and evidence references.
 - ``GET /probe/lakebase`` -- one bounded read-only Lakebase round trip: the
   runtime-injected ``PG*`` settings for the bound ``postgres`` resource,
   a short-lived database credential minted by the app service principal
@@ -43,8 +48,10 @@ import importlib.util
 import json
 import os
 import platform
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
@@ -63,6 +70,7 @@ USER_AGENT = "ai-incident-commander/1.0"
 
 _MCP_ROUTE: object | None = None
 _LAKEBASE_PROBE: object | None = None
+_MEMORY_CHECKPOINT: object | None = None
 
 
 def _load_mcp_route():
@@ -93,6 +101,39 @@ def _load_lakebase_probe():
         spec.loader.exec_module(module)
         _LAKEBASE_PROBE = module
     return _LAKEBASE_PROBE
+
+
+def _load_memory_checkpoint():
+    """Load the sibling memory checkpoint module without changing imports."""
+    global _MEMORY_CHECKPOINT
+    if _MEMORY_CHECKPOINT is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_memory_checkpoint", Path(__file__).with_name("memory_checkpoint.py")
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("MEMORY_CHECKPOINT_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _MEMORY_CHECKPOINT = module
+    return _MEMORY_CHECKPOINT
+
+
+def _memory_connect():
+    """Build the per-request Lakebase connection factory for memory routes.
+
+    Credentials are minted by the app service principal itself, through the
+    Lakebase probe module's public helpers; nothing is accepted from the
+    request.  Tests replace this factory so no test touches a credential.
+    """
+    memory = _load_memory_checkpoint()
+    lakebase = _load_lakebase_probe()
+    return memory.make_connect_from_env(
+        os.environ,
+        credential_minter=lakebase.mint_database_credential,
+        connector=lakebase.connect_postgres,
+    )
+
 
 _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 _QUOTA_ERROR_TYPES = frozenset({"QuotaExceededError", "insufficient_quota"})
@@ -316,7 +357,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json_body(self) -> object | None:
+    def _json_body(self, max_bytes: int = MAX_PROBE_BODY_BYTES) -> object | None:
         """Read a bounded request body; malformed input is never echoed."""
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
@@ -325,7 +366,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
             length = int(raw_length)
         except ValueError:
             return None
-        if length < 0 or length > MAX_PROBE_BODY_BYTES:
+        if length < 0 or length > max_bytes:
             return None
         raw = self.rfile.read(length)
         try:
@@ -342,6 +383,29 @@ class ProbeHandler(BaseHTTPRequestHandler):
             self._send_json(200, _load_mcp_route().route_assertion(os.environ))
         elif self.path == "/probe/lakebase":
             self._send_json(200, _load_lakebase_probe().run_lakebase_probe(os.environ))
+        elif urllib.parse.urlsplit(self.path).path == "/probe/memory/resume":
+            query = {
+                key: values[0]
+                for key, values in urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(self.path).query
+                ).items()
+            }
+            memory = _load_memory_checkpoint()
+            try:
+                connect = _memory_connect()
+            except memory.StoreUnavailable as error:
+                self._send_json(
+                    200,
+                    {
+                        "status": "STORE_UNAVAILABLE",
+                        "error_class": "STORE_UNAVAILABLE",
+                        "reason": error.code,
+                        "stage": error.stage,
+                        "citation_allowed": False,
+                    },
+                )
+                return
+            self._send_json(200, memory.resume_checkpoint(connect, query))
         else:
             self._send_json(404, {"status": "not_found"})
 
@@ -357,6 +421,28 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 200,
                 _load_mcp_route().run_denied_probe_request(
                     self._json_body(), os.environ
+                ),
+            )
+        elif self.path == "/probe/memory/checkpoint":
+            memory = _load_memory_checkpoint()
+            try:
+                connect = _memory_connect()
+            except memory.StoreUnavailable as error:
+                self._send_json(
+                    200,
+                    {
+                        "status": "STORE_UNAVAILABLE",
+                        "error_class": "STORE_UNAVAILABLE",
+                        "reason": error.code,
+                        "stage": error.stage,
+                        "citation_allowed": False,
+                    },
+                )
+                return
+            self._send_json(
+                200,
+                memory.write_checkpoint(
+                    connect, self._json_body(memory.MAX_BODY_BYTES)
                 ),
             )
         else:

@@ -18,5 +18,9 @@ env:
     value: "hy4-flash"
   - name: APP_TRACE_SINK_ID
     value: "mlflow-experiment:3151670112221752"
+  - name: APP_MCP_FUNCTION_ID
+    value: "ai_incident_commander.gold_layer.read_incident_timeline_v1"
+  - name: APP_MCP_EXECUTION_MODE
+    value: "DEFINER"
   - name: MODEL_API_KEY
     valueFrom: model-api-key

@@ -4,3 +4,8 @@
 # Databricks Apps runtime injects for the app service principal. The range
 # matches the repository-level manifest so local and app environments agree.
 databricks-sdk>=0.50,<1
+# Managed UC-functions MCP client: DatabricksMCPServer.from_uc_function and
+# DatabricksMultiServerMCPClient (Databricks AI Bridge / LangChain API docs).
+databricks-langchain>=0.23,<1
+langchain==1.2.10
+mcp>=1.24,<2

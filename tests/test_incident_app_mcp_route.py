@@ -1,0 +1,312 @@
+"""Local contracts for the app's managed-MCP route.
+
+Everything here uses inline, synthetic probe input and fake MCP objects: these
+tests prove the argument guard, pinned-slice checks and hard trace join only.
+They never contact Databricks and are not platform evidence.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+_MODULE_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "apps"
+    / "ai-incident-commander"
+    / "mcp_route.py"
+)
+_spec = importlib.util.spec_from_file_location("incident_mcp_route_test", _MODULE_PATH)
+route = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(route)
+
+ENV = {
+    "DATABRICKS_HOST": "https://workspace.invalid",
+    "APP_MCP_FUNCTION_ID": route.FUNCTION_FQN,
+    "APP_MCP_EXECUTION_MODE": "DEFINER",
+}
+
+
+def inline_row(**overrides: object) -> dict[str, object]:
+    """Minimal inline row: contract values plus invented identifiers only."""
+    row: dict[str, object] = {
+        "incident_id": route.PINNED_SLICE["incident_id"],
+        "diagnostic_cutoff_utc": route.PINNED_SLICE["diagnostic_cutoff_utc"],
+        "evidence_type": "ALERT_EVENT",
+        "evidence_id": "alert-event-inline",
+        "source_version": 1,
+        "environment_id": "synthetic-production",
+        "service_id": "checkout-api",
+        "event_time_utc": "2030-04-15T14:10:00Z",
+        "source_available_at_utc": "2030-04-15T14:15:00Z",
+        "observation_summary": "INLINE_PAYLOAD_MUST_NOT_LEAK",
+        "metric_name": "inline_metric",
+        "measurement_value": 1,
+        "measurement_unit": "count",
+        "source_name": "inline_source",
+        "source_record_id": "record-inline",
+        "source_batch_id": route.PINNED_SLICE["source_batch_id"],
+        "payload_sha256": "a" * 64,
+        "business_sha256": "b" * 64,
+        "contract_version": "v1",
+        "generator_version": "inline",
+        "seed": 1,
+        "ingested_at_utc": "2030-04-15T14:16:00Z",
+    }
+    row.update(overrides)
+    return row
+
+
+class FakeTool:
+    def __init__(
+        self,
+        rows: list[dict[str, object]],
+        *,
+        name: str = route.FUNCTION_NAME,
+        args: dict[str, object] | None = None,
+    ) -> None:
+        self.name = name
+        self.args = route.CLOSED_ARGUMENTS if args is None else args
+        self.rows = rows
+        self.calls: list[dict[str, object]] = []
+
+    async def ainvoke(self, arguments: dict[str, object]) -> str:
+        self.calls.append(dict(arguments))
+        return json.dumps({"result": self.rows})
+
+
+class FakeClient:
+    def __init__(self, tools: list[FakeTool]) -> None:
+        self.tools = tools
+        self.server_name: str | None = None
+
+    async def get_tools(self, server_name: str | None = None) -> list[FakeTool]:
+        self.server_name = server_name
+        return self.tools
+
+
+class FakeServer:
+    url = route.expected_server_url(ENV)
+    name = route.MCP_CONNECTION_NAME
+
+
+def probe(
+    *,
+    arguments: object = None,
+    rows: list[dict[str, object]] | None = None,
+    tools: list[FakeTool] | None = None,
+    env: dict[str, str] | None = None,
+    run_id: str = "run_fixed",
+    call_id: str = "call_fixed",
+):
+    arguments = (
+        {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
+        if arguments is None
+        else arguments
+    )
+    tool = tools[0] if tools is not None else FakeTool(rows or [inline_row()])
+    client = FakeClient(tools if tools is not None else [tool])
+    server_kwargs: dict[str, object] = {}
+
+    def server_factory(**kwargs: object) -> FakeServer:
+        server_kwargs.update(kwargs)
+        return FakeServer()
+
+    response = route.run_mcp_probe(
+        arguments,
+        env=env or ENV,
+        workspace_client_factory=lambda: object(),
+        server_factory=server_factory,
+        client_factory=lambda servers: client,
+        run_id_factory=lambda: run_id,
+        call_id_factory=lambda: call_id,
+    )
+    return response, tool, client, server_kwargs
+
+
+def test_closed_arguments_accept_only_pinned_values() -> None:
+    assert route.validate_arguments({}) == {}
+    assert route.validate_arguments({"p_service_id": "checkout-api"}) == {
+        "p_service_id": "checkout-api"
+    }
+    for invalid in (
+        {"sql": "SELECT 1"},
+        {"p_service_id": "payments-api"},
+        {"incident_id": route.PINNED_SLICE["incident_id"]},
+        {"p_evidence_type": True},
+        {"p_service_id": ["checkout-api"]},
+    ):
+        with pytest.raises(route.RouteRejected) as error:
+            route.validate_arguments(invalid)
+        assert error.value.reason in {"ARGS_INVALID", "ARG_OUT_OF_CONTRACT"}
+        assert not any(str(value) in str(error.value) for value in invalid.values())
+
+
+def test_route_assertion_uses_pinned_fqn_and_function_endpoint() -> None:
+    assertion = route.route_assertion(ENV)
+    assert assertion["status"] == "OK"
+    assert assertion["function_fqn"] == route.FUNCTION_FQN
+    assert assertion["mcp_server_url"] == (
+        "https://workspace.invalid/api/2.0/mcp/functions/"
+        "ai_incident_commander/gold_layer/read_incident_timeline_v1"
+    )
+    assert assertion["execution_mode"] == "DEFINER"
+    assert assertion["closed_arguments"] == route.CLOSED_ARGUMENTS
+    assert (
+        route.route_assertion({**ENV, "APP_MCP_FUNCTION_ID": "other.function"})[
+            "status"
+        ]
+        == "PIN_MISMATCH"
+    )
+    assert route.route_assertion({"DATABRICKS_HOST": "http://invalid"})["reason"] == (
+        "HOST_PIN_MISSING"
+    )
+
+
+def test_positive_probe_forwards_closed_arguments_and_joins_identifiers() -> None:
+    response, tool, client, server_kwargs = probe()
+
+    assert response["status"] == "OK"
+    assert response["run_id"] == "run_fixed"
+    assert response["mcp_call_id"] == "call_fixed"
+    assert tool.calls == [route.CLOSED_ARGUMENTS]
+    assert client.server_name == route.MCP_CONNECTION_NAME
+    assert server_kwargs["catalog"] == "ai_incident_commander"
+    assert server_kwargs["schema"] == "gold_layer"
+    assert server_kwargs["function_name"] == route.FUNCTION_NAME
+    assert response["route"]["execution_mode"] == "DEFINER"
+
+    reference = response["reference"]
+    citation = response["citation"]
+    trace = response["trace_event"]
+    assert response["result"]["evidence_id"] == "alert-event-inline"
+    assert "observation_summary" not in response["result"]
+    assert "measurement_value" not in response["result"]
+    assert "INLINE_PAYLOAD_MUST_NOT_LEAK" not in json.dumps(response)
+    assert reference["ref_id"] == trace["result_ref_id"]
+    assert citation["citation_id"] == trace["citation_id"]
+    assert citation["ref_id"] == reference["ref_id"]
+    assert trace["run_id"] == response["run_id"]
+    assert trace["mcp_call_id"] == response["mcp_call_id"]
+    assert trace["source_ids"] == reference["source_ids"]
+    assert "observed_at" not in trace
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"p_service_id": "payments-api"},
+        {"sql": "SELECT * FROM ai_incident_commander.gold_layer.incident_timeline"},
+        {"p_evidence_type": "ALERT_EVENT", "cutoff_utc": "2030-04-15T14:20:00Z"},
+    ],
+)
+def test_out_of_contract_input_is_rejected_before_any_call(
+    arguments: dict[str, object],
+) -> None:
+    response, tool, client, server_kwargs = probe(arguments=arguments)
+
+    assert response["status"] == "REJECTED"
+    assert response["reason"] in {"ARG_OUT_OF_CONTRACT", "ARGS_INVALID"}
+    assert response["mcp_call_id"] is None
+    assert response["result"] is None
+    assert response["reference"] is None
+    assert response["citation"] is None
+    assert response["trace_event"]["result_ref_id"] is None
+    assert response["trace_event"]["citation_id"] is None
+    assert tool.calls == []
+    assert client.server_name is None
+    assert server_kwargs == {}
+
+
+@pytest.mark.parametrize(
+    "tools,reason",
+    [
+        ([FakeTool([inline_row()]), FakeTool([inline_row()])], "DISCOVERY_REJECTED"),
+        ([FakeTool([inline_row()], name="execute_sql")], "DISCOVERY_REJECTED"),
+        ([FakeTool([inline_row()], args={"sql": "SELECT 1"})], "DISCOVERY_REJECTED"),
+    ],
+)
+def test_discovery_accepts_only_the_single_closed_tool(
+    tools: list[FakeTool], reason: str
+) -> None:
+    response, tool, _, _ = probe(tools=tools)
+    assert response["reason"] == reason
+    assert response["reference"] is None
+    assert tool.calls == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"environment_id": "prod-eu1"},
+        {"source_batch_id": "batch-other"},
+        {"source_available_at_utc": "2030-04-15T14:21:00Z"},
+        {"event_time_utc": "2030-04-15T14:31:00Z"},
+        {"service_id": "payments-api"},
+    ],
+)
+def test_returned_row_must_match_every_slice_pin(
+    overrides: dict[str, object],
+) -> None:
+    response, _, _, _ = probe(rows=[inline_row(**overrides)])
+    assert response["reason"] == "SLICE_MISMATCH"
+    assert response["reference"] is None
+    assert response["trace_event"]["citation_id"] is None
+
+
+def test_two_rows_or_unparseable_result_are_rejected() -> None:
+    two_rows, _, _, _ = probe(rows=[inline_row(), inline_row()])
+    assert two_rows["reason"] == "ROW_COUNT_MISMATCH"
+
+    class BrokenTool(FakeTool):
+        async def ainvoke(self, arguments: dict[str, object]) -> str:
+            self.calls.append(dict(arguments))
+            return "not-json"
+
+    response, _, _, _ = probe(tools=[BrokenTool([inline_row()])])
+    assert response["reason"] == "RESULT_UNPARSEABLE"
+    assert response["reference"] is None
+
+    class ErrorResult:
+        is_error = True
+        content = '[{"error":"INLINE_ERROR"}]'
+
+    class ErrorTool(FakeTool):
+        async def ainvoke(self, arguments: dict[str, object]) -> object:
+            self.calls.append(dict(arguments))
+            return ErrorResult()
+
+    error_response, _, _, _ = probe(tools=[ErrorTool([inline_row()])])
+    assert error_response["reason"] == "TOOL_ERROR"
+    assert error_response["citation"] is None
+
+
+def test_join_ids_are_hard_but_reference_follows_the_row() -> None:
+    first, _, _, _ = probe(run_id="run_one", call_id="call_one")
+    second, _, _, _ = probe(run_id="run_two", call_id="call_two")
+    assert first["reference"]["ref_id"] == second["reference"]["ref_id"]
+    assert first["citation"]["citation_id"] == second["citation"]["citation_id"]
+    assert first["trace_event"]["run_id"] == "run_one"
+    assert second["trace_event"]["run_id"] == "run_two"
+    assert first["trace_event"]["mcp_call_id"] == "call_one"
+    assert second["trace_event"]["mcp_call_id"] == "call_two"
+
+    changed, _, _, _ = probe(rows=[inline_row(evidence_id="alert-event-other")])
+    assert changed["reference"]["ref_id"] != first["reference"]["ref_id"]
+    assert changed["citation"]["citation_id"] != first["citation"]["citation_id"]
+
+
+def test_http_entry_point_fails_closed_without_forwarding_body() -> None:
+    rejected = route.run_probe_request(
+        {"arguments": {"p_service_id": "payments-api"}}, ENV
+    )
+    assert rejected["status"] == "REJECTED"
+    assert rejected["reference"] is None
+    assert route.run_probe_request("not-an-object", ENV)["reason"] == "ARGS_INVALID"
+    assert (
+        route.run_probe_request({"arguments": ["SELECT 1"]}, ENV)["reason"]
+        == "ARGS_INVALID"
+    )

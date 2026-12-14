@@ -38,6 +38,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 
 MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
@@ -45,7 +46,25 @@ PROBE_PROMPT = "Reply with exactly: OK"
 PROBE_MODEL_TIMEOUT_S = 20.0
 PROBE_MAX_TOKENS = 8
 MAX_RESPONSE_BYTES = 262_144
+MAX_PROBE_BODY_BYTES = 4_096
 USER_AGENT = "ai-incident-commander/1.0"
+
+_MCP_ROUTE: object | None = None
+
+
+def _load_mcp_route():
+    """Load the sibling route module without changing the process import path."""
+    global _MCP_ROUTE
+    if _MCP_ROUTE is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_mcp_route", Path(__file__).with_name("mcp_route.py")
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("MCP_ROUTE_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MCP_ROUTE = module
+    return _MCP_ROUTE
 
 _FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
 _QUOTA_ERROR_TYPES = frozenset({"QuotaExceededError", "insufficient_quota"})
@@ -269,17 +288,40 @@ class ProbeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _json_body(self) -> object | None:
+        """Read a bounded request body; malformed input is never echoed."""
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return None
+        if length < 0 or length > MAX_PROBE_BODY_BYTES:
+            return None
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
     def do_GET(self) -> None:
         if self.path == "/health":
             self._send_json(200, {"status": "ok"})
         elif self.path == "/probe":
             self._send_json(200, runtime_assertion(os.environ))
+        elif self.path == "/probe/mcp/route":
+            self._send_json(200, _load_mcp_route().route_assertion(os.environ))
         else:
             self._send_json(404, {"status": "not_found"})
 
     def do_POST(self) -> None:
         if self.path == "/probe/model":
             self._send_json(200, run_model_probe(os.environ))
+        elif self.path == "/probe/mcp":
+            self._send_json(
+                200, _load_mcp_route().run_probe_request(self._json_body(), os.environ)
+            )
         else:
             self._send_json(404, {"status": "not_found"})
 

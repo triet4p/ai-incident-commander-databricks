@@ -12,14 +12,21 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | --- | --- |
 | `databricks.yml` | Declarative Automation Bundle: một App và secret resource `model-api-key` (chỉ tên scope/key). |
 | `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, pin cấu hình/prompt/model/trace bằng giá trị literal không nhạy cảm, và env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom`. |
-| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi). |
-| `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, cùng khoảng với manifest gốc của repo). |
+| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route` và `POST /probe/mcp`. |
+| `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
+| `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
 ## Pin đã khóa
 
 - Cấu hình ứng dụng: `incident-app-config/v1`; prompt probe: `incident-probe-prompt/v1`.
 - Route model: adapter config `opencode-go-t14`, model ID `hy4-flash`, secret
   qua tham chiếu `API_KEY` / `OPENCODE_GO_API_KEY_T14` do runtime cấp lúc chạy.
+- Route MCP: `ai_incident_commander.gold_layer.read_incident_timeline_v1`,
+  endpoint managed `/api/2.0/mcp/functions/ai_incident_commander/gold_layer/read_incident_timeline_v1`,
+  connection name `gold-timeline-v1`, execution mode `DEFINER`. Chỉ hai tham
+  số đóng `p_evidence_type=ALERT_EVENT`, `p_service_id=checkout-api` được chấp
+  nhận; mọi field khác (SQL, incident, cutoff, window, batch, cursor) bị từ
+  chối trước khi gọi tool.
 - Vùng trace được duyệt cho các lượt sau: MLflow experiment
   `3151670112221752` (`mlflow-experiment:3151670112221752`). App probe này
   không xuất trace.
@@ -83,6 +90,15 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   nếu pin thiếu, route không được gọi. Chỉ xem nhãn trạng thái đóng,
   `finish_reason`, usage số và latency. Không kỳ vọng nội dung đáp án trong
   hồ sơ.
+- `GET /probe/mcp/route` → assertion cấu hình route managed: FQN function, URL
+  được dựng từ pin và host runtime, hai tham số đóng, lát cắt đã khóa và trạng
+  thái dependency. Không trả secret hay payload.
+- `POST /probe/mcp` với body `{"arguments": {"p_evidence_type": "ALERT_EVENT",
+  "p_service_id": "checkout-api"}}` → discover đúng một tool, call qua MCP,
+  trả một lát cắt đã kiểm pin kèm `run_id`, `mcp_call_id`, reference và citation
+  cùng một `trace_event`. Case ngoài hợp đồng trả `REJECTED` kèm reason code,
+  `result/reference/citation=null` ở cả response lẫn trace. Không trả
+  observation text, measurement hay payload thô.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

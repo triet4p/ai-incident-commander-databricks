@@ -15,11 +15,15 @@ One bounded producer run proves the export path end to end inside the app:
 
 The endpoint takes no caller input: every pin is a constant here or in the
 route module, and a rejected MCP leg yields an empty, citation-free case.
-The response carries identifiers and hashes only (the MCP row projection
-already strips observation text and measurements), plus a ``trace_event``
-whose join fields appear verbatim on both sides of any later readback.
-Placing the bundle into the scorer zone is a separate trusted-setup step;
-this module never writes to a volume and never sees labels.
+The composed bundle carries identifiers and hashes only (the MCP row
+projection already strips observation text and measurements), plus a
+``trace_event`` whose join fields appear verbatim on both sides of any
+later readback. The bundle itself is persisted to the app-owned Lakebase
+store by the injected bundle leg; the HTTP response is a body-free summary
+(counts, join keys, hashes, memory state) and never carries bundle bytes.
+Placing the bundle into the scorer zone is a separate trusted-setup step
+that reads the stored row server-side; this module never writes to a
+volume and never sees labels.
 """
 
 from __future__ import annotations
@@ -52,6 +56,7 @@ _KIND = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 McpRun = Callable[[Mapping[str, str]], Mapping[str, object]]
 MemoryVerify = Callable[[Mapping[str, object], Mapping[str, object]], Mapping[str, object]]
+BundleStore = Callable[[Mapping[str, object]], Mapping[str, object]]
 
 
 def _text(value: object) -> str:
@@ -62,14 +67,14 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-def run_producer_output(
+def compose_bundle(
     env: Mapping[str, str],
     *,
     mcp_run: McpRun,
     memory_verify: MemoryVerify,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, object]:
-    """Compose one producer case from a live MCP delivery + memory verify.
+    """Compose one producer bundle from a live MCP delivery + memory verify.
 
     ``mcp_run`` performs the closed route probe; ``memory_verify`` receives
     the checkpoint write payload and the resume query built from the MCP
@@ -208,3 +213,44 @@ def run_producer_output(
         "trace_event": trace_event,
     }
     return {"schema": PRODUCER_SCHEMA, "split": SPLIT, "cases": [case]}
+
+
+def run_producer_output(
+    env: Mapping[str, str],
+    *,
+    mcp_run: McpRun,
+    memory_verify: MemoryVerify,
+    bundle_store: BundleStore,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, object]:
+    """Compose, persist, and summarize one producer run.
+
+    The bundle goes only to ``bundle_store`` (the app-owned Lakebase
+    table); the returned summary carries counts, join keys and hashes --
+    never bundle bytes, claim rows or evidence payloads. A store failure
+    is reported as a closed status while the composed case status and
+    join keys remain visible for diagnosis.
+    """
+    bundle = compose_bundle(
+        env, mcp_run=mcp_run, memory_verify=memory_verify, clock=clock
+    )
+    case = bundle["cases"][0]
+    pins = case["pins"]
+    trace_event = case["trace_event"]
+    stored = bundle_store(bundle)
+    summary: dict[str, object] = {
+        "status": "STORED" if stored.get("stored") is True else "STORE_UNAVAILABLE",
+        "case_status": case["status"],
+        "run_id": pins["run_id"],
+        "mcp_call_id": pins["mcp_call_id"],
+        "citation_id": trace_event["citation_id"],
+        "claims": len(case["claims"]),
+        "delivered": len(case["delivered_evidence_keys"]),
+        "memory_state": pins["memory_state"],
+        "trace_complete": case["trace_complete"],
+        "bundle_version": stored.get("bundle_version"),
+        "bundle_sha256": stored.get("bundle_sha256"),
+        "metrics": case["metrics"],
+        "observed_at": _utc_now(),
+    }
+    return summary

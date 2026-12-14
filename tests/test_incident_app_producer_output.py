@@ -78,7 +78,7 @@ def _memory_fresh(captured: dict[str, object]):
 
 def _run(mcp_result, memory_verify, clock_values=(100.0, 100.25)):
     ticks = iter(clock_values)
-    return producer.run_producer_output(
+    return producer.compose_bundle(
         _ENV,
         mcp_run=lambda env: mcp_result,
         memory_verify=memory_verify,
@@ -200,16 +200,75 @@ def test_malformed_delivery_fails_closed_without_claims() -> None:
     assert calls == []
 
 
-def test_http_route_ignores_body_and_returns_bundle() -> None:
+def test_summary_is_body_free_and_bundle_goes_to_store() -> None:
+    captured: dict[str, object] = {}
+
+    def fake_store(bundle):
+        captured["bundle"] = bundle
+        return {
+            "stored": True,
+            "bundle_version": 3,
+            "bundle_sha256": "f" * 64,
+        }
+
+    ticks = iter((100.0, 100.25))
+    summary = producer.run_producer_output(
+        _ENV,
+        mcp_run=lambda env: _mcp_ok(),
+        memory_verify=_memory_fresh({}),
+        bundle_store=fake_store,
+        clock=lambda: next(ticks),
+    )
+
+    bundle = captured["bundle"]
+    assert bundle["schema"] == "answer-producer-output/v1"
+    assert bundle["cases"][0]["claims"]
+    assert summary["status"] == "STORED"
+    assert summary["case_status"] == "PUBLISHED"
+    assert summary["run_id"] == "run_" + "a" * 32
+    assert summary["citation_id"] == "cite_" + "e" * 24
+    assert summary["claims"] == 1
+    assert summary["delivered"] == 1
+    assert summary["bundle_version"] == 3
+    assert summary["bundle_sha256"] == "f" * 64
+    assert summary["trace_complete"] is True
+    # Body-free: no bundle structure, claim rows or evidence payloads.
+    assert "cases" not in summary
+    assert "claims" not in json.dumps(summary).replace('"claims": 1', "")
+    assert _EVIDENCE_ID not in json.dumps(summary)
+
+
+def test_summary_reports_store_unavailable_closed() -> None:
+    ticks = iter((100.0, 100.25))
+    summary = producer.run_producer_output(
+        _ENV,
+        mcp_run=lambda env: _mcp_ok(),
+        memory_verify=_memory_fresh({}),
+        bundle_store=lambda bundle: {
+            "stored": False,
+            "bundle_version": None,
+            "bundle_sha256": None,
+        },
+        clock=lambda: next(ticks),
+    )
+
+    assert summary["status"] == "STORE_UNAVAILABLE"
+    assert summary["case_status"] == "PUBLISHED"
+    assert summary["bundle_version"] is None
+    assert summary["run_id"] == "run_" + "a" * 32
+
+
+def test_http_route_ignores_body_and_returns_summary() -> None:
     seen: dict[str, object] = {}
 
     class FakeProducer:
         @staticmethod
-        def run_producer_output(env, *, mcp_run, memory_verify):
+        def run_producer_output(env, *, mcp_run, memory_verify, bundle_store):
             seen["env_keys"] = sorted(env)
             seen["has_memory_verify"] = callable(memory_verify)
+            seen["has_bundle_store"] = callable(bundle_store)
             seen["mcp_env"] = mcp_run({"APP_TEST": "1"})
-            return {"schema": "answer-producer-output/v1", "split": "dev", "cases": []}
+            return {"status": "STORED", "case_status": "PUBLISHED"}
 
     class FakeRoute:
         @staticmethod
@@ -220,10 +279,12 @@ def test_http_route_ignores_body_and_returns_bundle() -> None:
     original_producer_load = app._load_producer_output
     original_route_load = app._load_mcp_route
     original_verify = app._producer_memory_verify
+    original_bundle_store = app._producer_bundle_store
     app._PRODUCER_OUTPUT = None
     app._load_producer_output = lambda: FakeProducer
     app._load_mcp_route = lambda: FakeRoute
     app._producer_memory_verify = lambda: (lambda w, q: {"state": "FOUND_FRESH"})
+    app._producer_bundle_store = lambda: (lambda bundle: {"stored": True})
     server = ThreadingHTTPServer(("127.0.0.1", 0), app.ProbeHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -246,8 +307,10 @@ def test_http_route_ignores_body_and_returns_bundle() -> None:
         app._load_producer_output = original_producer_load
         app._load_mcp_route = original_route_load
         app._producer_memory_verify = original_verify
+        app._producer_bundle_store = original_bundle_store
 
     assert response.status == 200
-    assert payload["schema"] == "answer-producer-output/v1"
+    assert payload == {"status": "STORED", "case_status": "PUBLISHED"}
     assert seen["mcp_env"] == {"status": "FAKE", "env": {"APP_TEST": "1"}}
     assert seen["has_memory_verify"] is True
+    assert seen["has_bundle_store"] is True

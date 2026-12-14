@@ -15,6 +15,7 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp`, `POST /probe/mcp/denied-principal` và `POST /probe/producer-output`. |
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
 | `producer_output.py` | Compose output producer claim-level (`answer-producer-output/v1`) ngay tại điểm giao hàng: MCP leg giao bằng chứng thật, memory leg ghi+rồi-đọc-lại checkpoint từ chính bằng chứng đó, claim/citation/grants suy từ lượt giao thực tế; không nhận input từ caller. |
+| `producer_bundle_store.py` | Row versioned của bundle producer trong schema riêng của App trên Lakebase (`incident_memory_app.producer_bundles_v1`): append theo version có guard, đọc row mới nhất cho bước đặt trusted-setup ở phía server; mọi lỗi đóng thành nhãn stage, không lộ token/payload. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
 ## Pin đã khóa
@@ -161,9 +162,15 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   `tool_calls`) và `trace_event` mang khóa nối `run_id`/`mcp_call_id`/
   `citation_id`/`ref_id` cùng timing của lượt. MCP reject → case
   `TRANSPORT_FAILED` không claim, không citation, không chạy memory leg.
+  Bundle sau đó được append thành một row versioned trong bảng
+  `incident_memory_app.producer_bundles_v1` trên Lakebase đã bind (cùng
+  pattern mint-credential/fail-closed như memory checkpoint) và route chỉ
+  trả summary body-free (`STORED`/`STORE_UNAVAILABLE`, counts, khóa nối,
+  `bundle_sha256`, version) — bytes bundle không rời platform qua HTTP.
   Route này không ghi vào vùng scorer: việc đặt bundle vào vùng đã duyệt là
-  bước trusted-setup riêng (`notebooks/producer_output_place.py`) có
-  provenance ghi identity người đặt, thời điểm và khóa nối.
+  bước trusted-setup riêng (`notebooks/producer_output_place.py`) đọc row
+  mới nhất từ Lakebase phía server, có provenance ghi identity người đặt,
+  thời điểm, bảng/row nguồn và khóa nối.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

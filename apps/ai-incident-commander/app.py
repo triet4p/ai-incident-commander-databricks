@@ -31,12 +31,15 @@ bounded process it reports:
 - ``POST /probe/producer-output`` -- one claim-level producer run with no
   caller input at all: the closed MCP route delivers the pinned Gold row
   under the app service principal, a checkpoint built from exactly that
-  delivery is appended and read back fresh, and both legs are composed into
-  one ``answer-producer-output/v1`` case carrying the granted citation, the
+  delivery is appended and read back fresh, both legs are composed into one
+  ``answer-producer-output/v1`` case carrying the granted citation, the
   delivered evidence keys, memory state and a ``trace_event`` whose join
-  fields appear on both sides of any later readback. Placing the bundle into
-  the scorer zone stays a separate trusted-setup step; this route writes
-  nothing and never sees labels.
+  fields appear on both sides of any later readback, and the bundle is
+  persisted as a versioned row in the app-owned Lakebase store. The response
+  is a body-free summary (counts, join keys, hashes); bundle bytes never
+  leave the platform over HTTP. Placing the bundle into the scorer zone
+  stays a separate trusted-setup step that reads the stored row
+  server-side; this route never sees labels.
 - ``GET /probe/lakebase`` -- one bounded read-only Lakebase round trip: the
   runtime-injected ``PG*`` settings for the bound ``postgres`` resource,
   a short-lived database credential minted by the app service principal
@@ -83,6 +86,7 @@ _MCP_ROUTE: object | None = None
 _LAKEBASE_PROBE: object | None = None
 _MEMORY_CHECKPOINT: object | None = None
 _PRODUCER_OUTPUT: object | None = None
+_PRODUCER_BUNDLE_STORE: object | None = None
 
 
 def _load_mcp_route():
@@ -144,6 +148,51 @@ def _load_producer_output():
         spec.loader.exec_module(module)
         _PRODUCER_OUTPUT = module
     return _PRODUCER_OUTPUT
+
+
+def _load_producer_bundle_store():
+    """Load the sibling bundle store without changing imports."""
+    global _PRODUCER_BUNDLE_STORE
+    if _PRODUCER_BUNDLE_STORE is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_producer_bundle_store",
+            Path(__file__).with_name("producer_bundle_store.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("PRODUCER_BUNDLE_STORE_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PRODUCER_BUNDLE_STORE = module
+    return _PRODUCER_BUNDLE_STORE
+
+
+def _producer_bundle_store():
+    """Build the bundle leg: append the composed bundle to Lakebase.
+
+    Uses the same bound-Lakebase connection factory as the memory routes
+    (short-lived credential minted by the app service principal per call).
+    Any store failure collapses to a closed summary status; the composed
+    case is never echoed instead.
+    """
+    store_module = _load_producer_bundle_store()
+    memory_module = _load_memory_checkpoint()
+
+    def store(bundle):
+        try:
+            connect = _memory_connect()
+        except (store_module.StoreUnavailable, memory_module.StoreUnavailable):
+            return {"stored": False, "bundle_version": None, "bundle_sha256": None}
+        try:
+            appended = store_module.ProducerBundleStore(connect).append(bundle)
+        except store_module.StoreUnavailable:
+            return {"stored": False, "bundle_version": None, "bundle_sha256": None}
+        return {
+            "stored": True,
+            "bundle_version": appended["bundle_version"],
+            "bundle_sha256": appended["bundle_sha256"],
+        }
+
+    return store
 
 
 def _producer_memory_verify():
@@ -492,6 +541,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     os.environ,
                     mcp_run=lambda env: route.run_mcp_probe({}, env=env),
                     memory_verify=_producer_memory_verify(),
+                    bundle_store=_producer_bundle_store(),
                 ),
             )
         elif self.path == "/probe/memory/checkpoint":

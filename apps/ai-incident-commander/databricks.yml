@@ -1,0 +1,70 @@
+# Declarative Automation Bundle for the incident investigation probe app.
+#
+# One bundle builds exactly one Databricks App. Resource and target settings
+# are pinned here; secret *values* never appear in this file. The model API
+# key reaches the app only through the `model-api-key` secret resource
+# (scope/key names below) bound to the app service principal at deploy time
+# and injected through `app.yaml` (`valueFrom`). Redeploy/rollback pins are
+# the Git commit and the bundle content hash recorded in the deployment
+# evidence, not values invented here.
+
+bundle:
+  name: ai_incident_commander_app
+
+variables:
+  app_name:
+    default: ai-incident-commander-app
+  config_version:
+    default: incident-app-config/v1
+  prompt_version:
+    default: incident-probe-prompt/v1
+  model_adapter_config_id:
+    default: opencode-go-t14
+  model_id:
+    default: hy4-flash
+  # Secret reference names only (scope + key). No value is stored here.
+  secret_scope:
+    default: API_KEY
+  secret_key:
+    default: OPENCODE_GO_API_KEY_T14
+  trace_sink_id:
+    default: "mlflow-experiment:3151670112221752"
+  # Content hash of this bundle tree, supplied at validate/deploy time with
+  # `--var bundle_sha256=<hash>`; the default only keeps a bare validate
+  # readable and must not be treated as a deployed pin.
+  bundle_sha256:
+    default: uncomputed
+
+resources:
+  apps:
+    incident_commander:
+      name: ${var.app_name}
+      source_code_path: .
+      description: "Minimal deployment probe app: runtime identity, declared dependencies, and one bounded model-route probe under the app service principal."
+      resources:
+        - name: model-api-key
+          secret:
+            scope: ${var.secret_scope}
+            key: ${var.secret_key}
+            permission: READ
+      config:
+        env:
+          - name: APP_CONFIG_VERSION
+            value: ${var.config_version}
+          - name: APP_PROMPT_VERSION
+            value: ${var.prompt_version}
+          - name: APP_MODEL_ADAPTER_CONFIG_ID
+            value: ${var.model_adapter_config_id}
+          - name: APP_MODEL_ID
+            value: ${var.model_id}
+          - name: APP_TRACE_SINK_ID
+            value: ${var.trace_sink_id}
+          - name: APP_BUNDLE_SHA256
+            value: ${var.bundle_sha256}
+
+targets:
+  dev:
+    mode: development
+    default: true
+  prod:
+    mode: production

@@ -1,0 +1,12 @@
+# Databricks Apps runtime configuration for the probe app.
+# The model key is resolved from the `model-api-key` secret resource defined
+# in databricks.yml; it is never a literal value in this file.
+command:
+  - python
+  - app.py
+health_check:
+  path: "/health"
+  timeout_seconds: 60
+env:
+  - name: MODEL_API_KEY
+    valueFrom: model-api-key

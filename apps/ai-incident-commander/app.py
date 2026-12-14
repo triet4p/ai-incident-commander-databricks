@@ -1,0 +1,277 @@
+"""Minimal Databricks Apps deployment probe.
+
+This app exists to prove a deployment, not to investigate incidents. In one
+bounded process it reports:
+
+- ``GET /health`` -- liveness for the Databricks Apps deployment health
+  check. It performs no credential, network or model work.
+- ``GET /probe`` -- a body-free assertion about the running deployment: the
+  app/workspace identifiers the runtime injected, a reduced form of the app
+  service principal client ID, the pinned config/prompt/model versions, the
+  pinned trace sink, the declared dependency state, and (through the SDK,
+  using only the OAuth credentials the runtime injects for the app service
+  principal) the effective current-user identity.
+- ``POST /probe/model`` -- one minimal model-route probe under the app
+  service principal: a single short request to the already approved model
+  route with the pinned probe prompt. The secret arrives through the app
+  secret resource (``MODEL_API_KEY`` env), never through source or config
+  literals. The response body is discarded; only a closed status label,
+  token counters the route returned, finish-reason class and latency are
+  reported. No provider message, header or credential leaves this module.
+
+Business inference stays in the investigation core package; this probe never
+reads project data, tools, evidence or labels.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+import platform
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections.abc import Callable, Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+PROBE_PROMPT = "Reply with exactly: OK"
+PROBE_MODEL_TIMEOUT_S = 20.0
+PROBE_MAX_TOKENS = 8
+MAX_RESPONSE_BYTES = 262_144
+USER_AGENT = "ai-incident-commander/1.0"
+
+_FINISH_REASONS = frozenset({"stop", "length", "tool_calls", "content_filter"})
+_QUOTA_ERROR_TYPES = frozenset({"QuotaExceededError", "insufficient_quota"})
+_USAGE_KEYS = (
+    ("prompt_tokens", "input_tokens"),
+    ("completion_tokens", "output_tokens"),
+    ("total_tokens", "total_tokens"),
+)
+
+# A transport returns (status_code, parsed JSON body). Tests replace it so no
+# test ever touches the network or a real credential.
+Transport = Callable[[str, bytes, Mapping[str, str], float], tuple[int, Mapping[str, object]]]
+
+
+def _urllib_transport(
+    url: str, body: bytes, headers: Mapping[str, str], timeout_s: float
+) -> tuple[int, Mapping[str, object]]:
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            raw = response.read(MAX_RESPONSE_BYTES)
+            status = int(response.status)
+    except urllib.error.HTTPError as error:
+        raw = error.read(MAX_RESPONSE_BYTES)
+        status = int(error.code)
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        parsed = {}
+    return status, parsed if isinstance(parsed, dict) else {}
+
+
+def reduced_identifier(value: str) -> dict[str, str] | None:
+    """Reduced form of a principal identifier: hash prefix plus suffix.
+
+    The full identifier is never needed to match a pin: the deployment
+    evidence hashes the pinned service principal ID the same way.
+    """
+    if not value:
+        return None
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return {"sha256_prefix16": digest[:16], "suffix4": value[-4:]}
+
+
+def dependency_report() -> dict[str, object]:
+    """Declared dependency state without importing heavy modules eagerly."""
+    report: dict[str, object] = {}
+    for dist_name, module_name in (("databricks-sdk", "databricks.sdk"),):
+        if importlib.util.find_spec(module_name) is None:
+            report[dist_name] = {"present": False}
+            continue
+        try:
+            version = importlib.metadata.version(dist_name)
+        except importlib.metadata.PackageNotFoundError:
+            version = "unknown"
+        report[dist_name] = {"present": True, "version": version}
+    return report
+
+
+def sdk_identity_check() -> dict[str, object]:
+    """Effective identity read through the SDK under runtime credentials.
+
+    Closed labels only: an SDK exception may embed request details, so its
+    text is never copied into the assertion.
+    """
+    if importlib.util.find_spec("databricks.sdk") is None:
+        return {"status": "SDK_UNAVAILABLE"}
+    try:
+        from databricks.sdk import WorkspaceClient
+
+        me = WorkspaceClient().current_user.me.get()
+    except Exception:
+        return {"status": "SDK_CALL_FAILED"}
+    user_name = getattr(me, "user_name", None)
+    if not isinstance(user_name, str) or not user_name:
+        return {"status": "SDK_IDENTITY_MISSING"}
+    return {"status": "OK", "user_name": user_name}
+
+
+def runtime_assertion(
+    env: Mapping[str, str],
+    *,
+    identity_check: Callable[[], dict[str, object]] = sdk_identity_check,
+    dependencies: Callable[[], dict[str, object]] = dependency_report,
+) -> dict[str, object]:
+    """Body-free assertion about the deployment this process runs in."""
+    client_id = env.get("DATABRICKS_CLIENT_ID", "")
+    return {
+        "app_name": env.get("DATABRICKS_APP_NAME", ""),
+        "workspace_id": env.get("DATABRICKS_WORKSPACE_ID", ""),
+        "host": env.get("DATABRICKS_HOST", ""),
+        "app_port_present": bool(env.get("DATABRICKS_APP_PORT") or env.get("PORT")),
+        "app_sp": reduced_identifier(client_id),
+        "config_version": env.get("APP_CONFIG_VERSION", ""),
+        "prompt_version": env.get("APP_PROMPT_VERSION", ""),
+        "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
+        "model_id": env.get("APP_MODEL_ID", ""),
+        "trace_sink_id": env.get("APP_TRACE_SINK_ID", ""),
+        "bundle_sha256": env.get("APP_BUNDLE_SHA256", ""),
+        "python_version": platform.python_version(),
+        "dependencies": dependencies(),
+        "secret_resource_configured": bool(env.get("MODEL_API_KEY")),
+        "effective_identity": identity_check(),
+    }
+
+
+def _usage_counts(body: Mapping[str, object]) -> dict[str, int]:
+    usage = body.get("usage")
+    if not isinstance(usage, Mapping):
+        return {}
+    counts: dict[str, int] = {}
+    for wire_key, out_key in _USAGE_KEYS:
+        value = usage.get(wire_key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            counts[out_key] = value
+    return counts
+
+
+def _error_class(status: int, body: Mapping[str, object]) -> str:
+    error = body.get("error")
+    error_type = error.get("type") if isinstance(error, Mapping) else None
+    if status == 429 or status == 402 or error_type in _QUOTA_ERROR_TYPES:
+        return "QUOTA_OR_BILLING"
+    if status in (401, 403):
+        return "AUTH_REJECTED"
+    if status == 400:
+        return "REQUEST_REJECTED"
+    return "HTTP_ERROR"
+
+
+def run_model_probe(
+    env: Mapping[str, str],
+    *,
+    transport: Transport = _urllib_transport,
+    timeout_s: float = PROBE_MODEL_TIMEOUT_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, object]:
+    """One bounded request to the approved model route; body discarded.
+
+    Fails closed before any network call when the secret resource injected
+    no value. The returned mapping carries no content, header or credential.
+    """
+    credential = env.get("MODEL_API_KEY", "")
+    if not credential:
+        return {"status": "SECRET_RESOURCE_MISSING", "error_class": "NOT_ATTEMPTED"}
+    payload = {
+        "model": env.get("APP_MODEL_ID") or "hy4-flash",
+        "messages": [{"role": "user", "content": PROBE_PROMPT}],
+        "max_tokens": PROBE_MAX_TOKENS,
+    }
+    headers = {
+        "Authorization": f"Bearer {credential}",
+        "Content-Type": "application/json",
+        "x-opencode-session": "ses_" + uuid.uuid4().hex,
+        "User-Agent": USER_AGENT,
+    }
+    started = clock()
+    try:
+        status, body = transport(
+            MODEL_ROUTE_URL, json.dumps(payload).encode("utf-8"), headers, timeout_s
+        )
+    except Exception:
+        return {
+            "status": "TRANSPORT_FAILED",
+            "error_class": "TRANSPORT_FAILED",
+            "latency_ms": round((clock() - started) * 1000),
+        }
+    latency_ms = round((clock() - started) * 1000)
+    result: dict[str, object] = {
+        "status_code": status,
+        "latency_ms": latency_ms,
+        "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
+        "prompt_version": env.get("APP_PROMPT_VERSION", ""),
+    }
+    if not 200 <= status < 300:
+        result.update(status="FAILED", error_class=_error_class(status, body))
+        return result
+    choices = body.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else {}
+    message = first.get("message") if isinstance(first, Mapping) else None
+    content = message.get("content") if isinstance(message, Mapping) else None
+    finish = first.get("finish_reason") if isinstance(first, Mapping) else None
+    result.update(
+        status="OK" if isinstance(content, str) and content else "EMPTY_CONTENT",
+        error_class="NONE",
+        finish_reason=finish if finish in _FINISH_REASONS else "OTHER",
+        content_present=isinstance(content, str) and bool(content),
+        usage=_usage_counts(body),
+    )
+    return result
+
+
+class ProbeHandler(BaseHTTPRequestHandler):
+    """JSON-only handler; fixed paths, no request data is echoed or logged."""
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib name
+        return None
+
+    def _send_json(self, status: int, payload: Mapping[str, object]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok"})
+        elif self.path == "/probe":
+            self._send_json(200, runtime_assertion(os.environ))
+        else:
+            self._send_json(404, {"status": "not_found"})
+
+    def do_POST(self) -> None:
+        if self.path == "/probe/model":
+            self._send_json(200, run_model_probe(os.environ))
+        else:
+            self._send_json(404, {"status": "not_found"})
+
+
+def main() -> None:
+    raw_port = os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("PORT") or "8001"
+    port = int(raw_port)
+    server = ThreadingHTTPServer(("0.0.0.0", port), ProbeHandler)
+    print(f"probe app listening on port {port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

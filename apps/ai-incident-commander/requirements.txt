@@ -1,0 +1,6 @@
+# Runtime dependency for the probe app. The HTTP server and the bounded
+# model probe use only the standard library; the SDK is used solely to read
+# the effective runtime identity (current user) under the credentials the
+# Databricks Apps runtime injects for the app service principal. The range
+# matches the repository-level manifest so local and app environments agree.
+databricks-sdk>=0.50,<1

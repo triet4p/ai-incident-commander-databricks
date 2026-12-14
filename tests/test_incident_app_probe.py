@@ -55,6 +55,17 @@ def _env(**overrides: str) -> dict[str, str]:
     return env
 
 
+def _install_fake_sdk(monkeypatch, workspace_client):
+    sdk_module = types.ModuleType("databricks.sdk")
+    sdk_module.WorkspaceClient = workspace_client
+    databricks_module = types.ModuleType("databricks")
+    databricks_module.__path__ = []
+    databricks_module.sdk = sdk_module
+    monkeypatch.setitem(sys.modules, "databricks", databricks_module)
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk_module)
+    monkeypatch.setattr(app.importlib.util, "find_spec", lambda _name: object())
+
+
 # --- reduced identifiers and the runtime assertion --------------------------
 
 
@@ -92,22 +103,15 @@ def test_sdk_identity_failure_surfaces_type_and_reduced_message(monkeypatch):
     message = "request failed for https://workspace.invalid/api?token=private-value"
     digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
 
-    class BrokenWorkspaceClient:
-        def __init__(self):
-            self.current_user = self
-            self.me = self
-
-        def get(self):
+    class BrokenCurrentUser:
+        def me(self):
             raise RuntimeError(message)
 
-    sdk_module = types.ModuleType("databricks.sdk")
-    sdk_module.WorkspaceClient = BrokenWorkspaceClient
-    databricks_module = types.ModuleType("databricks")
-    databricks_module.__path__ = []
-    databricks_module.sdk = sdk_module
-    monkeypatch.setitem(sys.modules, "databricks", databricks_module)
-    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk_module)
-    monkeypatch.setattr(app.importlib.util, "find_spec", lambda _name: object())
+    class BrokenWorkspaceClient:
+        def __init__(self):
+            self.current_user = BrokenCurrentUser()
+
+    _install_fake_sdk(monkeypatch, BrokenWorkspaceClient)
 
     result = app.sdk_identity_check()
     assert result == {
@@ -116,6 +120,33 @@ def test_sdk_identity_failure_surfaces_type_and_reduced_message(monkeypatch):
         "error_message_reduced": f"sha256:{digest}",
     }
     assert message not in json.dumps(result)
+
+
+def test_sdk_identity_success_reports_sdk_user_and_me_session(monkeypatch):
+    user = types.SimpleNamespace(
+        user_name="app-service-principal@example.invalid",
+        id="123456789012345",
+    )
+    calls = []
+
+    class CurrentUser:
+        def me(self):
+            calls.append("me")
+            return user
+
+    class WorkspaceClient:
+        def __init__(self):
+            self.current_user = CurrentUser()
+
+    _install_fake_sdk(monkeypatch, WorkspaceClient)
+
+    result = app.sdk_identity_check()
+    assert result == {
+        "status": "OK",
+        "user_name": user.user_name,
+        "user_id": user.id,
+    }
+    assert calls == ["me"]
 
 
 # --- bounded model probe -----------------------------------------------------

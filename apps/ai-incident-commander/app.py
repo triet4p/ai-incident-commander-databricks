@@ -116,7 +116,7 @@ def sdk_identity_check() -> dict[str, object]:
     try:
         from databricks.sdk import WorkspaceClient
 
-        me = WorkspaceClient().current_user.me.get()
+        me = WorkspaceClient().current_user.me()
     except Exception as error:
         message_digest = hashlib.sha256(
             str(error).encode("utf-8", errors="replace")
@@ -127,9 +127,15 @@ def sdk_identity_check() -> dict[str, object]:
             "error_message_reduced": f"sha256:{message_digest}",
         }
     user_name = getattr(me, "user_name", None)
-    if not isinstance(user_name, str) or not user_name:
+    user_id = getattr(me, "id", None)
+    if (
+        not isinstance(user_name, str)
+        or not user_name
+        or not isinstance(user_id, str)
+        or not user_id
+    ):
         return {"status": "SDK_IDENTITY_MISSING"}
-    return {"status": "OK", "user_name": user_name}
+    return {"status": "OK", "user_name": user_name, "user_id": user_id}
 
 
 def runtime_assertion(

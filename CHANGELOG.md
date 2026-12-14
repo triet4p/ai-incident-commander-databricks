@@ -89,6 +89,7 @@
 
 ### Fixed
 
+- Fixed the App probe's SDK-backed runtime identity assertion to use the current App user response and report its user name and ID; until redeployed, the active deployment remains on the prior revision.
 - Fixed publishing a new incident snapshot to an existing Gold timeline table while preserving conflicts for changed same-cutoff evidence.
 - Prevented MLflow's automatic `ResponsesAgent` tracing from exporting raw prompts when no trace destination is approved; the body-free projection remains the only capture surface on the non-export path.
 - Fixed notebook probe results being invisible to the Jobs API: the notebook now exits with an allowlisted summary of the actual provider step, paired tool calls and results, answer metadata and stop status, without exposing prompts, bodies, secrets or headers; a successful job run is no longer presented as tool-call proof.

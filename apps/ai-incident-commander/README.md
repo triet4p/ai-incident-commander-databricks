@@ -12,9 +12,10 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | --- | --- |
 | `databricks.yml` | Declarative Automation Bundle: một App và hai secret resource `model-api-key`, `mcp-denied-principal-secret` (chỉ tên scope/key). |
 | `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, pin cấu hình/prompt/model/trace bằng giá trị literal không nhạy cảm, và env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom`. |
-| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp`, `POST /probe/mcp/denied-principal` và `POST /probe/producer-output`. |
+| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp`, `POST /probe/mcp/denied-principal`, `POST /probe/investigate` và `POST /probe/producer-output`. |
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
 | `producer_output.py` | Compose output producer claim-level (`answer-producer-output/v1`) ngay tại điểm giao hàng: MCP leg giao bằng chứng thật, memory leg ghi+rồi-đọc-lại checkpoint từ chính bằng chứng đó, claim/citation/grants suy từ lượt giao thực tế; không nhận input từ caller. |
+| `investigate_probe.py` | Một lượt điều tra có giới hạn theo một trong ba arm (`direct`/`preload`/`on-demand`): tối đa một tool call và hai model step, tham số tool đóng theo pin của MCP route, citation chỉ khi tool leg tự cấp trong lượt này; response không chứa nội dung provider. |
 | `producer_bundle_store.py` | Row versioned của bundle producer trong schema riêng của App trên Lakebase (`incident_memory_app.producer_bundles_v1`): append theo version có guard, đọc row mới nhất cho bước đặt trusted-setup ở phía server; mọi lỗi đóng thành nhãn stage, không lộ token/payload. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
@@ -114,6 +115,15 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   cùng một `trace_event`. Case ngoài hợp đồng trả `REJECTED` kèm reason code,
   `result/reference/citation=null` ở cả response lẫn trace. Không trả
   observation text, measurement hay payload thô.
+- `POST /probe/investigate` với body đóng đúng `{"mode": "direct"}` (hoặc
+  `preload`/`on-demand`) → một arm điều tra có giới hạn rồi trả tóm tắt không
+  thân gồm pin, thời gian từng pha, số model step/tool call và chuỗi
+  discover → call → source ref → citation khi tool leg cấp. `direct` gọi
+  tool lập trình không qua model; `preload` discover và gửi schema trước
+  model step đầu; `on-demand` gửi tên-only ở step 1 và chỉ discover sau khi
+  model chọn tool. Tham số do model đề xuất ngoài hợp đồng đóng, tool không
+  pin, hoặc leg bị từ chối đều fail-closed trước khi cấp citation. Mọi giá
+  trị đều từ lượt live trong request, không pre-seed.
 - `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới
   principal thiếu `EXECUTE`: kỳ vọng `REJECTED`/`PERMISSION_DENIED` kèm
   `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo

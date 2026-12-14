@@ -28,6 +28,13 @@ bounded process it reports:
   appends a checkpoint, a later session reads it back and may cite only when
   it classifies fresh against the presented incident/service/batch/snapshot
   and evidence references.
+- ``POST /probe/investigate`` -- one bounded model-and-tool investigation
+  arm selected by a closed request body (``direct`` programmatic call,
+  ``preload`` whose tool schema reaches the model before its first step,
+  or ``on-demand`` whose discovery waits until after the model selects
+  the tool). At most one tool call and two model steps; the response is a
+  body-free summary and a citation appears only when the tool leg granted
+  one in this request.
 - ``POST /probe/producer-output`` -- one claim-level producer run with no
   caller input at all: the closed MCP route delivers the pinned Gold row
   under the app service principal, a checkpoint built from exactly that
@@ -87,6 +94,7 @@ _LAKEBASE_PROBE: object | None = None
 _MEMORY_CHECKPOINT: object | None = None
 _PRODUCER_OUTPUT: object | None = None
 _PRODUCER_BUNDLE_STORE: object | None = None
+_INVESTIGATE_PROBE: object | None = None
 
 
 def _load_mcp_route():
@@ -164,6 +172,22 @@ def _load_producer_bundle_store():
         spec.loader.exec_module(module)
         _PRODUCER_BUNDLE_STORE = module
     return _PRODUCER_BUNDLE_STORE
+
+
+def _load_investigate_probe():
+    """Load the sibling investigate probe module without changing imports."""
+    global _INVESTIGATE_PROBE
+    if _INVESTIGATE_PROBE is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_investigate_probe",
+            Path(__file__).with_name("investigate_probe.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("INVESTIGATE_PROBE_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _INVESTIGATE_PROBE = module
+    return _INVESTIGATE_PROBE
 
 
 def _producer_bundle_store():
@@ -530,6 +554,20 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 200,
                 _load_mcp_route().run_denied_probe_request(
                     self._json_body(), os.environ
+                ),
+            )
+        elif self.path == "/probe/investigate":
+            investigate = _load_investigate_probe()
+            route = _load_mcp_route()
+            self._send_json(
+                200,
+                investigate.run_investigate_request(
+                    self._json_body(),
+                    os.environ,
+                    model_transport=_urllib_transport,
+                    discover_tool=lambda: route.discover_tool(os.environ),
+                    mcp_run=lambda args: route.run_mcp_probe(args, env=os.environ),
+                    validate_arguments=route.validate_arguments,
                 ),
             )
         elif self.path == "/probe/producer-output":

@@ -376,6 +376,50 @@ def _rejection(
     }
 
 
+async def _discover_only(client: Any) -> tuple[str, object]:
+    tools = await client.get_tools(server_name=MCP_CONNECTION_NAME)
+    if not isinstance(tools, (list, tuple)) or len(tools) != 1:
+        raise RouteRejected("DISCOVERY_REJECTED")
+    tool = tools[0]
+    name = _tool_last_name(getattr(tool, "name", None))
+    if name != FUNCTION_NAME:
+        raise RouteRejected("DISCOVERY_REJECTED")
+    exposed = getattr(tool, "args", None)
+    if exposed is not None:
+        if not isinstance(exposed, Mapping) or set(exposed) - set(CLOSED_ARGUMENTS):
+            raise RouteRejected("DISCOVERY_REJECTED")
+    return name, exposed
+
+
+def discover_tool(
+    env: Mapping[str, str],
+    *,
+    workspace_client_factory: Callable[[], Any] = _default_workspace_client,
+    server_factory: Callable[..., Any] = _default_server_factory,
+    client_factory: Callable[[Sequence[Any]], Any] = _default_client,
+) -> dict[str, object]:
+    """Discover the pinned tool only (no call); used to time description phases."""
+    url = expected_server_url(env)
+    if env.get("APP_MCP_FUNCTION_ID", FUNCTION_FQN) != FUNCTION_FQN:
+        raise RouteRejected("PIN_MISMATCH")
+    workspace_client = workspace_client_factory()
+    server = server_factory(
+        catalog=CATALOG,
+        schema=SCHEMA,
+        name=MCP_CONNECTION_NAME,
+        function_name=FUNCTION_NAME,
+        workspace_client=workspace_client,
+        timeout=30.0,
+        handle_tool_error=False,
+    )
+    if getattr(server, "url", url) != url:
+        raise RouteRejected("ROUTE_MISMATCH")
+    client = client_factory([server])
+    name, exposed = asyncio.run(_discover_only(client))
+    argument_names = sorted(exposed) if isinstance(exposed, Mapping) else []
+    return {"tool_name": name, "argument_names": argument_names}
+
+
 async def _discover_and_call(
     client: Any, arguments: Mapping[str, str], call_id: str
 ) -> tuple[str, object]:

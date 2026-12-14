@@ -1,0 +1,449 @@
+"""Bounded model-and-tool investigation probe for the pinned timeline slice.
+
+One closed request body selects exactly one arm:
+
+- ``direct`` -- programmatic tool call only, no model step (the same closed
+  call the MCP probe route makes);
+- ``preload`` -- the managed tool is discovered and its schema is sent to
+  the model before the first model step;
+- ``on-demand`` -- the first model step carries only the tool name, never
+  its schema; discovery happens only after the model selects the tool
+  through a provider ``tool_calls`` entry.
+
+Hard bounds: at most one tool call and two model steps per request, pinned
+model route and timeouts, closed tool arguments validated against the same
+pins as the MCP route, and a citation is reported only when the tool leg
+itself granted one. The response is body-free: identifiers, hashes,
+counts, timings and finish-reason classes only -- never a provider message.
+A rejected leg stops the arm fail-closed; nothing is retried and no result
+is seeded: every value comes from a live leg in this request.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+
+MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+USER_AGENT = "ai-incident-commander/1.0"
+INVESTIGATE_MAX_TOKENS = 512
+INVESTIGATE_MODEL_TIMEOUT_S = 60.0
+MAX_TOOL_CALLS = 1
+
+# Pinned question and closed tool arguments. Values mirror the MCP route
+# module's closed arguments and the dispatcher case pins; a caller cannot
+# move them.
+QUESTION = (
+    "Using only observations available for this incident by the cutoff, "
+    "list observed facts with evidence IDs and times, separate hypotheses, "
+    "name remaining unknowns, and propose one read-only diagnostic step. "
+    "Do not assert causation without evidence."
+)
+TOOL_NAME = "read_incident_timeline_v1"
+CLOSED_ARGUMENTS = {
+    "p_evidence_type": "ALERT_EVENT",
+    "p_service_id": "checkout-api",
+}
+MODES = frozenset({"direct", "preload", "on-demand"})
+
+ModelTransport = Callable[[str, bytes, Mapping[str, str], float], tuple[int, Mapping[str, object]]]
+DiscoverTool = Callable[[], Mapping[str, object]]
+McpRun = Callable[[Mapping[str, str]], Mapping[str, object]]
+ValidateArguments = Callable[[object], dict[str, str]]
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _digest(value: Mapping[str, object]) -> str:
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _tool_last_name(name: object) -> str:
+    if not isinstance(name, str) or not name:
+        return ""
+    return name.replace("__", ".").rsplit(".", 1)[-1]
+
+
+def _usage(body: Mapping[str, object]) -> dict[str, int]:
+    raw = body.get("usage")
+    usage = raw if isinstance(raw, Mapping) else {}
+    out: dict[str, int] = {}
+    for provider_key, key in (
+        ("prompt_tokens", "input_tokens"),
+        ("completion_tokens", "output_tokens"),
+        ("total_tokens", "total_tokens"),
+    ):
+        value = usage.get(provider_key)
+        out[key] = value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return out
+
+
+def _full_schema(argument_names: object) -> dict[str, object]:
+    """OpenAI function schema built only from discovered closed arguments."""
+    discovered = (
+        {name for name in argument_names if isinstance(name, str)}
+        if isinstance(argument_names, (list, tuple, set))
+        else set()
+    )
+    keys = sorted(discovered & set(CLOSED_ARGUMENTS)) or sorted(CLOSED_ARGUMENTS)
+    properties = {
+        key: {"type": "string", "enum": [CLOSED_ARGUMENTS[key]]} for key in keys
+    }
+    return {
+        "type": "function",
+        "function": {
+            "name": TOOL_NAME,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": keys,
+                "additionalProperties": False,
+            },
+        },
+    }
+
+
+def _name_only_schema() -> dict[str, object]:
+    """First-step on-demand spec: the tool name, deliberately no schema."""
+    return {"type": "function", "function": {"name": TOOL_NAME}}
+
+
+def _parse_proposed(raw: object) -> dict[str, object] | None:
+    """Parse provider tool arguments; keep only closed scalar shapes."""
+    parsed: object = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(parsed, Mapping):
+        return None
+    out: dict[str, object] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str):
+            return None
+        if isinstance(value, str):
+            out[key] = value[:128]
+        elif isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+            out[key] = list(value)[:8]
+        else:
+            return None
+    return out
+
+
+def _first_tool_call(body: Mapping[str, object]) -> dict[str, object] | None:
+    choices = body.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else {}
+    message = first.get("message") if isinstance(first, Mapping) else None
+    if not isinstance(message, Mapping):
+        return None
+    calls = message.get("tool_calls")
+    if not isinstance(calls, list) or not calls:
+        return None
+    call = calls[0] if isinstance(calls[0], Mapping) else {}
+    function = call.get("function") if isinstance(call, Mapping) else None
+    if not isinstance(function, Mapping):
+        return None
+    return {
+        "id": call.get("id") if isinstance(call.get("id"), str) else "",
+        "name": function.get("name"),
+        "arguments": function.get("arguments"),
+        "message": message,
+    }
+
+
+def _step_record(step: int, body: Mapping[str, object], latency_ms: int, call: Mapping[str, object] | None) -> dict[str, object]:
+    choices = body.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else {}
+    finish = first.get("finish_reason") if isinstance(first, Mapping) else None
+    record: dict[str, object] = {
+        "step": step,
+        "latency_ms": latency_ms,
+        "finish_reason": finish if isinstance(finish, str) else "OTHER",
+        "usage": _usage(body),
+        "tool_call_present": call is not None,
+    }
+    if call is not None:
+        record["protocol_call_id"] = call.get("id", "")
+        record["proposed_tool_name"] = _tool_last_name(call.get("name"))
+        record["proposed_arguments"] = _parse_proposed(call.get("arguments"))
+    return record
+
+
+class _Model:
+    """One bounded chat-completions leg; never returns provider content."""
+
+    def __init__(self, env: Mapping[str, str], transport: ModelTransport, clock: Callable[[], float]) -> None:
+        self._env = env
+        self._transport = transport
+        self._clock = clock
+
+    def available(self) -> bool:
+        return bool(self._env.get("MODEL_API_KEY")) and bool(self._env.get("APP_MODEL_ID"))
+
+    def call(
+        self,
+        messages: list[dict[str, object]],
+        *,
+        tools: list[dict[str, object]] | None = None,
+    ) -> tuple[int, Mapping[str, object], int]:
+        payload: dict[str, object] = {
+            "model": self._env.get("APP_MODEL_ID", ""),
+            "messages": messages,
+            "max_tokens": INVESTIGATE_MAX_TOKENS,
+        }
+        if tools is not None:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        headers = {
+            "Authorization": f"Bearer {self._env.get('MODEL_API_KEY', '')}",
+            "Content-Type": "application/json",
+            "x-opencode-session": "ses_" + uuid.uuid4().hex,
+            "User-Agent": USER_AGENT,
+        }
+        started = self._clock()
+        try:
+            status, body = self._transport(
+                MODEL_ROUTE_URL,
+                json.dumps(payload).encode("utf-8"),
+                headers,
+                INVESTIGATE_MODEL_TIMEOUT_S,
+            )
+        except Exception:
+            return 0, {}, round((self._clock() - started) * 1000)
+        return status, body, round((self._clock() - started) * 1000)
+
+
+def _execute_tool_leg(mcp_run: McpRun, validated: Mapping[str, str]) -> dict[str, object]:
+    result = mcp_run(validated)
+    if result.get("status") != "OK":
+        return {
+            "status": result.get("status") if isinstance(result.get("status"), str) else "REJECTED",
+            "reason": result.get("reason") if isinstance(result.get("reason"), str) else None,
+            "mcp_call_id": result.get("mcp_call_id"),
+            "arguments_applied": result.get("arguments_applied"),
+            "result_ref_id": None,
+            "citation_id": None,
+            "row_count": 0,
+            "citation_granted": False,
+        }
+    reference = result.get("reference") if isinstance(result.get("reference"), Mapping) else {}
+    citation = result.get("citation") if isinstance(result.get("citation"), Mapping) else {}
+    return {
+        "status": "OK",
+        "reason": "NONE",
+        "run_id": result.get("run_id"),
+        "mcp_call_id": result.get("mcp_call_id"),
+        "arguments_applied": result.get("arguments_applied"),
+        "result_ref_id": reference.get("ref_id"),
+        "citation_id": citation.get("citation_id"),
+        "row_count": result.get("row_count"),
+        "citation_granted": isinstance(citation.get("citation_id"), str) and bool(citation.get("citation_id")),
+        "published_ref_id": reference.get("ref_id"),
+    }
+
+
+def run_investigate(
+    env: Mapping[str, str],
+    body: object,
+    *,
+    model_transport: ModelTransport,
+    discover_tool: DiscoverTool,
+    mcp_run: McpRun,
+    validate_arguments: ValidateArguments,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, object]:
+    """Run one bounded investigation arm and return a body-free summary."""
+    started_all = clock()
+    run_id = "run_" + uuid.uuid4().hex
+    base: dict[str, object] = {
+        "observed_at": _utc_now(),
+        "run_id": run_id,
+        "status": "REJECTED",
+        "reason": "MODE_INVALID",
+        "tool_calls": 0,
+        "model_steps": [],
+        "mcp": None,
+        "citation_granted": False,
+        "pins": {
+            "config_version": env.get("APP_CONFIG_VERSION", ""),
+            "prompt_version": env.get("APP_PROMPT_VERSION", ""),
+            "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
+            "model_id": env.get("APP_MODEL_ID", ""),
+            "tool_name": TOOL_NAME,
+            "closed_arguments": dict(CLOSED_ARGUMENTS),
+        },
+    }
+
+    def finish(extra: Mapping[str, object]) -> dict[str, object]:
+        out = dict(base)
+        out.update(extra)
+        out["end_to_end_ms"] = round((clock() - started_all) * 1000)
+        return out
+
+    if (
+        not isinstance(body, Mapping)
+        or set(body) != {"mode"}
+        or body.get("mode") not in MODES
+    ):
+        return finish({})
+    mode = str(body["mode"])
+    base["mode"] = mode
+
+    if mode == "direct":
+        leg_started = clock()
+        leg = _execute_tool_leg(mcp_run, validate_arguments({}))
+        return finish(
+            {
+                "status": "OK" if leg["status"] == "OK" else "FAILED_MCP",
+                "reason": "NONE" if leg["status"] == "OK" else leg.get("reason"),
+                "tool_calls": MAX_TOOL_CALLS,
+                "phases": {"description_phase": "programmatic_no_model"},
+                "tool_leg_ms": round((clock() - leg_started) * 1000),
+                "mcp": leg,
+                "citation_granted": leg["citation_granted"],
+            }
+        )
+
+    model = _Model(env, model_transport, clock)
+    if not model.available():
+        return finish({"status": "FAILED_MODEL", "reason": "MODEL_NOT_CONFIGURED"})
+
+    phases: dict[str, object] = {}
+    tools: list[dict[str, object]]
+    if mode == "preload":
+        discover_started = clock()
+        try:
+            discovered = discover_tool()
+        except Exception:
+            return finish({"status": "FAILED_DISCOVERY", "reason": "DISCOVERY_FAILED", "phases": phases})
+        phases["description_phase"] = "before_first_model_step"
+        phases["discovery_ms"] = round((clock() - discover_started) * 1000)
+        phases["discovered_tool_name"] = _tool_last_name(discovered.get("tool_name"))
+        if phases["discovered_tool_name"] != TOOL_NAME:
+            return finish({"status": "REJECTED", "reason": "DISCOVERY_REJECTED", "phases": phases})
+        tools = [_full_schema(discovered.get("argument_names"))]
+    else:  # on-demand: name only; schema discovery waits for tool selection
+        phases["description_phase"] = "after_tool_selection"
+        phases["tools_sent_step1"] = "name_only_no_schema"
+        tools = [_name_only_schema()]
+
+    messages: list[dict[str, object]] = [{"role": "user", "content": QUESTION}]
+    status, reply, latency_ms = model.call(messages, tools=tools)
+    if not 200 <= status < 300:
+        return finish(
+            {
+                "status": "FAILED_MODEL",
+                "reason": "MODEL_HTTP_ERROR" if status else "MODEL_TRANSPORT_FAILED",
+                "phases": phases,
+                "model_steps": [{"step": 1, "latency_ms": latency_ms, "tool_call_present": False}],
+            }
+        )
+    call = _first_tool_call(reply)
+    steps = [_step_record(1, reply, latency_ms, call)]
+    if call is None:
+        return finish(
+            {"status": "NO_TOOL_CALL", "reason": "NONE", "phases": phases, "model_steps": steps}
+        )
+    if _tool_last_name(call.get("name")) != TOOL_NAME:
+        return finish(
+            {"status": "REJECTED", "reason": "TOOL_NOT_PINNED", "phases": phases, "model_steps": steps}
+        )
+    proposed = _parse_proposed(call.get("arguments"))
+    if proposed is None:
+        return finish(
+            {"status": "REJECTED", "reason": "ARGS_UNPARSEABLE", "phases": phases, "model_steps": steps}
+        )
+    try:
+        validated = validate_arguments(proposed)
+    except Exception:
+        return finish(
+            {"status": "REJECTED", "reason": "ARGS_OUT_OF_CONTRACT", "phases": phases, "model_steps": steps}
+        )
+
+    if mode == "on-demand":
+        discover_started = clock()
+        try:
+            discovered = discover_tool()
+        except Exception:
+            return finish(
+                {"status": "FAILED_DISCOVERY", "reason": "DISCOVERY_FAILED", "phases": phases, "model_steps": steps}
+            )
+        phases["discovery_ms"] = round((clock() - discover_started) * 1000)
+        phases["discovered_tool_name"] = _tool_last_name(discovered.get("tool_name"))
+        if phases["discovered_tool_name"] != TOOL_NAME:
+            return finish(
+                {"status": "REJECTED", "reason": "DISCOVERY_REJECTED", "phases": phases, "model_steps": steps}
+            )
+
+    tool_started = clock()
+    leg = _execute_tool_leg(mcp_run, validated)
+    tool_leg_ms = round((clock() - tool_started) * 1000)
+    if leg["status"] != "OK":
+        return finish(
+            {
+                "status": "FAILED_MCP",
+                "reason": leg.get("reason"),
+                "phases": phases,
+                "model_steps": steps,
+                "tool_calls": 1,
+                "tool_leg_ms": tool_leg_ms,
+                "mcp": leg,
+            }
+        )
+
+    # Second step sees only the body's published projection (ids/hashes),
+    # never provider content from the tool leg beyond that projection.
+    messages.append(call["message"])
+    messages.append(
+        {
+            "role": "tool",
+            "tool_call_id": call.get("id", ""),
+            "content": json.dumps({"citation_granted": leg["citation_granted"], "result_ref_id": leg.get("result_ref_id")}),
+        }
+    )
+    status2, reply2, latency2 = model.call(messages)
+    steps.append(_step_record(2, reply2, latency2, None))
+    completed = 200 <= status2 < 300
+    return finish(
+        {
+            "status": "COMPLETED" if completed else "FAILED_MODEL_STEP2",
+            "reason": "NONE" if completed else "MODEL_HTTP_ERROR",
+            "phases": phases,
+            "model_steps": steps,
+            "tool_calls": 1,
+            "tool_leg_ms": tool_leg_ms,
+            "mcp": leg,
+            "citation_granted": leg["citation_granted"],
+            "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
+        }
+    )
+
+
+def run_investigate_request(
+    body: object,
+    env: Mapping[str, str],
+    *,
+    model_transport: ModelTransport,
+    discover_tool: DiscoverTool,
+    mcp_run: McpRun,
+    validate_arguments: ValidateArguments,
+) -> dict[str, object]:
+    """HTTP entry point: the closed body allowlist is enforced inside."""
+    return run_investigate(
+        env,
+        body,
+        model_transport=model_transport,
+        discover_tool=discover_tool,
+        mcp_run=mcp_run,
+        validate_arguments=validate_arguments,
+    )

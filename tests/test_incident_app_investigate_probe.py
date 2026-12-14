@@ -1,0 +1,236 @@
+"""Local contracts for the app's bounded investigate arms.
+
+Fake transport, discovery and tool legs only: these tests prove the closed
+body allowlist, the description-timing difference between preload and
+on-demand, fail-closed argument handling, and that no provider content
+leaves the module. They never touch a network or a credential.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+_MODULES = Path(__file__).resolve().parents[1] / "apps" / "ai-incident-commander"
+
+
+def _load(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, _MODULES / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+route = _load("incident_mcp_route_inv", "mcp_route.py")
+inv = _load("incident_investigate_probe_inv", "investigate_probe.py")
+
+ENV = {
+    "MODEL_API_KEY": "inline-fake-key",
+    "APP_MODEL_ID": "inline-model",
+    "APP_CONFIG_VERSION": "incident-app-config/v1",
+    "APP_PROMPT_VERSION": "incident-probe-prompt/v1",
+    "APP_MODEL_ADAPTER_CONFIG_ID": "opencode-go-t14",
+    "DATABRICKS_HOST": "https://workspace.invalid",
+    "APP_MCP_FUNCTION_ID": route.FUNCTION_FQN,
+}
+SECRET_TEXT = "PROVIDER_SECRET_MUST_NOT_LEAK"
+CLOSED = {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
+
+
+def tool_call_body(arguments: object, *, name: str = inv.TOOL_NAME) -> dict:
+    return {
+        "choices": [
+            {
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": SECRET_TEXT,
+                    "tool_calls": [
+                        {
+                            "id": "call_fake_1",
+                            "type": "function",
+                            "function": {
+                                "name": name,
+                                "arguments": arguments
+                                if isinstance(arguments, str)
+                                else json.dumps(arguments),
+                            },
+                        }
+                    ],
+                },
+            }
+        ],
+        "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+    }
+
+
+def answer_body() -> dict:
+    return {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {"content": SECRET_TEXT},
+            }
+        ],
+        "usage": {"prompt_tokens": 21, "completion_tokens": 9, "total_tokens": 30},
+    }
+
+
+class Harness:
+    """Fake legs recording call order and payloads."""
+
+    def __init__(self, replies: list[dict], *, mcp_status: str = "OK") -> None:
+        self.replies = list(replies)
+        self.mcp_status = mcp_status
+        self.order: list[str] = []
+        self.payloads: list[dict] = []
+        self.mcp_args: list[dict] = []
+
+    def transport(self, url, body, headers, timeout):
+        self.order.append("model")
+        self.payloads.append(json.loads(body))
+        reply = self.replies.pop(0) if self.replies else answer_body()
+        return 200, reply
+
+    def discover(self):
+        self.order.append("discover")
+        return {"tool_name": inv.TOOL_NAME, "argument_names": sorted(CLOSED)}
+
+    def mcp_run(self, args):
+        self.order.append("mcp")
+        self.mcp_args.append(dict(args))
+        if self.mcp_status != "OK":
+            return {
+                "status": "REJECTED",
+                "reason": "TOOL_CALL_FAILED",
+                "mcp_call_id": "call_fake_mcp",
+                "arguments_applied": {},
+            }
+        return {
+            "status": "OK",
+            "reason": "NONE",
+            "run_id": "run_fake_mcp",
+            "mcp_call_id": "call_fake_mcp",
+            "arguments_applied": dict(args),
+            "row_count": 1,
+            "reference": {"ref_id": "ref_fake123"},
+            "citation": {"citation_id": "cite_fake123", "ref_id": "ref_fake123"},
+        }
+
+    def run(self, body, env=None):
+        return inv.run_investigate(
+            ENV if env is None else env,
+            body,
+            model_transport=self.transport,
+            discover_tool=self.discover,
+            mcp_run=self.mcp_run,
+            validate_arguments=route.validate_arguments,
+        )
+
+
+def test_body_allowlist_rejects_anything_but_closed_mode():
+    harness = Harness([])
+    for body in (
+        None,
+        {},
+        {"mode": "preload", "extra": 1},
+        {"mode": "PRELOAD"},
+        {"mode": "unknown"},
+        {"Mode": "preload"},
+    ):
+        result = harness.run(body)
+        assert result["status"] == "REJECTED"
+        assert result["reason"] == "MODE_INVALID"
+    assert harness.order == []
+
+
+def test_direct_arm_calls_tool_programmatically_without_model():
+    harness = Harness([])
+    result = harness.run({"mode": "direct"})
+    assert result["status"] == "OK"
+    assert result["tool_calls"] == 1
+    assert result["model_steps"] == []
+    assert result["phases"]["description_phase"] == "programmatic_no_model"
+    assert result["citation_granted"] is True
+    assert result["mcp"]["citation_id"] == "cite_fake123"
+    assert harness.order == ["mcp"] and harness.mcp_args == [{}]
+
+
+def test_preload_discovers_and_shares_schema_before_first_model_step():
+    harness = Harness([tool_call_body(CLOSED), answer_body()])
+    result = harness.run({"mode": "preload"})
+    assert result["status"] == "COMPLETED"
+    assert harness.order == ["discover", "model", "mcp", "model"]
+    first = harness.payloads[0]
+    schema = first["tools"][0]["function"]["parameters"]
+    assert schema["required"] == sorted(CLOSED)
+    assert schema["properties"]["p_service_id"]["enum"] == ["checkout-api"]
+    assert result["phases"]["description_phase"] == "before_first_model_step"
+    assert result["model_steps"][0]["proposed_arguments"] == CLOSED
+    assert result["citation_granted"] is True
+    assert harness.mcp_args == [CLOSED]
+
+
+def test_on_demand_sends_name_only_then_discovers_after_selection():
+    harness = Harness([tool_call_body(CLOSED), answer_body()])
+    result = harness.run({"mode": "on-demand"})
+    assert result["status"] == "COMPLETED"
+    assert harness.order == ["model", "discover", "mcp", "model"]
+    first_fn = harness.payloads[0]["tools"][0]["function"]
+    assert first_fn == {"name": inv.TOOL_NAME}
+    assert result["phases"]["description_phase"] == "after_tool_selection"
+    assert result["phases"]["tools_sent_step1"] == "name_only_no_schema"
+    assert result["citation_granted"] is True
+
+
+def test_no_tool_call_never_discovers_in_on_demand_and_grants_nothing():
+    harness = Harness([answer_body()])
+    result = harness.run({"mode": "on-demand"})
+    assert result["status"] == "NO_TOOL_CALL"
+    assert harness.order == ["model"]
+    assert result["citation_granted"] is False
+    assert result["mcp"] is None
+
+
+def test_out_of_contract_proposal_fails_closed_before_tool_leg():
+    harness = Harness([tool_call_body({"p_service_id": "other-service"})])
+    result = harness.run({"mode": "preload"})
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "ARGS_OUT_OF_CONTRACT"
+    assert "mcp" not in harness.order
+    assert result["citation_granted"] is False
+
+
+def test_unpinned_tool_name_is_rejected():
+    harness = Harness([tool_call_body(CLOSED, name="some_other_tool")])
+    result = harness.run({"mode": "preload"})
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "TOOL_NOT_PINNED"
+    assert "mcp" not in harness.order
+
+
+def test_mcp_rejection_grants_no_citation():
+    harness = Harness([tool_call_body(CLOSED)], mcp_status="REJECTED")
+    result = harness.run({"mode": "preload"})
+    assert result["status"] == "FAILED_MCP"
+    assert result["citation_granted"] is False
+    assert result["mcp"]["citation_id"] is None
+
+
+def test_missing_model_pin_fails_closed_before_any_leg():
+    harness = Harness([])
+    env = {**ENV, "MODEL_API_KEY": ""}
+    result = harness.run({"mode": "preload"}, env=env)
+    assert result["status"] == "FAILED_MODEL"
+    assert harness.order == []
+
+
+def test_provider_content_never_leaves_the_summary():
+    harness = Harness([tool_call_body(CLOSED), answer_body()])
+    result = harness.run({"mode": "preload"})
+    assert SECRET_TEXT not in json.dumps(result)
+    assert result["model_steps"][0]["usage"] == {
+        "input_tokens": 11,
+        "output_tokens": 7,
+        "total_tokens": 18,
+    }

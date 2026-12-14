@@ -1,9 +1,10 @@
 """Local contracts for the deployment probe app.
 
 These tests use fake transports and inline env only: they prove the probe
-fails closed without a secret value, never copies provider content or
-exception text into its output, and reduces principal identifiers. They do
-not prove any Databricks platform behavior.
+fails closed without a secret or model pin, never copies provider content or
+exception text into its output, reports reduced SDK errors and UTC probe
+metadata, and reduces principal identifiers. They do not prove any Databricks
+platform behavior.
 """
 
 from __future__ import annotations
@@ -12,7 +13,10 @@ import hashlib
 import http.client
 import importlib.util
 import json
+import sys
 import threading
+import types
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -46,7 +50,6 @@ def _env(**overrides: str) -> dict[str, str]:
         "APP_MODEL_ADAPTER_CONFIG_ID": "opencode-go-t14",
         "APP_MODEL_ID": "hy4-flash",
         "APP_TRACE_SINK_ID": "mlflow-experiment:3151670112221752",
-        "APP_BUNDLE_SHA256": "abc123",
     }
     env.update(overrides)
     return env
@@ -71,13 +74,48 @@ def test_runtime_assertion_reports_pins_without_secret_value():
         identity_check=lambda: {"status": "OK", "user_name": "sp@example.invalid"},
         dependencies=lambda: {"databricks-sdk": {"present": True, "version": "x"}},
     )
+    assert assertion["app_name"] == "ai-incident-commander-app"
     assert assertion["config_version"] == "incident-app-config/v1"
     assert assertion["prompt_version"] == "incident-probe-prompt/v1"
     assert assertion["model_adapter_config_id"] == "opencode-go-t14"
+    assert assertion["model_id"] == "hy4-flash"
     assert assertion["trace_sink_id"] == "mlflow-experiment:3151670112221752"
+    assert "bundle_sha256" not in assertion
     assert assertion["secret_resource_configured"] is True
     assert _SECRET not in json.dumps(assertion)
     assert _env()["DATABRICKS_CLIENT_ID"] not in json.dumps(assertion)
+
+
+
+
+def test_sdk_identity_failure_surfaces_type_and_reduced_message(monkeypatch):
+    message = "request failed for https://workspace.invalid/api?token=private-value"
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
+
+    class BrokenWorkspaceClient:
+        def __init__(self):
+            self.current_user = self
+            self.me = self
+
+        def get(self):
+            raise RuntimeError(message)
+
+    sdk_module = types.ModuleType("databricks.sdk")
+    sdk_module.WorkspaceClient = BrokenWorkspaceClient
+    databricks_module = types.ModuleType("databricks")
+    databricks_module.__path__ = []
+    databricks_module.sdk = sdk_module
+    monkeypatch.setitem(sys.modules, "databricks", databricks_module)
+    monkeypatch.setitem(sys.modules, "databricks.sdk", sdk_module)
+    monkeypatch.setattr(app.importlib.util, "find_spec", lambda _name: object())
+
+    result = app.sdk_identity_check()
+    assert result == {
+        "status": "SDK_CALL_FAILED",
+        "error_type": "RuntimeError",
+        "error_message_reduced": f"sha256:{digest}",
+    }
+    assert message not in json.dumps(result)
 
 
 # --- bounded model probe -----------------------------------------------------
@@ -90,6 +128,22 @@ def test_model_probe_fails_closed_without_secret_resource_value():
     result = app.run_model_probe({}, transport=transport)
     assert result["status"] == "SECRET_RESOURCE_MISSING"
     assert result["error_class"] == "NOT_ATTEMPTED"
+
+
+def test_model_probe_fails_closed_without_model_pin():
+    def transport(*_args):  # pragma: no cover - must never be reached
+        raise AssertionError("transport called without a pinned model")
+
+    result = app.run_model_probe(
+        _env(MODEL_API_KEY=_SECRET, APP_MODEL_ID=""),
+        transport=transport,
+    )
+    assert result == {
+        "status": "MODEL_PIN_MISSING",
+        "error_class": "CONFIGURATION_MISSING",
+    }
+
+
 
 
 def test_model_probe_discards_content_and_reports_only_counters():
@@ -166,6 +220,26 @@ def _request(port: int, method: str, path: str) -> tuple[int, dict]:
         return response.status, json.loads(response.read().decode("utf-8"))
     finally:
         conn.close()
+
+
+def test_http_probe_reports_utc_observation_and_deployment_id(probe_server, monkeypatch):
+    runtime_assertion = app.runtime_assertion
+    monkeypatch.setattr(
+        app,
+        "runtime_assertion",
+        lambda env: runtime_assertion(
+            env,
+            identity_check=lambda: {"status": "OK"},
+            dependencies=lambda: {},
+        ),
+    )
+
+    status, body = _request(probe_server, "GET", "/probe")
+    assert status == 200
+    assert body["observed_at"].endswith("Z")
+    observed_at = datetime.fromisoformat(body["observed_at"].replace("Z", "+00:00"))
+    assert observed_at.utcoffset() == timezone.utc.utcoffset(observed_at)
+    assert body["deployment_id"] == "not_exposed"
 
 
 def test_http_health_and_unknown_paths(probe_server):

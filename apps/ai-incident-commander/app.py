@@ -36,7 +36,9 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 
 MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 PROBE_PROMPT = "Reply with exactly: OK"
@@ -106,8 +108,8 @@ def dependency_report() -> dict[str, object]:
 def sdk_identity_check() -> dict[str, object]:
     """Effective identity read through the SDK under runtime credentials.
 
-    Closed labels only: an SDK exception may embed request details, so its
-    text is never copied into the assertion.
+    Failures expose the exception class and a message fingerprint, never the
+    SDK message itself, which may contain request details.
     """
     if importlib.util.find_spec("databricks.sdk") is None:
         return {"status": "SDK_UNAVAILABLE"}
@@ -115,8 +117,15 @@ def sdk_identity_check() -> dict[str, object]:
         from databricks.sdk import WorkspaceClient
 
         me = WorkspaceClient().current_user.me.get()
-    except Exception:
-        return {"status": "SDK_CALL_FAILED"}
+    except Exception as error:
+        message_digest = hashlib.sha256(
+            str(error).encode("utf-8", errors="replace")
+        ).hexdigest()[:16]
+        return {
+            "status": "SDK_CALL_FAILED",
+            "error_type": type(error).__name__,
+            "error_message_reduced": f"sha256:{message_digest}",
+        }
     user_name = getattr(me, "user_name", None)
     if not isinstance(user_name, str) or not user_name:
         return {"status": "SDK_IDENTITY_MISSING"}
@@ -132,6 +141,8 @@ def runtime_assertion(
     """Body-free assertion about the deployment this process runs in."""
     client_id = env.get("DATABRICKS_CLIENT_ID", "")
     return {
+        "observed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "deployment_id": "not_exposed",
         "app_name": env.get("DATABRICKS_APP_NAME", ""),
         "workspace_id": env.get("DATABRICKS_WORKSPACE_ID", ""),
         "host": env.get("DATABRICKS_HOST", ""),
@@ -142,7 +153,6 @@ def runtime_assertion(
         "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
         "model_id": env.get("APP_MODEL_ID", ""),
         "trace_sink_id": env.get("APP_TRACE_SINK_ID", ""),
-        "bundle_sha256": env.get("APP_BUNDLE_SHA256", ""),
         "python_version": platform.python_version(),
         "dependencies": dependencies(),
         "secret_resource_configured": bool(env.get("MODEL_API_KEY")),
@@ -189,8 +199,11 @@ def run_model_probe(
     credential = env.get("MODEL_API_KEY", "")
     if not credential:
         return {"status": "SECRET_RESOURCE_MISSING", "error_class": "NOT_ATTEMPTED"}
+    model_id = env.get("APP_MODEL_ID", "")
+    if not model_id:
+        return {"status": "MODEL_PIN_MISSING", "error_class": "CONFIGURATION_MISSING"}
     payload = {
-        "model": env.get("APP_MODEL_ID") or "hy4-flash",
+        "model": model_id,
         "messages": [{"role": "user", "content": PROBE_PROMPT}],
         "max_tokens": PROBE_MAX_TOKENS,
     }

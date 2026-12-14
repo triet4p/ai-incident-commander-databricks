@@ -14,26 +14,11 @@ bundle:
 variables:
   app_name:
     default: ai-incident-commander-app
-  config_version:
-    default: incident-app-config/v1
-  prompt_version:
-    default: incident-probe-prompt/v1
-  model_adapter_config_id:
-    default: opencode-go-t14
-  model_id:
-    default: hy4-flash
   # Secret reference names only (scope + key). No value is stored here.
   secret_scope:
     default: API_KEY
   secret_key:
     default: OPENCODE_GO_API_KEY_T14
-  trace_sink_id:
-    default: "mlflow-experiment:3151670112221752"
-  # Content hash of this bundle tree, supplied at validate/deploy time with
-  # `--var bundle_sha256=<hash>`; the default only keeps a bare validate
-  # readable and must not be treated as a deployed pin.
-  bundle_sha256:
-    default: uncomputed
 
 resources:
   apps:
@@ -47,20 +32,6 @@ resources:
             scope: ${var.secret_scope}
             key: ${var.secret_key}
             permission: READ
-      config:
-        env:
-          - name: APP_CONFIG_VERSION
-            value: ${var.config_version}
-          - name: APP_PROMPT_VERSION
-            value: ${var.prompt_version}
-          - name: APP_MODEL_ADAPTER_CONFIG_ID
-            value: ${var.model_adapter_config_id}
-          - name: APP_MODEL_ID
-            value: ${var.model_id}
-          - name: APP_TRACE_SINK_ID
-            value: ${var.trace_sink_id}
-          - name: APP_BUNDLE_SHA256
-            value: ${var.bundle_sha256}
 
 targets:
   dev:

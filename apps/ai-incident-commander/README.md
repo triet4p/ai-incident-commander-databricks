@@ -10,8 +10,8 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 
 | File | Vai trò |
 | --- | --- |
-| `databricks.yml` | Declarative Automation Bundle: một App, secret resource `model-api-key` (chỉ tên scope/key), các pin phiên bản cấu hình/prompt/model/trace qua bundle variables. |
-| `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom` (không có giá trị secret trong mã hay cấu hình). |
+| `databricks.yml` | Declarative Automation Bundle: một App và secret resource `model-api-key` (chỉ tên scope/key). |
+| `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, pin cấu hình/prompt/model/trace bằng giá trị literal không nhạy cảm, và env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom`. |
 | `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi). |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, cùng khoảng với manifest gốc của repo). |
 
@@ -23,9 +23,8 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 - Vùng trace được duyệt cho các lượt sau: MLflow experiment
   `3151670112221752` (`mlflow-experiment:3151670112221752`). App probe này
   không xuất trace.
-- Nội dung bundle: SHA-256 của cây thư mục bundle (liệt kê trong hồ sơ
-  deployment tương ứng), truyền lúc validate/deploy bằng
-  `--var bundle_sha256=<hash>`.
+- Nội dung bundle: SHA-256 của cây thư mục bundle được ghi trong manifest
+  deployment tương ứng; hash chỉ là evidence, không được hardcode vào App env.
 
 ## Điều kiện trước khi deploy
 
@@ -45,7 +44,7 @@ là riêng (theo tài liệu Databricks Apps + Bundles):
 
 ```bash
 # Trong thư mục chứa databricks.yml, từ checkout đã đồng bộ đúng SHA:
-databricks bundle validate --var bundle_sha256=<hash>
+databricks bundle validate
 databricks bundle deploy
 databricks apps deploy ai-incident-commander-app \
   --git-commit <full-sha> \
@@ -74,13 +73,16 @@ databricks apps logs ai-incident-commander-app
 Qua URL App (phiên người dùng đã xác thực trên workspace):
 
 - `GET /health` → `{"status":"ok"}`.
-- `GET /probe` → assertion: tên App, workspace ID, `app_sp` rút gọn (đối chiếu
-  service principal ID đã pin bằng cùng cách rút gọn), các pin phiên bản,
-  trạng thái dependency, và `effective_identity` đọc qua SDK dưới credential
-  runtime tự cấp của App SP.
-- `POST /probe/model` → đúng một lượt probe model tối thiểu; chỉ xem nhãn
-  trạng thái đóng, `finish_reason`, usage số và latency. Không kỳ vọng nội
-  dung đáp án trong hồ sơ.
+- `GET /probe` → assertion gồm `observed_at` theo ISO-8601 UTC,
+  `deployment_id="not_exposed"` (Apps runtime không cung cấp ID deployment
+  trong env đã duyệt), tên App, workspace ID, `app_sp` rút gọn, các pin phiên
+  bản, trạng thái dependency và `effective_identity` đọc qua SDK dưới
+  credential runtime tự cấp của App SP. Lỗi SDK trả loại exception và
+  fingerprint SHA-256 rút gọn, không trả nguyên văn message/request details.
+- `POST /probe/model` → đúng một lượt probe theo `APP_MODEL_ID` từ runtime;
+  nếu pin thiếu, route không được gọi. Chỉ xem nhãn trạng thái đóng,
+  `finish_reason`, usage số và latency. Không kỳ vọng nội dung đáp án trong
+  hồ sơ.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

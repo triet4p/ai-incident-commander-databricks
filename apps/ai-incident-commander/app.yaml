@@ -8,5 +8,15 @@ health_check:
   path: "/health"
   timeout_seconds: 60
 env:
+  - name: APP_CONFIG_VERSION
+    value: "incident-app-config/v1"
+  - name: APP_PROMPT_VERSION
+    value: "incident-probe-prompt/v1"
+  - name: APP_MODEL_ADAPTER_CONFIG_ID
+    value: "opencode-go-t14"
+  - name: APP_MODEL_ID
+    value: "hy4-flash"
+  - name: APP_TRACE_SINK_ID
+    value: "mlflow-experiment:3151670112221752"
   - name: MODEL_API_KEY
     valueFrom: model-api-key

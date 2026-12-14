@@ -73,6 +73,8 @@
 - Added the Sprint 6 conditional Genie runtime-probe record (`docs/sprint-6-genie-runtime-probe.md`): read-only checks through the approved CLI profile verified authentication, Sprint-6-only lab metadata and effective permissions, but integration into the target notebook runtime was not selected for Sprint 6 because no runtime route/identity is approved, the 2026-12-11 daily quota still blocks query execution, and no live standard-SQL verdict exists for the required scope/cutoff cross-check; no synthetic question was sent, no adapter was created, and the S04 agent is unchanged.
 
 ### Changed
+- Updated the Databricks App probe to read non-secret config, prompt, model, and trace pins from `app.yaml`; the model probe fails closed when its model pin is missing, `/probe` reports UTC observation time and deployment-ID availability, and SDK identity failures expose only an error type plus a redacted message fingerprint.
+
 
 - Updated the project run instructions: generate raw data on Databricks, run notebooks and verification code from the pinned Databricks Git folder, and verify features on their target runtime. The README no longer offers a local data pipeline; older runbooks are marked as historical.
 - Changed the adapter's default provider model to the approved `hy4-flash` ID without changing the OpenCode Go route or silently substituting a similar catalog entry.

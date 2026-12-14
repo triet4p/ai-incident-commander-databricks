@@ -10,9 +10,9 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 
 | File | Vai trò |
 | --- | --- |
-| `databricks.yml` | Declarative Automation Bundle: một App và secret resource `model-api-key` (chỉ tên scope/key). |
+| `databricks.yml` | Declarative Automation Bundle: một App và hai secret resource `model-api-key`, `mcp-denied-principal-secret` (chỉ tên scope/key). |
 | `app.yaml` | Runtime của App: lệnh khởi động, health check `GET /health`, pin cấu hình/prompt/model/trace bằng giá trị literal không nhạy cảm, và env `MODEL_API_KEY` lấy từ secret resource bằng `valueFrom`. |
-| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route` và `POST /probe/mcp`. |
+| `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp` và `POST /probe/mcp/denied-principal`. |
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
@@ -27,6 +27,14 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
   số đóng `p_evidence_type=ALERT_EVENT`, `p_service_id=checkout-api` được chấp
   nhận; mọi field khác (SQL, incident, cutoff, window, batch, cursor) bị từ
   chối trước khi gọi tool.
+- Ca âm cùng deployment: `POST /probe/mcp/denied-principal` chạy đúng route MCP,
+  pin và hai tham số đóng như ca dương, chỉ khác credential: OAuth M2M scoped
+  `unity-catalog` của một service principal chuyên dụng có `USE CATALOG`/`USE
+  SCHEMA` nhưng thiếu `EXECUTE` trên function (client ID được pin trong
+  `mcp_route.py`, secret chỉ qua secret resource `mcp-denied-principal-secret`).
+  Thiếu secret thì fail-closed `DENIED_PRINCIPAL_NOT_CONFIGURED`, không bao giờ
+  fallback về App SP. Chỉ `PERMISSION_DENIED` thật từ platform mới là deny;
+  lỗi transport chung giữ nguyên nhãn đóng và không được gán nhãn deny.
 - Vùng trace được duyệt cho các lượt sau: MLflow experiment
   `3151670112221752` (`mlflow-experiment:3151670112221752`). App probe này
   không xuất trace.
@@ -99,6 +107,13 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   cùng một `trace_event`. Case ngoài hợp đồng trả `REJECTED` kèm reason code,
   `result/reference/citation=null` ở cả response lẫn trace. Không trả
   observation text, measurement hay payload thô.
+- `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới
+  principal thiếu `EXECUTE`: kỳ vọng `REJECTED`/`PERMISSION_DENIED` kèm
+  `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn
+  trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo
+  `denied_principal_configured=true` (secret resource đã bind và có giá trị);
+  nếu không, kết quả chỉ là `DENIED_PRINCIPAL_NOT_CONFIGURED` chứ không phải
+  deny. Không sửa ACL production để tạo ca âm.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

@@ -33,6 +33,15 @@ FUNCTION_FQN = f"{CATALOG}.{SCHEMA}.{FUNCTION_NAME}"
 MCP_CONNECTION_NAME = "gold-timeline-v1"
 EXECUTION_MODE = "DEFINER"
 
+# Dedicated negative-probe principal: a pre-existing service principal that
+# has catalog/schema access but lacks EXECUTE on the pinned function. Only
+# its client ID (an identifier, not a credential) is pinned here; the OAuth
+# secret reaches the app only through the app secret resource. The denied
+# entry point never falls back to the app principal when it is missing.
+DENIED_PRINCIPAL_CLIENT_ID = "00ecf46a-dd0e-4716-a8a4-efa6ec92b62d"
+DENIED_PRINCIPAL_SECRET_ENV = "MCP_DENIED_PRINCIPAL_SECRET"
+PERMISSION_DENIED_TOKEN = "PERMISSION_DENIED"
+
 # Databricks Apps injects DATABRICKS_HOST as a bare hostname while the SDK
 # accepts both forms. Only a hostname made of these characters is allowed to
 # enter the pinned MCP URL; a scheme, path, userinfo, port or query would be an
@@ -105,8 +114,8 @@ def _digest(value: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def expected_server_url(env: Mapping[str, str]) -> str:
-    """Build the one allowed MCP URL from pinned parts and the runtime host."""
+def _pinned_host(env: Mapping[str, str]) -> str:
+    """Return the validated runtime hostname from the pinned host env."""
     raw = (env.get("DATABRICKS_HOST") or "").strip()
     if not raw:
         raise RouteRejected("HOST_PIN_MISSING")
@@ -122,8 +131,13 @@ def expected_server_url(env: Mapping[str, str]) -> str:
         or _HOSTNAME_RE.fullmatch(host) is None
     ):
         raise RouteRejected("HOST_PIN_MISSING")
+    return host
+
+
+def expected_server_url(env: Mapping[str, str]) -> str:
+    """Build the one allowed MCP URL from pinned parts and the runtime host."""
     path = "/".join((CATALOG, SCHEMA, FUNCTION_NAME))
-    return f"https://{host}/api/2.0/mcp/functions/{path}"
+    return f"https://{_pinned_host(env)}/api/2.0/mcp/functions/{path}"
 
 
 def validate_arguments(value: object) -> dict[str, str]:
@@ -178,6 +192,7 @@ def route_assertion(env: Mapping[str, str]) -> dict[str, object]:
         "slice_sha256": _digest(PINNED_SLICE),
         "sdk_available": _module_available("databricks.sdk"),
         "mcp_client_available": _module_available("databricks_langchain"),
+        "denied_principal_configured": bool(env.get(DENIED_PRINCIPAL_SECRET_ENV)),
     }
 
 
@@ -185,6 +200,25 @@ def _default_workspace_client() -> Any:
     from databricks.sdk import WorkspaceClient
 
     return WorkspaceClient()
+
+
+def _denied_workspace_client(env: Mapping[str, str]) -> Any:
+    """Workspace client under the pinned denied principal, never the app SP."""
+    secret = env.get(DENIED_PRINCIPAL_SECRET_ENV, "")
+    if not secret:
+        raise RouteRejected("DENIED_PRINCIPAL_NOT_CONFIGURED")
+    from databricks.sdk import WorkspaceClient
+
+    return WorkspaceClient(
+        host=f"https://{_pinned_host(env)}",
+        client_id=DENIED_PRINCIPAL_CLIENT_ID,
+        client_secret=secret,
+    )
+
+
+def _is_permission_denied(value: object) -> bool:
+    """True only when the platform error carries the deny token itself."""
+    return PERMISSION_DENIED_TOKEN in str(value)
 
 
 def _default_client(servers: Sequence[Any]) -> Any:
@@ -213,7 +247,10 @@ def _coerce_rows(result: object) -> list[Mapping[str, object]]:
     if (isinstance(result, Mapping) and result.get("isError") is True) or getattr(
         result, "is_error", False
     ):
-        raise RouteRejected("TOOL_ERROR")
+        reason = (
+            "PERMISSION_DENIED" if _is_permission_denied(result) else "TOOL_ERROR"
+        )
+        raise RouteRejected(reason)
     payload: object = result
     if (
         isinstance(payload, (list, tuple))
@@ -400,9 +437,14 @@ def run_mcp_probe(
         published = _validate_row(rows[0])
     except RouteRejected as error:
         return _rejection(run_id, error, mcp_call_id=mcp_call_id)
-    except Exception:
+    except Exception as error:
+        reason = (
+            "PERMISSION_DENIED"
+            if _is_permission_denied(error)
+            else "TOOL_CALL_FAILED"
+        )
         return _rejection(
-            run_id, RouteRejected("TOOL_CALL_FAILED"), mcp_call_id=mcp_call_id
+            run_id, RouteRejected(reason), mcp_call_id=mcp_call_id
         )
 
     source_ids = {
@@ -461,3 +503,43 @@ def run_probe_request(body: object, env: Mapping[str, str]) -> dict[str, object]
         run_id = "run_" + uuid.uuid4().hex
         return _rejection(run_id, RouteRejected("ARGS_INVALID"))
     return run_mcp_probe(body["arguments"], env=env)
+
+
+def run_denied_probe_request(
+    body: object,
+    env: Mapping[str, str],
+    *,
+    denied_workspace_client_factory: Callable[[], Any] | None = None,
+    server_factory: Callable[..., Any] = _default_server_factory,
+    client_factory: Callable[[Sequence[Any]], Any] = _default_client,
+    run_id_factory: Callable[[], str] = lambda: "run_" + uuid.uuid4().hex,
+    call_id_factory: Callable[[], str] = lambda: "call_" + uuid.uuid4().hex,
+) -> dict[str, object]:
+    """Negative entry point: same closed probe under the denied principal only.
+
+    Route, pins and arguments are identical to the positive probe; only the
+    credential changes. Without the secret-resource credential this fails
+    closed instead of silently calling under the app principal.
+    """
+    if not isinstance(body, Mapping) or not isinstance(body.get("arguments", {}), Mapping):
+        return _rejection(run_id_factory(), RouteRejected("ARGS_INVALID"))
+    try:
+        validate_arguments(body["arguments"])
+    except RouteRejected as error:
+        return _rejection(run_id_factory(), error)
+    if not env.get(DENIED_PRINCIPAL_SECRET_ENV):
+        return _rejection(
+            run_id_factory(), RouteRejected("DENIED_PRINCIPAL_NOT_CONFIGURED")
+        )
+    factory = denied_workspace_client_factory or (
+        lambda: _denied_workspace_client(env)
+    )
+    return run_mcp_probe(
+        body["arguments"],
+        env=env,
+        workspace_client_factory=factory,
+        server_factory=server_factory,
+        client_factory=client_factory,
+        run_id_factory=run_id_factory,
+        call_id_factory=call_id_factory,
+    )

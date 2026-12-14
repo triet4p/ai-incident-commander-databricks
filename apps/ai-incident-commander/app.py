@@ -19,6 +19,11 @@ bounded process it reports:
   token counters the route returned, finish-reason class and latency are
   reported. No provider message, header or credential leaves this module.
 
+- ``POST /probe/mcp/denied-principal`` -- the same closed MCP probe under a
+  pinned denied-principal credential supplied by an app secret resource.
+  It fails closed when that credential is not configured and never falls
+  back to the app service principal.
+
 Business inference stays in the investigation core package; this probe never
 reads project data, tools, evidence or labels.
 """
@@ -321,6 +326,13 @@ class ProbeHandler(BaseHTTPRequestHandler):
         elif self.path == "/probe/mcp":
             self._send_json(
                 200, _load_mcp_route().run_probe_request(self._json_body(), os.environ)
+            )
+        elif self.path == "/probe/mcp/denied-principal":
+            self._send_json(
+                200,
+                _load_mcp_route().run_denied_probe_request(
+                    self._json_body(), os.environ
+                ),
             )
         else:
             self._send_json(404, {"status": "not_found"})

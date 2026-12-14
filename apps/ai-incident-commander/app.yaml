@@ -24,3 +24,5 @@ env:
     value: "DEFINER"
   - name: MODEL_API_KEY
     valueFrom: model-api-key
+  - name: MCP_DENIED_PRINCIPAL_SECRET
+    valueFrom: mcp-denied-principal-secret

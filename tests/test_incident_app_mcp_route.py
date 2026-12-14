@@ -422,6 +422,113 @@ def test_content_block_parser_keeps_existing_guards() -> None:
     assert "INLINE_PAYLOAD_MUST_NOT_LEAK" not in json.dumps(accepted)
 
 
+class RaisingTool(FakeTool):
+    """Fake tool whose platform call fails with the given exception."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__([inline_row()])
+        self.error = error
+
+    async def ainvoke(self, arguments: dict[str, object]) -> object:
+        self.calls.append(dict(arguments))
+        raise self.error
+
+
+class ErrorResultTool(FakeTool):
+    """Fake tool returning an MCP error result carrying the given text."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__([inline_row()])
+        self.text = text
+
+    async def ainvoke(self, arguments: dict[str, object]) -> object:
+        self.calls.append(dict(arguments))
+        return {"isError": True, "content": [{"type": "text", "text": self.text}]}
+
+
+def denied_probe(tool: FakeTool, *, env: dict[str, str] | None = None):
+    """Run the negative entry point against fakes; arguments stay closed."""
+    client = FakeClient([tool])
+    factory_calls: list[object] = []
+
+    def denied_factory() -> object:
+        factory_calls.append(object())
+        return object()
+
+    response = route.run_denied_probe_request(
+        {"arguments": {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}},
+        env
+        or {**ENV, route.DENIED_PRINCIPAL_SECRET_ENV: "inline-test-only"},
+        denied_workspace_client_factory=denied_factory,
+        server_factory=lambda **kwargs: FakeServer(),
+        client_factory=lambda servers: client,
+        run_id_factory=lambda: "run_fixed",
+        call_id_factory=lambda: "call_fixed",
+    )
+    return response, factory_calls
+
+
+def _assert_closed_rejection(response: dict[str, object], reason: str) -> None:
+    assert response["status"] == "REJECTED"
+    assert response["reason"] == reason
+    assert response["result"] is None
+    assert response["reference"] is None
+    assert response["citation"] is None
+    trace = response["trace_event"]
+    assert trace["status"] == "REJECTED"
+    assert trace["reason"] == reason
+    assert trace["result_ref_id"] is None
+    assert trace["citation_id"] is None
+
+
+def test_denied_principal_platform_error_is_identified_and_closed() -> None:
+    error = RuntimeError(
+        "PERMISSION_DENIED: User does not have EXECUTE on function (hidden detail)"
+    )
+    tool = RaisingTool(error)
+    response, factory_calls = denied_probe(tool)
+
+    _assert_closed_rejection(response, "PERMISSION_DENIED")
+    assert response["mcp_call_id"] == "call_fixed"
+    assert response["trace_event"]["mcp_call_id"] == "call_fixed"
+    assert tool.calls == [route.CLOSED_ARGUMENTS]
+    assert len(factory_calls) == 1
+    assert "hidden detail" not in json.dumps(response)
+
+
+def test_denied_principal_error_result_is_identified_and_closed() -> None:
+    tool = ErrorResultTool("PERMISSION_DENIED: principal may not execute (hidden)")
+    response, _ = denied_probe(tool)
+
+    _assert_closed_rejection(response, "PERMISSION_DENIED")
+    assert response["mcp_call_id"] == "call_fixed"
+    assert tool.calls == [route.CLOSED_ARGUMENTS]
+    assert "hidden" not in json.dumps(response).replace("PERMISSION_DENIED", "")
+
+
+def test_denied_entry_without_secret_never_falls_back_to_app_principal() -> None:
+    tool = RaisingTool(RuntimeError("must not be called"))
+    response, factory_calls = denied_probe(tool, env=dict(ENV))
+
+    _assert_closed_rejection(response, "DENIED_PRINCIPAL_NOT_CONFIGURED")
+    assert factory_calls == []
+    assert tool.calls == []
+
+
+def test_generic_tool_failure_is_not_relabeled_permission_denied() -> None:
+    tool = RaisingTool(RuntimeError("transport exploded"))
+    response, _, _, _ = probe(tools=[tool])
+
+    _assert_closed_rejection(response, "TOOL_CALL_FAILED")
+    assert response["mcp_call_id"] == "call_fixed"
+
+
+def test_route_assertion_reports_denied_principal_configuration_state() -> None:
+    assert route.route_assertion(ENV)["denied_principal_configured"] is False
+    configured = {**ENV, route.DENIED_PRINCIPAL_SECRET_ENV: "inline-test-only"}
+    assert route.route_assertion(configured)["denied_principal_configured"] is True
+
+
 def test_http_entry_point_fails_closed_without_forwarding_body() -> None:
     rejected = route.run_probe_request(
         {"arguments": {"p_service_id": "payments-api"}}, ENV

@@ -19,6 +19,8 @@ variables:
     default: API_KEY
   secret_key:
     default: OPENCODE_GO_API_KEY_T14
+  denied_secret_key:
+    default: MCP_DENIED_PRINCIPAL_SECRET
 
 resources:
   apps:
@@ -31,6 +33,11 @@ resources:
           secret:
             scope: ${var.secret_scope}
             key: ${var.secret_key}
+            permission: READ
+        - name: mcp-denied-principal-secret
+          secret:
+            scope: ${var.secret_scope}
+            key: ${var.denied_secret_key}
             permission: READ
 
 targets:

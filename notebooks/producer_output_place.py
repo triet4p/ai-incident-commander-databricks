@@ -317,7 +317,7 @@ try:
     client = MlflowClient()
     stored_tags = client.get_run(mlflow_run_id).info.tags or {}
     scratch = Path(tempfile.mkdtemp(prefix="producer-trace-"))
-    downloaded = mlflow.artifacts.download_artifacts(
+    downloaded = client.download_artifacts(
         mlflow_run_id, "producer-trace-event.json", dst_path=str(scratch)
     )
     readback_text = Path(downloaded).read_text(encoding="utf-8")

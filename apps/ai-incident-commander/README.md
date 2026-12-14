@@ -84,6 +84,11 @@ databricks apps get ai-incident-commander-app
 - App Free Edition tự dừng sau 24 giờ kể từ lần start/update/redeploy; mở
   lại bằng `databricks apps start ai-incident-commander-app` khi cần lượt
   kiểm mới và ghi lại deployment/version tương ứng.
+- Governance đầy đủ (pin snapshot, identity tối thiểu, ranh giới
+  export/egress, chỉ mục assertion ↔ run/call/ref) và hướng dẫn tái hiện
+  các lượt đã khóa nằm ở
+  [`artifacts/sprint-13/t11-runbook/runbook.md`](../../artifacts/sprint-13/t11-runbook/runbook.md);
+  file này giữ hướng dẫn route/probe của chính App.
 
 ## Kiểm sau deploy
 

@@ -28,7 +28,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 | [x] | [S10 — Hợp đồng công cụ cho MCP](#s10) | Đóng 2026-12-14 (owner duyệt App-first): T01–T04 PASS review; UC function v1 + dispatcher đối chứng + handoff S13; live/deny/quota dời S13. [Kế hoạch chi tiết](sprint-plans/sprint-10.md) |
 | [x] | [S11 — Multi-agent và điều tra dài hạn](#s11) | Đóng 2026-12-14: T01–T04 PASS review (T02 Full + checkpoint `add9fdc`); handoff opt-in 1 inference subset, ca âm giữ GAP mâu thuẫn, cặp T04 single publish / handoff transport-failed → so chất lượng `chưa xác minh`; bàn giao S12. [Kế hoạch](sprint-plans/sprint-11.md) |
 | [x] | [S12 — Đánh giá và giám sát](#s12) | Đóng 2026-12-14: T01–T05 PASS review (T02/T03 Full + checkpoint); vùng cách ly allow+deny thật; scorer rubric v1 chấm UC 4/4, đáp án NOT_SCORED đúng freeze; báo cáo G1–G8 + intake S13 (App chưa xác minh). [Kế hoạch](sprint-plans/sprint-12.md) |
-| [ ] | [S13 — Triển khai và governance](#s13) | Một App/DAB, preflight từng tích hợp; đưa chính ứng viên App qua tiêu chí S12 trước khi chọn demo |
+| [ ] | [S13 — Triển khai và governance](#s13) | Một App/DAB, preflight từng tích hợp; đưa chính ứng viên App qua tiêu chí S12 trước khi chọn demo. [Kế hoạch chi tiết](sprint-plans/sprint-13.md) |
 
 Ưu tiên **S09 trước công việc tính năng mới**. Dựng raw → pipeline → retrieval/điều tra → memory/compaction trên Databricks; SQL/Genie đối chiếu cùng Gold nhưng không chặn nhánh điều tra độc lập. Sau S09, chỉ xếp chi tiết S10–S13 theo runtime, scope và bằng chứng thực có. Nhánh bị chặn giữ điều kiện mở lại riêng; không dùng fallback để tính là native PASS và không đưa nhánh chưa đạt vào baseline, biến thể đánh giá hay triển khai.
 
@@ -146,7 +146,7 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 
 ### S13
 
-**Triển khai và governance**
+**Triển khai và governance** · [Kế hoạch chi tiết S13](sprint-plans/sprint-13.md)
 
 - **Mục tiêu:** Đưa biến thể đã đánh giá lên luồng demo có thể tái lập; thực hành Databricks Apps và Declarative Automation Bundles (DAB) khi quyền và môi trường cho phép.
 - **Artifact demo:** Một App/DAB phiên bản hóa. App là managed MCP client của UC function; Lakebase dùng `postgres` resource binding của chính App. Ghi cách redeploy/mở lại, quản lý cấu hình/prompt, tra trace và kiểm quyền.

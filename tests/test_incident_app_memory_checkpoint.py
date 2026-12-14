@@ -79,8 +79,9 @@ def _resume_query(**overrides: str) -> dict[str, str]:
 
 
 class FakeCursor:
-    def __init__(self, store: dict) -> None:
+    def __init__(self, store: dict, executed: list | None = None) -> None:
         self._store = store
+        self._executed = executed if executed is not None else []
         self._row = None
         self.rowcount = 0
 
@@ -91,6 +92,7 @@ class FakeCursor:
         return None
 
     def execute(self, sql: str, params: tuple = ()) -> None:
+        self._executed.append(sql)
         if sql.startswith("CREATE"):
             self.rowcount = 0
             return
@@ -124,9 +126,10 @@ class FakeConnection:
     def __init__(self, store: dict) -> None:
         self._store = store
         self.closed = False
+        self.executed: list[str] = []
 
     def cursor(self) -> FakeCursor:
-        return FakeCursor(self._store)
+        return FakeCursor(self._store, self.executed)
 
     def close(self) -> None:
         self.closed = True
@@ -164,6 +167,25 @@ def test_write_then_clean_resume_returns_fresh_checkpoint():
     assert resumed["evidence_refs"][0]["evidence_key"] == (
         "alert-event-7833dcfaab20766eff32d196"
     )
+
+
+def test_ensure_schema_creates_app_owned_schema_only():
+    connections: list[FakeConnection] = []
+
+    def factory() -> FakeConnection:
+        conn = FakeConnection({})
+        connections.append(conn)
+        return conn
+
+    result = memory.write_checkpoint(factory, _payload(), now_utc=_CREATED)
+    assert result["status"] == "WRITTEN"
+    sqls = [sql for conn in connections for sql in conn.executed]
+    assert "CREATE SCHEMA IF NOT EXISTS incident_memory_app" in sqls
+    assert any(
+        "CREATE TABLE IF NOT EXISTS incident_memory_app.memory_checkpoints_v1" in sql
+        for sql in sqls
+    )
+    assert not any("checkpoint_lab" in sql for sql in sqls)
 
 
 def test_second_write_appends_next_version():

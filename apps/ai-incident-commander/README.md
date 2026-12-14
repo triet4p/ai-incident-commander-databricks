@@ -131,11 +131,13 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   `affected_service_id`, `batch_id` (batch Gold), `retrieval_snapshot_sha256`,
   `evidence_refs` (mỗi ref: `evidence_key`, `evidence_kind`,
   `content_sha256`, `source_pointer`) và `ttl_seconds` tùy chọn → ghi thêm
-  (append-only) checkpoint vào bảng `checkpoint_lab.memory_checkpoints_v1`
+  (append-only) checkpoint vào bảng `incident_memory_app.memory_checkpoints_v1`
   trong database Lakebase đã bind, khóa theo `(namespace_alias, incident_id,
-  checkpoint_version)` — không khóa theo process. Schema/bảng được tạo
-  idempotent (`IF NOT EXISTS`) bằng quyền `CREATE` tối thiểu của App service
-  principal. Response chỉ gồm nhãn đóng, `checkpoint_id` (hash toàn vẹn của
+  checkpoint_version)` — không khóa theo process. Schema riêng của App
+  (`incident_memory_app`, không dùng schema tiền lệ của owner) và bảng được
+  tạo idempotent (`IF NOT EXISTS`) bằng quyền `CREATE` tối thiểu của App
+  service principal trên database đã bind — App sở hữu schema của mình nên
+  tự tạo bảng trong đó. Response chỉ gồm nhãn đóng, `checkpoint_id` (hash toàn vẹn của
   bản ghi) và các pin phạm vi.
 - `GET /probe/memory/resume?incident_id=…&affected_service_id=…&batch_id=…&retrieval_snapshot_sha256=…&evidence_refs=<evidence_key>:<content_sha256>[,…]`
   → đọc lại checkpoint hiện tại của đúng incident đó trong phiên mới, đối

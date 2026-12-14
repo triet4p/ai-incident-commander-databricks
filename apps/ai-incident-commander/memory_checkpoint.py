@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 NAMESPACE_ALIAS = "incident-memory-v1"
-SCHEMA = "checkpoint_lab"
+SCHEMA = "incident_memory_app"
 TABLE = "memory_checkpoints_v1"
 RECORD_SCHEMA_VERSION = "memory-checkpoint-v1"
 DEFAULT_TTL_SECONDS = 3_600

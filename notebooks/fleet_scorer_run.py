@@ -22,6 +22,14 @@
 # MAGIC   frozen `k`. Full-set validation happens producer-side before the
 # MAGIC   projection is written. It refuses to score a holdout projection
 # MAGIC   unless `open_holdout=true` is passed explicitly.
+# MAGIC - `mode=contract_check` reads one locked answer-scoring bundle
+# MAGIC   directly from `frozen_dir` (`freeze.json`, `labels.json`,
+# MAGIC   `producer.json`): it verifies the freeze identity, rubric/labels/
+# MAGIC   evaluator versions, case-set hash, split and invariant pins, then
+# MAGIC   scores published answers on correctness, citation grounding and
+# MAGIC   critical-evidence coverage with separate denominators. Missing or
+# MAGIC   transport-failed cases are reported not scored, never as zero. A
+# MAGIC   holdout bundle is refused unless `open_holdout=true`.
 # MAGIC - `frozen_dir` / `verdict_dir`: must stay under
 # MAGIC   `/Volumes/ai_incident_commander/scorer_only/`.
 # MAGIC - `batch_id`: staged-fixture batch ID (score mode only).
@@ -75,6 +83,7 @@ _FORBIDDEN_VERDICT_TEXT = (
     "span_text",
     "body_text",
     "payload_json",
+    "claim_text",
 )
 
 
@@ -174,6 +183,7 @@ def probe_denied(label: str, action) -> str:
 
 import incident_investigation
 import synthetic_incidents
+from synthetic_incidents.answer_scoring import score_answer_bundle
 from synthetic_incidents.fleet_cases import FREEZE_K, case_set_sha256
 from synthetic_incidents.retrieval_expected import parse_expected_set
 from synthetic_incidents.retrieval_scoring import score_retrieval
@@ -267,6 +277,7 @@ if mode == "zone_check":
                 "synthetic_incidents.fleet_cases",
                 "synthetic_incidents.retrieval_scoring",
                 "synthetic_incidents.retrieval_expected",
+                "synthetic_incidents.answer_scoring",
             )
         },
         "frozen_k": FREEZE_K,
@@ -283,8 +294,48 @@ if mode == "zone_check":
 
 # COMMAND ----------
 
+if mode == "contract_check":
+    freeze_payload = read_volume_json(f"{frozen_dir}/freeze.json")
+    labels_payload = read_volume_json(f"{frozen_dir}/labels.json")
+    producer_payload = read_volume_json(f"{frozen_dir}/producer.json")
+    if not all(
+        isinstance(payload, dict)
+        for payload in (freeze_payload, labels_payload, producer_payload)
+    ):
+        raise ValueError("freeze/labels/producer payloads must be objects")
+    contract_result = score_answer_bundle(
+        freeze_payload,
+        labels_payload,
+        producer_payload,
+        open_holdout=widget("open_holdout") == "true",
+    )
+    verdict = {
+        "schema": "answer-scorer-verdict/v1",
+        "mode": mode,
+        "status": contract_result["status"],
+        "identity": {"current_user": current_identity()},
+        "source": {
+            "synthetic_incidents_file": str(synthetic_incidents.__file__),
+            "incident_investigation_file": str(incident_investigation.__file__),
+            "answer_scoring_file": str(
+                importlib.import_module("synthetic_incidents.answer_scoring").__file__
+            ),
+        },
+        "contract": contract_result,
+    }
+    write_verdict(verdict)
+    print(json.dumps(verdict, indent=2, sort_keys=True))
+    if contract_result["status"] != "PASS":
+        raise RuntimeError(
+            f"answer scoring contract did not pass: {contract_result['status']}"
+        )
+    dbutils.notebook.exit(json.dumps(verdict, sort_keys=True))
+
+
 if mode != "score":
-    raise ValueError(f"unknown mode: {mode!r} (expected zone_check or score)")
+    raise ValueError(
+        f"unknown mode: {mode!r} (expected zone_check, contract_check or score)"
+    )
 
 batch_id = validate_batch_id(widget("batch_id"))
 bundle_dir = f"{frozen_dir}/{batch_id}"

@@ -315,7 +315,11 @@ try:
         mlflow.log_text(trace_text, "producer-trace-event.json")
 
     client = MlflowClient()
-    stored_tags = client.get_run(mlflow_run_id).info.tags or {}
+    raw_tags = getattr(client.get_run(mlflow_run_id).data, "tags", None) or {}
+    try:
+        stored_tags = dict(raw_tags)
+    except (TypeError, ValueError):
+        stored_tags = {tag.key: tag.value for tag in raw_tags}
     scratch = Path(tempfile.mkdtemp(prefix="producer-trace-"))
     downloaded = client.download_artifacts(
         mlflow_run_id, "producer-trace-event.json", dst_path=str(scratch)

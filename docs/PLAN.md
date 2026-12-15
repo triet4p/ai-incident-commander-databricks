@@ -30,6 +30,8 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 | [x] | [S12 — Đánh giá và giám sát](#s12) | Đóng 2026-12-14: T01–T05 PASS review (T02/T03 Full + checkpoint); vùng cách ly allow+deny thật; scorer rubric v1 chấm UC 4/4, đáp án NOT_SCORED đúng freeze; báo cáo G1–G8 + intake S13 (App chưa xác minh). [Kế hoạch](sprint-plans/sprint-12.md) |
 | [ ] | [S13 — Triển khai và governance](#s13) | Một App/DAB, preflight từng tích hợp; đưa chính ứng viên App qua tiêu chí S12 trước khi chọn demo. [Kế hoạch chi tiết](sprint-plans/sprint-13.md) |
 
+> **[S14 — Draft chờ owner duyệt](#s14):** follow-up cho các GAP S13 xử lý được bằng code/quy trình với quyền và môi trường hiện tại. Không phải sprint đang chạy.
+
 Ưu tiên **S09 trước công việc tính năng mới**. Dựng raw → pipeline → retrieval/điều tra → memory/compaction trên Databricks; SQL/Genie đối chiếu cùng Gold nhưng không chặn nhánh điều tra độc lập. Sau S09, chỉ xếp chi tiết S10–S13 theo runtime, scope và bằng chứng thực có. Nhánh bị chặn giữ điều kiện mở lại riêng; không dùng fallback để tính là native PASS và không đưa nhánh chưa đạt vào baseline, biến thể đánh giá hay triển khai.
 
 ## Các milestone
@@ -152,6 +154,14 @@ Mỗi sprint là một milestone có demo và tiêu chí hoàn thành, không ph
 - **Artifact demo:** Một App/DAB phiên bản hóa. App là managed MCP client của UC function; Lakebase dùng `postgres` resource binding của chính App. Ghi cách redeploy/mở lại, quản lý cấu hình/prompt, tra trace và kiểm quyền.
 - **Hoàn thành khi:** Preflight từng tích hợp bằng đúng App identity. MCP: giữ [tám cổng T01 đã chuyển sang App](sprint-plans/sprint-10.md#s13--tích-hợp-live-trên-một-appdab); so dispatcher, MCP preload và MCP on-demand trên cùng App/pins, có trace/ref và deny thật. Lakebase: `PG*` do binding cấp và App SP mint credential, quyền tối thiểu (`CAN_CONNECT_AND_CREATE` khi cần tạo); A/B thật verify/resume, ref và ca âm. Chỉ đóng GAP nghiệp vụ App memory, không mở lại notebook-SP hay đổi verdict T11 cũ. Kiểm mở lại/redeploy và không dùng notebook PASS để báo deploy PASS.
 - **Phụ thuộc/rủi ro:** Nhận hợp đồng/harness S10 và evaluator S12; triển khai ứng viên để sinh evidence live, cho chính ứng viên App qua tiêu chí S12 rồi mới chọn demo. Nhánh quota/quyền chặn giữ GAP, chỉ demo biến thể đã đánh giá không phụ thuộc nhánh đó. Nêu quyền tối thiểu, ranh giới dữ liệu ra ngoài workspace và giới hạn Free Edition; chỉ kiểm Agent Runtime nếu khả dụng và được chọn.
+
+### S14
+
+**Sửa GAP runtime của App và đánh giá lại** · [Draft kế hoạch chi tiết S14](sprint-plans/sprint-14.md) · **Chưa duyệt, chưa dispatch.**
+
+- **Mục tiêu:** Sửa đầu vào MCP, phân loại GAP discovery/proposal, xác nhận cấu hình step 2 và xuất claim-level từ chính investigate run.
+- **Mốc:** Ba arm mới cùng phạm vi App → khóa freeze dev mới → scorer S12 → khóa holdout chưa từng dùng và xin duyệt mở riêng. Đọc MLflow leg placement cũ chỉ khi có đường được duyệt.
+- **Ranh giới owner đã duyệt:** Chỉ chấm dương từng arm riêng, không công nhận đủ tám cổng, không so sánh hay mở rộng demo. Placement chọn đúng run/arm; không submit scorer trên holdout chưa được duyệt mở. Giữ nguyên verdict/freeze/holdout lịch sử; deny MCP cổng 8 và Lakebase cold-start/job-UC deny ngoài đợt này.
 
 ## Free Edition: giới hạn đã đối chiếu và phần phải thử
 

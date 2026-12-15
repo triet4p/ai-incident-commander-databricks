@@ -118,7 +118,10 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   "p_service_id": "checkout-api"}}` → discover đúng một tool, call qua MCP,
   trả một lát cắt đã kiểm pin kèm `run_id`, `mcp_call_id`, reference và citation
   cùng một `trace_event`. Case ngoài hợp đồng trả `REJECTED` kèm reason code,
-  `result/reference/citation=null` ở cả response lẫn trace. Không trả
+  `result/reference/citation=null` ở cả response lẫn trace. Body thiếu hẳn
+  field `arguments` (kể cả `{}`) cũng trả `REJECTED`/`ARGS_INVALID` đóng như
+  vậy — không mặc định field thiếu thành `arguments={}` hợp lệ; chỉ body có
+  field `arguments` hiện diện (kể cả `{"arguments": {}}`) mới vào route. Không trả
   observation text, measurement hay payload thô.
 - `POST /probe/investigate` với body đóng đúng `{"mode": "direct"}` (hoặc
   `preload`/`on-demand`) → một arm điều tra có giới hạn rồi trả tóm tắt không

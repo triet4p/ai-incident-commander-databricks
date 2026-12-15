@@ -284,3 +284,29 @@ def test_http_model_probe_without_secret_is_closed_label(probe_server):
     status, body = _request(probe_server, "POST", "/probe/model")
     assert status == 200
     assert body["status"] == "SECRET_RESOURCE_MISSING"
+
+
+def _post_json(port: int, path: str, payload: dict) -> tuple[int, dict]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(
+            "POST",
+            path,
+            body=json.dumps(payload),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        return response.status, json.loads(response.read().decode("utf-8"))
+    finally:
+        conn.close()
+
+
+def test_http_mcp_probe_rejects_missing_arguments_field(probe_server):
+    for path in ("/probe/mcp", "/probe/mcp/denied-principal"):
+        status, body = _post_json(probe_server, path, {})
+        assert status == 200
+        assert body["status"] == "REJECTED"
+        assert body["reason"] == "ARGS_INVALID"
+        assert body["result"] is None
+        assert body["reference"] is None
+        assert body["citation"] is None

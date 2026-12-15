@@ -96,6 +96,7 @@
 
 ### Fixed
 
+- Fixed `POST /probe/mcp` and `POST /probe/mcp/denied-principal` in the deployment app returning a 502/`KeyError` for a body missing the `arguments` field: such bodies now fail closed with a structured `REJECTED`/`ARGS_INVALID` response (no tool call, reference, or citation), while bodies with a present `arguments` field keep their existing behavior. The fix applies to deployments built from the corrected source and does not change any already-deployed revision.
 - Fixed the App probe's SDK-backed runtime identity assertion to use the current App user response and report its user name and ID; until redeployed, the active deployment remains on the prior revision.
 - Fixed publishing a new incident snapshot to an existing Gold timeline table while preserving conflicts for changed same-cutoff evidence.
 - Prevented MLflow's automatic `ResponsesAgent` tracing from exporting raw prompts when no trace destination is approved; the body-free projection remains the only capture surface on the non-export path.

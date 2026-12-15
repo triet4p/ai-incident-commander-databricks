@@ -540,3 +540,57 @@ def test_http_entry_point_fails_closed_without_forwarding_body() -> None:
         route.run_probe_request({"arguments": ["SELECT 1"]}, ENV)["reason"]
         == "ARGS_INVALID"
     )
+
+
+def test_probe_request_rejects_missing_arguments_field(monkeypatch) -> None:
+    forwarded: list[object] = []
+
+    def fake_run(arguments: object, *, env: object) -> dict[str, object]:
+        forwarded.append(arguments)
+        return {"status": "OK"}
+
+    monkeypatch.setattr(route, "run_mcp_probe", fake_run)
+
+    missing = route.run_probe_request({}, ENV)
+    _assert_closed_rejection(missing, "ARGS_INVALID")
+    assert missing["mcp_call_id"] is None
+    assert forwarded == []
+
+    present_empty = route.run_probe_request({"arguments": {}}, ENV)
+    assert present_empty == {"status": "OK"}
+    closed = {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
+    assert route.run_probe_request({"arguments": closed}, ENV) == {"status": "OK"}
+    assert forwarded == [{}, closed]
+
+
+def test_denied_probe_request_rejects_missing_arguments_field() -> None:
+    tool = FakeTool([inline_row()])
+    client = FakeClient([tool])
+    factory_calls: list[object] = []
+
+    def denied_factory() -> object:
+        factory_calls.append(object())
+        return object()
+
+    def denied(body: object, env: dict[str, str]) -> dict[str, object]:
+        return route.run_denied_probe_request(
+            body,
+            env,
+            denied_workspace_client_factory=denied_factory,
+            server_factory=lambda **kwargs: FakeServer(),
+            client_factory=lambda servers: client,
+            run_id_factory=lambda: "run_fixed",
+            call_id_factory=lambda: "call_fixed",
+        )
+
+    missing = denied(
+        {}, {**ENV, route.DENIED_PRINCIPAL_SECRET_ENV: "inline-test-only"}
+    )
+    _assert_closed_rejection(missing, "ARGS_INVALID")
+    assert factory_calls == []
+    assert tool.calls == []
+
+    present_empty = denied({"arguments": {}}, dict(ENV))
+    _assert_closed_rejection(present_empty, "DENIED_PRINCIPAL_NOT_CONFIGURED")
+    assert factory_calls == []
+    assert tool.calls == []

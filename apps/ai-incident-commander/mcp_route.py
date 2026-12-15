@@ -543,10 +543,11 @@ def run_mcp_probe(
 
 def run_probe_request(body: object, env: Mapping[str, str]) -> dict[str, object]:
     """HTTP entry point: only closed arguments are forwarded, never raw JSON."""
-    if not isinstance(body, Mapping) or not isinstance(body.get("arguments", {}), Mapping):
+    arguments = body.get("arguments") if isinstance(body, Mapping) else None
+    if not isinstance(arguments, Mapping):
         run_id = "run_" + uuid.uuid4().hex
         return _rejection(run_id, RouteRejected("ARGS_INVALID"))
-    return run_mcp_probe(body["arguments"], env=env)
+    return run_mcp_probe(arguments, env=env)
 
 
 def run_denied_probe_request(
@@ -565,10 +566,11 @@ def run_denied_probe_request(
     credential changes. Without the secret-resource credential this fails
     closed instead of silently calling under the app principal.
     """
-    if not isinstance(body, Mapping) or not isinstance(body.get("arguments", {}), Mapping):
+    arguments = body.get("arguments") if isinstance(body, Mapping) else None
+    if not isinstance(arguments, Mapping):
         return _rejection(run_id_factory(), RouteRejected("ARGS_INVALID"))
     try:
-        validate_arguments(body["arguments"])
+        validate_arguments(arguments)
     except RouteRejected as error:
         return _rejection(run_id_factory(), error)
     if not env.get(DENIED_PRINCIPAL_SECRET_ENV):
@@ -579,7 +581,7 @@ def run_denied_probe_request(
         lambda: _denied_workspace_client(env)
     )
     return run_mcp_probe(
-        body["arguments"],
+        arguments,
         env=env,
         workspace_client_factory=factory,
         server_factory=server_factory,

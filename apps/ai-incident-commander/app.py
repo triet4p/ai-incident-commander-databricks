@@ -52,6 +52,14 @@ the app-owned bundle store; the response itself stays body-free.
   actually observed for the effective database identity. It fails closed
   when the binding settings are absent and never accepts a credential
   from request input.
+- ``GET /probe/scorer-canary`` -- one bounded operations probe, not an
+  agent tool: under the app service principal only, it attempts a Files
+  API read of the fixed canary marker in ``scorer_only.frozen_inputs``
+  and a no-overwrite write of a small fixed marker to a fresh canary
+  destination in ``scorer_only.verdicts``. The route takes no caller
+  input of any kind; only a real platform permission refusal counts as
+  ``DENIED``, an unexpected allow stops the probe without returning
+  content, and every other outcome is its own closed code.
 
 Business inference stays in the investigation core package; the probes read
 no project data and no labels. Every route that can reach the tool
@@ -92,6 +100,7 @@ _LAKEBASE_PROBE: object | None = None
 _MEMORY_CHECKPOINT: object | None = None
 _PRODUCER_BUNDLE_STORE: object | None = None
 _INVESTIGATE_PROBE: object | None = None
+_SCORER_CANARY_PROBE: object | None = None
 
 
 def _load_mcp_route():
@@ -170,6 +179,22 @@ def _load_investigate_probe():
         spec.loader.exec_module(module)
         _INVESTIGATE_PROBE = module
     return _INVESTIGATE_PROBE
+
+
+def _load_scorer_canary_probe():
+    """Load the sibling canary probe without changing the import path."""
+    global _SCORER_CANARY_PROBE
+    if _SCORER_CANARY_PROBE is None:
+        spec = importlib.util.spec_from_file_location(
+            "incident_scorer_canary_probe",
+            Path(__file__).with_name("scorer_canary_probe.py"),
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError("SCORER_CANARY_PROBE_UNAVAILABLE")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SCORER_CANARY_PROBE = module
+    return _SCORER_CANARY_PROBE
 
 
 def _producer_bundle_store():
@@ -465,6 +490,10 @@ class ProbeHandler(BaseHTTPRequestHandler):
             self._send_json(200, _load_mcp_route().route_assertion(os.environ))
         elif self.path == "/probe/lakebase":
             self._send_json(200, _load_lakebase_probe().run_lakebase_probe(os.environ))
+        elif self.path == "/probe/scorer-canary":
+            self._send_json(
+                200, _load_scorer_canary_probe().run_scorer_canary_probe(os.environ)
+            )
         elif urllib.parse.urlsplit(self.path).path == "/probe/memory/resume":
             query = {
                 key: values[0]

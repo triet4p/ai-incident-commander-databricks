@@ -187,6 +187,23 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   credential không bao giờ bị log/echo và không nhận credential từ request.
   Thiếu binding thì trả `LAKEBASE_BINDING_MISSING` (fail-closed), không thử
   kết nối. Chỉ `SELECT 1` là xác nhận preflight; không đọc/ghi dữ liệu vận hành.
+- `GET /probe/scorer-canary` → route vận hành có giới hạn (không phải tool
+  của agent): dưới App service principal duy nhất, thử đọc marker canary cố
+  định trong `scorer_only.frozen_inputs` và ghi marker nhỏ cố định không
+  overwrite vào đích canary mới trong `scorer_only.verdicts`, qua Files API
+  bằng OAuth do runtime App cấp. Route không nhận bất kỳ input nào từ caller
+  (path có query hoặc `POST` đều `404` đóng); response body-free gồm identity
+  rút gọn, mã kết quả từng thao tác và correlation ID. Chỉ lỗi quyền thật từ
+  nền tảng cho đúng thao tác mới tính `DENIED` (cần cả đọc lẫn ghi `DENIED`
+  cho trạng thái tổng); lỗi auth/mạng/not-found/đã-tồn-tại/không phân loại là
+  mã riêng, không phải deny. Đọc/ghi thành công ngoài dự kiến trả
+  `UNEXPECTED_ALLOW`, không lộ nội dung và không thử thao tác ghi tiếp —
+  dừng và giữ `LOCKED`. Marker đọc do principal đã duyệt chuẩn bị/dọn trong
+  phạm vi quyền sẵn có của nó; route này không cấp thêm quyền nào cho App
+  service principal và không list vùng scorer. Bằng chứng deny trên nền
+  tảng chỉ đạt khi route này chạy trên deployment đã duyệt có canary chuẩn
+  bị sẵn (điều kiện của bước kiểm tiếp theo); chạy local không chứng minh
+  quyền trên workspace.
 - `POST /probe/memory/checkpoint` với body gồm `session_id`, `incident_id`,
   `affected_service_id`, `batch_id` (batch Gold), `retrieval_snapshot_sha256`,
   `evidence_refs` (mỗi ref: `evidence_key`, `evidence_kind`,

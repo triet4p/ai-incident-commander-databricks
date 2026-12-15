@@ -128,8 +128,12 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   thân gồm pin, thời gian từng pha, số model step/tool call và chuỗi
   discover → call → source ref → citation khi tool leg cấp. `direct` gọi
   tool lập trình không qua model; `preload` discover và gửi schema trước
-  model step đầu; `on-demand` gửi tên-only ở step 1 và chỉ discover sau khi
-  model chọn tool. Tham số do model đề xuất ngoài hợp đồng đóng, tool không
+  model step đầu rồi dùng step 2 sau tool để trả lời; `on-demand` gửi
+  tên-only ở step 1, discover sau khi model chọn tool và gửi schema đã
+  discover để model đề xuất lại ở step 2 — chỉ proposal step 2 sau
+  parse/validate mới được gọi tool; proposal step 1 (chưa có schema) chỉ
+  được ghi lại để chẩn đoán, không thực thi, và on-demand không còn model
+  step riêng sau tool trong trần hai step. Tham số do model đề xuất ngoài hợp đồng đóng, tool không
   pin, hoặc leg bị từ chối đều fail-closed trước khi cấp citation. Mọi giá
   trị đều từ lượt live trong request, không pre-seed.
 - `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới

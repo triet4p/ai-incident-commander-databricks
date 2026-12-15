@@ -8,7 +8,11 @@ One closed request body selects exactly one arm:
   the model before the first model step;
 - ``on-demand`` -- the first model step carries only the tool name, never
   its schema; discovery happens only after the model selects the tool
-  through a provider ``tool_calls`` entry.
+  through a provider ``tool_calls`` entry, and the second (final) model
+  step then receives the discovered schema and re-proposes the
+  arguments. Only that re-proposal is parsed, validated and executed;
+  the schema-blind first-step proposal is recorded for diagnosis but
+  never called, and on-demand has no model step after the tool leg.
 
 Hard bounds: at most one tool call and two model steps per request, pinned
 model route and timeouts, closed tool arguments validated against the same
@@ -358,19 +362,11 @@ def run_investigate(
         return finish(
             {"status": "REJECTED", "reason": "TOOL_NOT_PINNED", "phases": phases, "model_steps": steps}
         )
-    proposed = _parse_proposed(call.get("arguments"))
-    if proposed is None:
-        return finish(
-            {"status": "REJECTED", "reason": "ARGS_UNPARSEABLE", "phases": phases, "model_steps": steps}
-        )
-    try:
-        validated = validate_arguments(proposed)
-    except Exception:
-        return finish(
-            {"status": "REJECTED", "reason": "ARGS_OUT_OF_CONTRACT", "phases": phases, "model_steps": steps}
-        )
-
     if mode == "on-demand":
+        # Selection is done; the first-step proposal was made without the
+        # schema, so it stays only in the step record above. Discover the
+        # tool now and spend the second (final) model step re-proposing
+        # from the discovered schema; that proposal is the operative one.
         discover_started = clock()
         try:
             discovered = discover_tool()
@@ -384,6 +380,51 @@ def run_investigate(
             return finish(
                 {"status": "REJECTED", "reason": "DISCOVERY_REJECTED", "phases": phases, "model_steps": steps}
             )
+        phases["tools_sent_step2"] = "full_schema_after_discovery"
+        repropose_messages: list[dict[str, object]] = [
+            {
+                "role": "user",
+                "content": QUESTION
+                + f" Propose the arguments for {TOOL_NAME} from its discovered"
+                " schema, which is now provided.",
+            }
+        ]
+        status2, reply2, latency2 = model.call(
+            repropose_messages,
+            tools=[_full_schema(discovered.get("argument_names"))],
+        )
+        reproposed_call = _first_tool_call(reply2) if 200 <= status2 < 300 else None
+        steps.append(_step_record(2, reply2, latency2, reproposed_call))
+        if not 200 <= status2 < 300:
+            return finish(
+                {
+                    "status": "FAILED_MODEL",
+                    "reason": "MODEL_HTTP_ERROR" if status2 else "MODEL_TRANSPORT_FAILED",
+                    "phases": phases,
+                    "model_steps": steps,
+                }
+            )
+        if reproposed_call is None:
+            return finish(
+                {"status": "NO_TOOL_CALL", "reason": "NONE", "phases": phases, "model_steps": steps}
+            )
+        if _tool_last_name(reproposed_call.get("name")) != TOOL_NAME:
+            return finish(
+                {"status": "REJECTED", "reason": "TOOL_NOT_PINNED", "phases": phases, "model_steps": steps}
+            )
+        call = reproposed_call
+
+    proposed = _parse_proposed(call.get("arguments"))
+    if proposed is None:
+        return finish(
+            {"status": "REJECTED", "reason": "ARGS_UNPARSEABLE", "phases": phases, "model_steps": steps}
+        )
+    try:
+        validated = validate_arguments(proposed)
+    except Exception:
+        return finish(
+            {"status": "REJECTED", "reason": "ARGS_OUT_OF_CONTRACT", "phases": phases, "model_steps": steps}
+        )
 
     tool_started = clock()
     leg = _execute_tool_leg(mcp_run, validated)
@@ -398,6 +439,23 @@ def run_investigate(
                 "tool_calls": 1,
                 "tool_leg_ms": tool_leg_ms,
                 "mcp": leg,
+            }
+        )
+
+    if mode == "on-demand":
+        # Both model steps are spent (selection, then re-proposal from the
+        # discovered schema); there is no post-tool model step in the bound.
+        return finish(
+            {
+                "status": "COMPLETED",
+                "reason": "NONE",
+                "phases": phases,
+                "model_steps": steps,
+                "tool_calls": 1,
+                "tool_leg_ms": tool_leg_ms,
+                "mcp": leg,
+                "citation_granted": leg["citation_granted"],
+                "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
             }
         )
 

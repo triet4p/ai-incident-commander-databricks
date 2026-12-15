@@ -31,10 +31,11 @@ bounded process it reports:
 - ``POST /probe/investigate`` -- one bounded model-and-tool investigation
   arm selected by a closed request body (``direct`` programmatic call,
   ``preload`` whose tool schema reaches the model before its first step,
-  or ``on-demand`` whose discovery waits until after the model selects
-  the tool). At most one tool call and two model steps; the response is a
-  body-free summary and a citation appears only when the tool leg granted
-  one in this request.
+  or ``on-demand`` whose schema reaches the model only after it selects
+  the tool by name, for a second-step re-proposal that is validated
+  before the single tool call). At most one tool call and two model steps;
+  the response is a body-free summary and a citation appears only when the
+  tool leg granted one in this request.
 - ``POST /probe/producer-output`` -- one claim-level producer run with no
   caller input at all: the closed MCP route delivers the pinned Gold row
   under the app service principal, a checkpoint built from exactly that

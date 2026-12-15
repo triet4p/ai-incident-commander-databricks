@@ -171,16 +171,62 @@ def test_preload_discovers_and_shares_schema_before_first_model_step():
     assert harness.mcp_args == [CLOSED]
 
 
-def test_on_demand_sends_name_only_then_discovers_after_selection():
-    harness = Harness([tool_call_body(CLOSED), answer_body()])
+def test_on_demand_discovers_after_selection_and_reproposes_from_schema():
+    harness = Harness([tool_call_body({}), tool_call_body(CLOSED)])
     result = harness.run({"mode": "on-demand"})
     assert result["status"] == "COMPLETED"
-    assert harness.order == ["model", "discover", "mcp", "model"]
+    assert harness.order == ["model", "discover", "model", "mcp"]
     first_fn = harness.payloads[0]["tools"][0]["function"]
     assert first_fn == {"name": inv.TOOL_NAME}
+    second_schema = harness.payloads[1]["tools"][0]["function"]["parameters"]
+    assert second_schema["required"] == sorted(CLOSED)
+    assert second_schema["properties"]["p_service_id"]["enum"] == ["checkout-api"]
+    assert second_schema["properties"]["p_evidence_type"]["enum"] == ["ALERT_EVENT"]
     assert result["phases"]["description_phase"] == "after_tool_selection"
     assert result["phases"]["tools_sent_step1"] == "name_only_no_schema"
+    assert result["phases"]["tools_sent_step2"] == "full_schema_after_discovery"
+    assert result["model_steps"][0]["proposed_arguments"] == {}
+    assert result["model_steps"][1]["proposed_arguments"] == CLOSED
+    assert len(result["model_steps"]) == 2
+    assert result["tool_calls"] == 1
+    assert harness.mcp_args == [CLOSED]
     assert result["citation_granted"] is True
+
+
+def test_on_demand_uninformed_first_proposal_is_recorded_not_executed():
+    blind = {"p_service_id": "other-service", "surprise": "x"}
+    harness = Harness([tool_call_body(blind), tool_call_body(CLOSED)])
+    result = harness.run({"mode": "on-demand"})
+    assert result["status"] == "COMPLETED"
+    assert harness.order == ["model", "discover", "model", "mcp"]
+    assert result["model_steps"][0]["proposed_arguments"] == blind
+    assert result["model_steps"][1]["proposed_arguments"] == CLOSED
+    assert harness.mcp_args == [CLOSED]
+
+
+def test_on_demand_reproposal_out_of_contract_fails_closed_before_tool_leg():
+    for bad in (
+        {"p_evidence_type": "ALERT_EVENT", "p_service_id": "other-service"},
+        {"p_service_id": "checkout-api", "surprise": "x"},
+    ):
+        harness = Harness([tool_call_body({}), tool_call_body(bad)])
+        result = harness.run({"mode": "on-demand"})
+        assert result["status"] == "REJECTED"
+        assert result["reason"] == "ARGS_OUT_OF_CONTRACT"
+        assert harness.order == ["model", "discover", "model"]
+        assert harness.mcp_args == []
+        assert len(result["model_steps"]) == 2
+        assert result["citation_granted"] is False
+
+
+def test_on_demand_reproposal_without_tool_call_grants_nothing():
+    harness = Harness([tool_call_body({}), answer_body()])
+    result = harness.run({"mode": "on-demand"})
+    assert result["status"] == "NO_TOOL_CALL"
+    assert harness.order == ["model", "discover", "model"]
+    assert "mcp" not in harness.order
+    assert len(result["model_steps"]) == 2
+    assert result["citation_granted"] is False
 
 
 def test_no_tool_call_never_discovers_in_on_demand_and_grants_nothing():

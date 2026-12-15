@@ -15,7 +15,9 @@ One closed request body selects exactly one arm:
   never called, and on-demand has no model step after the tool leg.
 
 Hard bounds: at most one tool call and two model steps per request, pinned
-model route and timeouts, closed tool arguments validated against the same
+model route, timeouts and per-step output budgets (the step-2 budget is
+configurable via APP_STEP2_MAX_TOKENS and never below the step-1 baseline),
+closed tool arguments validated against the same
 pins as the MCP route, and a citation is reported only when the tool leg
 itself granted one. The response is body-free: identifiers, hashes,
 counts, timings and finish-reason classes only -- never a provider message.
@@ -35,6 +37,12 @@ from datetime import UTC, datetime
 MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 USER_AGENT = "ai-incident-commander/1.0"
 INVESTIGATE_MAX_TOKENS = 512
+# Step 2 (the post-tool answer in preload, the schema re-proposal in
+# on-demand) carries its own finite budget: the shared 512 baseline
+# truncated the observed step-2 answer, so step 2 defaults higher and is
+# deployment-configurable through the environment pin below.
+INVESTIGATE_STEP2_MAX_TOKENS = 2048
+STEP2_MAX_TOKENS_ENV = "APP_STEP2_MAX_TOKENS"
 INVESTIGATE_MODEL_TIMEOUT_S = 60.0
 MAX_TOOL_CALLS = 1
 
@@ -53,6 +61,17 @@ CLOSED_ARGUMENTS = {
     "p_service_id": "checkout-api",
 }
 MODES = frozenset({"direct", "preload", "on-demand"})
+
+
+def _resolve_step2_max_tokens(env: Mapping[str, str]) -> int:
+    """Resolve the step-2 output budget; never below the step-1 baseline."""
+    try:
+        resolved = int(env.get(STEP2_MAX_TOKENS_ENV, "").strip())
+    except ValueError:
+        return INVESTIGATE_STEP2_MAX_TOKENS
+    if resolved <= 0:
+        return INVESTIGATE_STEP2_MAX_TOKENS
+    return max(resolved, INVESTIGATE_MAX_TOKENS)
 
 ModelTransport = Callable[[str, bytes, Mapping[str, str], float], tuple[int, Mapping[str, object]]]
 DiscoverTool = Callable[[], Mapping[str, object]]
@@ -199,11 +218,12 @@ class _Model:
         messages: list[dict[str, object]],
         *,
         tools: list[dict[str, object]] | None = None,
+        max_tokens: int = INVESTIGATE_MAX_TOKENS,
     ) -> tuple[int, Mapping[str, object], int]:
         payload: dict[str, object] = {
             "model": self._env.get("APP_MODEL_ID", ""),
             "messages": messages,
-            "max_tokens": INVESTIGATE_MAX_TOKENS,
+            "max_tokens": max_tokens,
         }
         if tools is not None:
             payload["tools"] = tools
@@ -269,6 +289,7 @@ def run_investigate(
     """Run one bounded investigation arm and return a body-free summary."""
     started_all = clock()
     run_id = "run_" + uuid.uuid4().hex
+    step2_max_tokens = _resolve_step2_max_tokens(env)
     base: dict[str, object] = {
         "observed_at": _utc_now(),
         "run_id": run_id,
@@ -283,6 +304,8 @@ def run_investigate(
             "prompt_version": env.get("APP_PROMPT_VERSION", ""),
             "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
             "model_id": env.get("APP_MODEL_ID", ""),
+            "step1_max_tokens": INVESTIGATE_MAX_TOKENS,
+            "step2_max_tokens": step2_max_tokens,
             "tool_name": TOOL_NAME,
             "closed_arguments": dict(CLOSED_ARGUMENTS),
         },
@@ -392,6 +415,7 @@ def run_investigate(
         status2, reply2, latency2 = model.call(
             repropose_messages,
             tools=[_full_schema(discovered.get("argument_names"))],
+            max_tokens=step2_max_tokens,
         )
         reproposed_call = _first_tool_call(reply2) if 200 <= status2 < 300 else None
         steps.append(_step_record(2, reply2, latency2, reproposed_call))
@@ -400,6 +424,15 @@ def run_investigate(
                 {
                     "status": "FAILED_MODEL",
                     "reason": "MODEL_HTTP_ERROR" if status2 else "MODEL_TRANSPORT_FAILED",
+                    "phases": phases,
+                    "model_steps": steps,
+                }
+            )
+        if steps[-1]["finish_reason"] == "length":
+            return finish(
+                {
+                    "status": "FAILED_MODEL_STEP2",
+                    "reason": "OUTPUT_TRUNCATED",
                     "phases": phases,
                     "model_steps": steps,
                 }
@@ -469,13 +502,21 @@ def run_investigate(
             "content": json.dumps({"citation_granted": leg["citation_granted"], "result_ref_id": leg.get("result_ref_id")}),
         }
     )
-    status2, reply2, latency2 = model.call(messages)
+    status2, reply2, latency2 = model.call(messages, max_tokens=step2_max_tokens)
     steps.append(_step_record(2, reply2, latency2, None))
-    completed = 200 <= status2 < 300
+    http_ok = 200 <= status2 < 300
+    truncated = http_ok and steps[-1]["finish_reason"] == "length"
+    completed = http_ok and not truncated
     return finish(
         {
             "status": "COMPLETED" if completed else "FAILED_MODEL_STEP2",
-            "reason": "NONE" if completed else "MODEL_HTTP_ERROR",
+            "reason": (
+                "NONE"
+                if completed
+                else "OUTPUT_TRUNCATED"
+                if truncated
+                else "MODEL_HTTP_ERROR"
+            ),
             "phases": phases,
             "model_steps": steps,
             "tool_calls": 1,

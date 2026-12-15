@@ -135,7 +135,14 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   được ghi lại để chẩn đoán, không thực thi, và on-demand không còn model
   step riêng sau tool trong trần hai step. Tham số do model đề xuất ngoài hợp đồng đóng, tool không
   pin, hoặc leg bị từ chối đều fail-closed trước khi cấp citation. Mọi giá
-  trị đều từ lượt live trong request, không pre-seed.
+  trị đều từ lượt live trong request, không pre-seed. Ngân sách token đầu
+  ra: step 1 giữ baseline 512; step 2 (preload trả lời sau tool, on-demand
+  đề xuất lại từ schema) dùng pin riêng `APP_STEP2_MAX_TOKENS` (mặc định
+  2048, không bao giờ thấp hơn baseline 512) và được ghi trong
+  `pins.step2_max_tokens` của tóm tắt. Step 2 của cả hai arm kết thúc
+  `length` (bị cắt ở trần) trả `FAILED_MODEL_STEP2`/`OUTPUT_TRUNCATED`,
+  không báo `COMPLETED`; với on-demand, truncation dừng trước khi
+  proposal được parse để gọi tool.
 - `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới
   principal thiếu `EXECUTE`: kỳ vọng `REJECTED`/`PERMISSION_DENIED` kèm
   `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo

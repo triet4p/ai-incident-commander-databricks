@@ -280,3 +280,116 @@ def test_provider_content_never_leaves_the_summary():
         "output_tokens": 7,
         "total_tokens": 18,
     }
+
+
+def test_step2_budget_resolves_from_env_with_baseline_floor():
+    resolve = inv._resolve_step2_max_tokens
+    assert resolve(ENV) == inv.INVESTIGATE_STEP2_MAX_TOKENS
+    assert resolve({**ENV, inv.STEP2_MAX_TOKENS_ENV: "4096"}) == 4096
+    assert resolve({**ENV, inv.STEP2_MAX_TOKENS_ENV: "256"}) == inv.INVESTIGATE_MAX_TOKENS
+    for raw in ("", " junk ", "0", "-8"):
+        assert resolve({**ENV, inv.STEP2_MAX_TOKENS_ENV: raw}) == inv.INVESTIGATE_STEP2_MAX_TOKENS
+
+
+def test_step2_budget_applies_to_second_call_only_and_is_pinned_in_summary():
+    harness = Harness([tool_call_body(CLOSED), answer_body()])
+    result = harness.run({"mode": "preload"})
+    assert harness.payloads[0]["max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
+    assert harness.payloads[1]["max_tokens"] == inv.INVESTIGATE_STEP2_MAX_TOKENS
+    assert inv.INVESTIGATE_STEP2_MAX_TOKENS > inv.INVESTIGATE_MAX_TOKENS
+    assert result["pins"]["step1_max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
+    assert result["pins"]["step2_max_tokens"] == inv.INVESTIGATE_STEP2_MAX_TOKENS
+
+    on_demand = Harness([tool_call_body({}), tool_call_body(CLOSED)])
+    result_od = on_demand.run(
+        {"mode": "on-demand"}, env={**ENV, inv.STEP2_MAX_TOKENS_ENV: "4096"}
+    )
+    assert on_demand.payloads[0]["max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
+    assert on_demand.payloads[1]["max_tokens"] == 4096
+    assert result_od["pins"]["step2_max_tokens"] == 4096
+
+
+class _CapEnforcingHarness(Harness):
+    """Fake provider whose step-2 answer needs `needed` tokens to finish."""
+
+    def __init__(self, needed: int) -> None:
+        super().__init__([tool_call_body(CLOSED)])
+        self.needed = needed
+        self.step = 0
+
+    def transport(self, url, body, headers, timeout):
+        self.order.append("model")
+        payload = json.loads(body)
+        self.payloads.append(payload)
+        self.step += 1
+        if self.step == 1:
+            return 200, self.replies.pop(0)
+        finish = "length" if payload["max_tokens"] < self.needed else "stop"
+        used = min(self.needed, payload["max_tokens"])
+        return 200, {
+            "choices": [{"finish_reason": finish, "message": {"content": SECRET_TEXT}}],
+            "usage": {
+                "prompt_tokens": 21,
+                "completion_tokens": used,
+                "total_tokens": 21 + used,
+            },
+        }
+
+
+def test_step2_no_longer_truncates_at_the_observed_answer_length():
+    # The observed step-2 answer hit the old 512 ceiling exactly
+    # (finish_reason=length at 512 output tokens); simulate an answer
+    # needing 900 tokens under a provider that honours the requested cap.
+    harness = _CapEnforcingHarness(needed=900)
+    result = harness.run({"mode": "preload"})
+    assert result["status"] == "COMPLETED"
+    assert result["model_steps"][1]["finish_reason"] == "stop"
+    assert harness.payloads[1]["max_tokens"] >= 900
+
+
+def test_step2_at_the_old_baseline_still_truncates_and_is_not_completed():
+    harness = _CapEnforcingHarness(needed=900)
+    env = {**ENV, inv.STEP2_MAX_TOKENS_ENV: str(inv.INVESTIGATE_MAX_TOKENS)}
+    result = harness.run({"mode": "preload"}, env=env)
+    assert result["status"] == "FAILED_MODEL_STEP2"
+    assert result["reason"] == "OUTPUT_TRUNCATED"
+    assert result["model_steps"][1]["finish_reason"] == "length"
+
+
+class _CapEnforcingOnDemandHarness(Harness):
+    """Fake provider whose step-2 re-proposal needs `needed` tokens."""
+
+    def __init__(self, needed: int) -> None:
+        super().__init__([])
+        self.needed = needed
+        self.step = 0
+
+    def transport(self, url, body, headers, timeout):
+        self.order.append("model")
+        payload = json.loads(body)
+        self.payloads.append(payload)
+        self.step += 1
+        if self.step == 1:
+            return 200, tool_call_body({})
+        reply = tool_call_body(CLOSED)
+        if payload["max_tokens"] < self.needed:
+            reply["choices"][0]["finish_reason"] = "length"
+        return 200, reply
+
+
+def test_on_demand_step2_truncation_distinguishes_old_baseline_from_new_pin():
+    truncated = _CapEnforcingOnDemandHarness(needed=900)
+    env = {**ENV, inv.STEP2_MAX_TOKENS_ENV: str(inv.INVESTIGATE_MAX_TOKENS)}
+    result = truncated.run({"mode": "on-demand"}, env=env)
+    assert result["status"] == "FAILED_MODEL_STEP2"
+    assert result["reason"] == "OUTPUT_TRUNCATED"
+    assert result["model_steps"][1]["finish_reason"] == "length"
+    assert "mcp" not in truncated.order
+    assert result["citation_granted"] is False
+
+    completed = _CapEnforcingOnDemandHarness(needed=900)
+    result_ok = completed.run({"mode": "on-demand"})
+    assert result_ok["status"] == "COMPLETED"
+    assert result_ok["model_steps"][1]["finish_reason"] == "tool_calls"
+    assert result_ok["model_steps"][1]["proposed_arguments"] == CLOSED
+    assert completed.mcp_args == [CLOSED]

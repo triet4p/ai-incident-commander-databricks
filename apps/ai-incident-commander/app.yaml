@@ -16,6 +16,8 @@ env:
     value: "opencode-go-t14"
   - name: APP_MODEL_ID
     value: "hy4-flash"
+  - name: APP_STEP2_MAX_TOKENS
+    value: "2048"
   - name: APP_TRACE_SINK_ID
     value: "mlflow-experiment:3151670112221752"
   - name: APP_MCP_FUNCTION_ID

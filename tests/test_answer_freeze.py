@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -13,6 +14,7 @@ from synthetic_incidents.answer_freeze import (
     build_labels_case,
     common_invariant_pins,
     format_utc_z,
+    parse_utc,
     verify_locked_bundle,
 )
 
@@ -150,6 +152,21 @@ def test_labels_case_out_of_window_is_gap():
     case = _labels_case(event_time_utc="2030-04-15T15:05:00Z")
     assert case["critical_evidence"][0]["in_scope"] is False
     assert case["expected_gap"] is True
+
+
+def test_parse_utc_accepts_naive_datetime_as_utc():
+    parsed = parse_utc(datetime(2030, 4, 15, 14, 10, 0), "available_at_utc")
+    assert parsed == datetime(2030, 4, 15, 14, 10, 0, tzinfo=UTC)
+
+
+def test_parse_utc_accepts_aware_datetime():
+    aware = datetime(2030, 4, 15, 16, 10, 0, tzinfo=timezone(timedelta(hours=2)))
+    assert parse_utc(aware, "available_at_utc") == datetime(2030, 4, 15, 14, 10, 0, tzinfo=UTC)
+
+
+def test_parse_utc_rejects_naive_string():
+    with pytest.raises(AnswerFreezeError, match="UTC offset"):
+        parse_utc("2030-04-15T14:10:00", "available_at_utc")
 
 
 def test_format_utc_z_normalizes_offsets():

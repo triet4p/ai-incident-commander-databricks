@@ -63,9 +63,14 @@ class AnswerFreezeError(RuntimeError):
 
 
 def parse_utc(value: object, where: str) -> datetime:
-    """Parse an ISO timestamp that must carry a UTC offset."""
+    """Parse a timestamp as UTC.
+
+    Strings must carry an explicit UTC offset. A naive ``datetime`` is
+    accepted as UTC wall time: that is the shape Spark returns for
+    ``TIMESTAMP`` columns read by the lock job.
+    """
     if isinstance(value, datetime):
-        parsed = value
+        parsed = value if value.tzinfo is not None and value.utcoffset() is not None else value.replace(tzinfo=UTC)
     elif isinstance(value, str) and value:
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))

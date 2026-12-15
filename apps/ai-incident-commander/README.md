@@ -16,7 +16,7 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
 | `producer_output.py` | Compose output producer claim-level (`answer-producer-output/v1`) ngay tại điểm giao hàng: MCP leg giao bằng chứng thật, memory leg ghi+rồi-đọc-lại checkpoint từ chính bằng chứng đó, claim/citation/grants suy từ lượt giao thực tế; không nhận input từ caller. |
 | `investigate_probe.py` | Một lượt điều tra có giới hạn theo một trong ba arm (`direct`/`preload`/`on-demand`): tối đa một tool call và hai model step, tham số tool đóng theo pin của MCP route, citation chỉ khi tool leg tự cấp trong lượt này; arm hoàn thành phát một bundle claim-level `answer-producer-output/v1` từ chính delivery của lượt vào store app-owned; response không chứa nội dung provider hay bytes bundle. |
-| `producer_bundle_store.py` | Row versioned của bundle producer trong schema riêng của App trên Lakebase (`incident_memory_app.producer_bundles_v1`): append theo version có guard, đọc row mới nhất cho bước đặt trusted-setup ở phía server; mọi lỗi đóng thành nhãn stage, không lộ token/payload. |
+| `producer_bundle_store.py` | Row versioned của bundle producer trong schema riêng của App trên Lakebase (`incident_memory_app.producer_bundles_v1`): append theo version có guard, đọc đúng row theo khóa run/call/citation cho bước đặt trusted-setup ở phía server (không bao giờ chọn theo độ mới); mọi lỗi đóng thành nhãn stage, không lộ token/payload. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
 ## Pin đã khóa
@@ -213,9 +213,13 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   trả summary body-free (`STORED`/`STORE_UNAVAILABLE`, counts, khóa nối,
   `bundle_sha256`, version) — bytes bundle không rời platform qua HTTP.
   Route này không ghi vào vùng scorer: việc đặt bundle vào vùng đã duyệt là
-  bước trusted-setup riêng (`notebooks/producer_output_place.py`) đọc row
-  mới nhất từ Lakebase phía server, có provenance ghi identity người đặt,
-  thời điểm, bảng/row nguồn và khóa nối.
+  bước trusted-setup riêng (`notebooks/producer_output_place.py`) đọc đúng
+một row từ Lakebase phía server theo khóa chính xác caller chỉ định
+(case/split/arm/run/call/citation/ref/hash) — không chọn hàng mới nhất —
+kiểm sha lưu trữ và khóa nối run/call/citation/ref giữa cột, pins và
+trace, từ chối bundle holdout khi chưa có duyệt mở tường minh
+(`open_holdout=true`), rồi đặt vào path mới không overwrite kèm
+provenance ghi identity người đặt, thời điểm, bảng/row nguồn và khóa nối.
 
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới

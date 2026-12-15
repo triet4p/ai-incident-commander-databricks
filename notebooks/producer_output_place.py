@@ -2,16 +2,23 @@
 # MAGIC %md
 # MAGIC # Producer output placement (trusted setup)
 # MAGIC
-# MAGIC Reads the newest claim-level producer bundle row from the app-owned
-# MAGIC Lakebase store **server-side** (the bundle is persisted by the App
-# MAGIC under its own service principal; this notebook only reads it back
-# MAGIC under the job owner's identity, minted through the SDK control
-# MAGIC plane -- no bearer token is exposed to the job runtime and no
-# MAGIC bundle byte transits a developer machine). The closed bundle shape
-# MAGIC and its recorded sha256 are validated, then the bundle is placed
-# MAGIC under the scorer-only frozen-inputs zone beside a provenance record
-# MAGIC naming the source table/row and this run's runtime identity. The App
-# MAGIC service principal cannot write the zone (deny by design); this
+# MAGIC Reads exactly one claim-level producer bundle row from the app-owned
+# MAGIC Lakebase store **server-side**, selected by the exact placement key
+# MAGIC the caller names (case/split/arm/run/call/citation/ref/hash) --
+# MAGIC never the newest row, so a later run can never be placed in place
+# MAGIC of the intended one (the bundle is persisted by the App under its
+# MAGIC own service principal; this notebook only reads it back under the
+# MAGIC job owner's identity, minted through the SDK control plane -- no
+# MAGIC bearer token is exposed to the job runtime and no bundle byte
+# MAGIC transits a developer machine). The stored sha256, the closed bundle
+# MAGIC shape and the run/call/citation/ref join across row columns, case
+# MAGIC pins and trace event are validated against that key; a holdout
+# MAGIC bundle is refused unless ``open_holdout=true`` explicitly approves
+# MAGIC it, so an unapproved holdout can never be staged for the scorer
+# MAGIC through this path. The bundle is then placed under the scorer-only
+# MAGIC frozen-inputs zone beside a provenance record naming the source
+# MAGIC table/row, the placement key and this run's runtime identity. The
+# MAGIC App service principal cannot write the zone (deny by design); this
 # MAGIC notebook is the trusted-setup step that does, running from the Git
 # MAGIC folder. Nothing here reads labels, verdicts or any scorer-only
 # MAGIC bundle other than writing the producer side.
@@ -23,7 +30,10 @@
 # MAGIC time proximity. The notebook exit is body-free: identifiers, hashes,
 # MAGIC counts and assertion booleans only.
 # MAGIC Widgets: frozen_dir, placement_tag, trace_experiment_id,
-# MAGIC lakebase_endpoint, lakebase_database, project_src_path.
+# MAGIC lakebase_endpoint, lakebase_database, project_src_path,
+# MAGIC expected_case_id, expected_split, expected_arm, expected_run_id,
+# MAGIC expected_mcp_call_id, expected_citation_id, expected_ref_id,
+# MAGIC expected_bundle_sha256, open_holdout.
 
 # COMMAND ----------
 
@@ -48,6 +58,23 @@ dbutils.widgets.text(
     "lakebase_database", "databricks_postgres", "Postgres database of the endpoint"
 )
 dbutils.widgets.text("project_src_path", "", "Repository root in the Git folder")
+dbutils.widgets.text("expected_case_id", "", "Exact case_id to place")
+dbutils.widgets.text("expected_split", "dev", "Exact split to place (dev or holdout)")
+dbutils.widgets.text(
+    "expected_arm", "", "Exact arm to place (direct, preload or on-demand)"
+)
+dbutils.widgets.text("expected_run_id", "", "Exact app run_id to place")
+dbutils.widgets.text(
+    "expected_mcp_call_id", "", "Exact mcp_call_id (required for MCP arms)"
+)
+dbutils.widgets.text("expected_citation_id", "", "Exact citation_id if known")
+dbutils.widgets.text("expected_ref_id", "", "Exact result ref_id to place")
+dbutils.widgets.text(
+    "expected_bundle_sha256", "", "Expected stored bundle sha256 if known"
+)
+dbutils.widgets.text(
+    "open_holdout", "false", "true only for an explicitly approved holdout opening"
+)
 
 # COMMAND ----------
 
@@ -163,6 +190,15 @@ placement_tag = widget("placement_tag")
 experiment_id = widget("trace_experiment_id")
 endpoint_name = widget("lakebase_endpoint")
 database = widget("lakebase_database")
+expected_case_id = widget("expected_case_id")
+expected_split = widget("expected_split")
+expected_arm = widget("expected_arm")
+expected_run_id = widget("expected_run_id")
+expected_mcp_call_id = widget("expected_mcp_call_id")
+expected_citation_id = widget("expected_citation_id")
+expected_ref_id = widget("expected_ref_id")
+expected_bundle_sha256 = widget("expected_bundle_sha256")
+holdout_approved = widget("open_holdout") == "true"
 
 base_exit: dict = {
     "status": "FAIL",
@@ -172,84 +208,90 @@ base_exit: dict = {
     "source_table": SOURCE_TABLE,
 }
 
+base_exit.update(
+    {
+        "expected_case_id": expected_case_id,
+        "expected_split": expected_split,
+        "expected_arm": expected_arm,
+        "expected_run_id": expected_run_id,
+    }
+)
+
 if not _TAG_RE.fullmatch(placement_tag) or ".." in placement_tag:
     base_exit["stage"] = "tag_invalid"
     exit_with(base_exit)
 
+if expected_split not in ("dev", "holdout"):
+    base_exit["stage"] = "split_not_approved"
+    exit_with(base_exit)
+if expected_split == "holdout" and not holdout_approved:
+    # An unapproved holdout bundle must never be staged for the scorer.
+    base_exit["stage"] = "holdout_not_approved"
+    exit_with(base_exit)
+
+store_module = None
+row = None
 try:
     store_module = load_bundle_store_module()
     connect = owner_connect_factory(endpoint_name, database)
-    row = store_module.ProducerBundleStore(connect).read_latest()
+    row = store_module.ProducerBundleStore(connect).read_by_key(
+        expected_run_id,
+        case_id=expected_case_id or None,
+        mcp_call_id=expected_mcp_call_id or None,
+        citation_id=expected_citation_id or None,
+    )
+    matched = store_module.match_bundle_row(
+        row,
+        case_id=expected_case_id,
+        split=expected_split,
+        arm=expected_arm,
+        run_id=expected_run_id,
+        mcp_call_id=expected_mcp_call_id,
+        citation_id=expected_citation_id,
+        ref_id=expected_ref_id,
+        bundle_sha256=expected_bundle_sha256,
+        holdout_approved=holdout_approved,
+    )
 except Exception as error:  # closed label only; no exception text leaves
-    base_exit["stage"] = "read_failed"
-    base_exit["error_class"] = type(error).__name__
+    closed_stage = getattr(error, "stage", None)
+    if (
+        store_module is not None
+        and isinstance(error, store_module.StoreUnavailable)
+        and isinstance(closed_stage, str)
+    ):
+        base_exit["stage"] = closed_stage
+    else:
+        base_exit["stage"] = "read_failed"
+        base_exit["error_class"] = type(error).__name__
+    if row is not None:
+        base_exit["bundle_version"] = row.get("bundle_version")
     exit_with(base_exit)
 
-if row is None:
-    base_exit["stage"] = "no_bundle_row"
-    exit_with(base_exit)
-
-bundle_text_stored = str(row.get("bundle_json") or "")
-trace_text_stored = str(row.get("trace_event_json") or "")
-if not bundle_text_stored or digest(bundle_text_stored) != row.get("bundle_sha256"):
-    base_exit["stage"] = "stored_sha_mismatch"
-    base_exit["bundle_version"] = row.get("bundle_version")
-    exit_with(base_exit)
-
-try:
-    bundle = json.loads(bundle_text_stored)
-    trace_event = json.loads(trace_text_stored)
-except Exception:
-    base_exit["stage"] = "stored_json_invalid"
-    base_exit["bundle_version"] = row.get("bundle_version")
-    exit_with(base_exit)
-
-cases = bundle.get("cases")
-if (
-    bundle.get("schema") != "answer-producer-output/v1"
-    or bundle.get("split") != "dev"
-    or not isinstance(cases, list)
-    or len(cases) != 1
-    or not isinstance(cases[0], dict)
-):
-    base_exit["stage"] = "shape_invalid"
-    base_exit["bundle_version"] = row.get("bundle_version")
-    exit_with(base_exit)
-case = cases[0]
-pins = case.get("pins") if isinstance(case.get("pins"), dict) else {}
-if not isinstance(trace_event, dict):
-    trace_event = {}
-run_id = pins.get("run_id") or trace_event.get("run_id")
-mcp_call_id = pins.get("mcp_call_id") or trace_event.get("mcp_call_id")
-citation_id = trace_event.get("citation_id")
-if (
-    not run_id
-    or run_id != trace_event.get("run_id")
-    or run_id != row.get("run_id")
-    or not mcp_call_id
-    or mcp_call_id != trace_event.get("mcp_call_id")
-    or not isinstance(case.get("claims"), list)
-    or not isinstance(case.get("grants"), dict)
-    or not isinstance(case.get("delivered_evidence_keys"), list)
-):
-    base_exit["stage"] = "join_keys_invalid"
-    base_exit["bundle_version"] = row.get("bundle_version")
-    exit_with(base_exit)
-
+bundle = matched["bundle"]
+trace_event = matched["trace_event"]
+case = matched["case"]
+run_id = matched["run_id"]
+mcp_call_id = matched["mcp_call_id"]
+citation_id = matched["citation_id"]
+ref_id = matched["ref_id"]
 bundle_text = canonical(bundle)
 trace_text = canonical(trace_event)
-bundle_sha256 = digest(bundle_text)
+bundle_sha256 = matched["bundle_sha256"]
 trace_event_sha256 = digest(trace_text)
 
 base_exit.update(
     {
         "stage": "read",
         "case_id": case.get("case_id"),
+        "split": matched["split"],
+        "arm": matched["arm"],
         "case_status": case.get("status"),
-        "bundle_version": row.get("bundle_version"),
+        "bundle_version": matched["bundle_version"],
         "run_id": run_id,
         "mcp_call_id": mcp_call_id,
         "citation_id": citation_id,
+        "ref_id": ref_id,
+        "stored_sha256": matched["stored_sha256"],
         "claims": len(case["claims"]),
         "delivered": len(case["delivered_evidence_keys"]),
         "bundle_sha256": bundle_sha256,
@@ -278,7 +320,13 @@ provenance = {
     "placed_at_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     "placement_dir": placement_dir,
     "source_table": SOURCE_TABLE,
-    "source_bundle_version": row.get("bundle_version"),
+    "source_bundle_version": matched["bundle_version"],
+    "placement_case_id": matched["case_id"],
+    "placement_split": matched["split"],
+    "placement_arm": matched["arm"],
+    "expected_ref_id": expected_ref_id,
+    "expected_bundle_sha256": expected_bundle_sha256 or None,
+    "holdout_opened": bool(holdout_approved and matched["split"] == "holdout"),
     "app_run_id": run_id,
     "mcp_call_id": mcp_call_id,
     "citation_id": citation_id,
@@ -307,6 +355,10 @@ try:
         "run_id": str(run_id),
         "mcp_call_id": str(mcp_call_id),
         "citation_id": str(citation_id or ""),
+        "case_id": str(matched["case_id"]),
+        "split": str(matched["split"]),
+        "arm": str(matched["arm"]),
+        "ref_id": str(ref_id or ""),
     }
     with mlflow.start_run(
         experiment_id=experiment_id, run_name=f"producer-{run_id}", tags=tags

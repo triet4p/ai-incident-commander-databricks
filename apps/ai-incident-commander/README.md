@@ -243,6 +243,17 @@ lại nội dung và tái tính mọi digest/ràng buộc (freeze id, case-set h
 hash file, pin, split) mà không chấm điểm và không mở holdout; bước chấm
 riêng vẫn dùng scorer đã khóa trên bundle đã khóa này.
 
+Riêng holdout, cùng notebook có mode `lock_holdout`/`verify_holdout` khóa
+một freeze/labels producer-less trước khi ứng viên sinh output: nhãn suy
+từ đúng một hàng fact Gold đã pin của case/batch mới, pin invariant nối
+các khóa từ hàng Gold đó (incident/môi trường/service/batch/cutoff đúng
+serialization của producer) với pin ứng viên khai trong cấu hình App đã
+đồng bộ, và tập case phải tách biệt (disjoint) với freeze dev đã khóa —
+đều kiểm tại Databricks, ghi append-only một bundle freeze/labels/
+provenance. Cả hai mode đều từ chối `open_holdout=true`: khóa không phải
+mở cổng, và không có producer nào được tạo hay chấm ở bước này; việc mở
+cổng và chấm holdout thuộc lượt riêng được duyệt tường minh sau đó.
+
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới
 là `platform`. Thiếu `platform` thì ghi GAP riêng kèm điều kiện mở lại,

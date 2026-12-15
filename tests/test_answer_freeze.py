@@ -13,8 +13,11 @@ from synthetic_incidents.answer_freeze import (
     build_labels_bundle,
     build_labels_case,
     common_invariant_pins,
+    format_producer_cutoff,
     format_utc_z,
+    holdout_pins_from_gold,
     parse_utc,
+    verify_holdout_lock,
     verify_locked_bundle,
 )
 
@@ -217,6 +220,119 @@ def test_verify_rejects_holdout_split_in_dev_lock():
         cases=[case],
     )
     result = verify_locked_bundle(freeze=freeze, labels=labels, producers=producers)
+    assert result["checks"]["split_locked"] is False
+    assert result["passed"] is False
+
+
+def _holdout_gold() -> dict:
+    return {
+        "incident_id": "incident-holdout-test",
+        "environment_id": "synthetic-production",
+        "service_id": "checkout-api",
+        "source_batch_id": "batch-holdout-test",
+        "diagnostic_cutoff_utc": "2030-04-15T14:20:00Z",
+        "source_available_at_utc": "2030-04-15T14:10:00Z",
+        "event_time_utc": "2030-04-15T14:05:00Z",
+    }
+
+
+def _candidate_pins() -> dict:
+    return {
+        "config_version": "incident-app-config/v1",
+        "model_adapter_config_id": "adapter-test",
+        "model_id": "model-test",
+        "step2_max_tokens": 2048,
+        "tool_name": "read_incident_timeline_v1",
+    }
+
+
+def _holdout_lock():
+    gold = _holdout_gold()
+    pins = holdout_pins_from_gold(gold, _candidate_pins())
+    case = build_labels_case(
+        case_id=gold["incident_id"],
+        split="holdout",
+        evidence_key=EVIDENCE,
+        available_at_utc=gold["source_available_at_utc"],
+        cutoff_utc=gold["diagnostic_cutoff_utc"],
+        event_time_utc=gold["event_time_utc"],
+        window_start_utc="2030-04-15T13:45:00Z",
+        window_end_exclusive_utc="2030-04-15T14:30:00Z",
+    )
+    freeze = build_freeze(
+        labels_cases=[case],
+        split="holdout",
+        labels_version="labels-answer-holdout-v1",
+        pins=pins,
+    )
+    labels = build_labels_bundle(
+        freeze_id=freeze["freeze_id"],
+        labels_version="labels-answer-holdout-v1",
+        split="holdout",
+        cases=[case],
+    )
+    return freeze, labels
+
+
+def test_format_producer_cutoff_matches_producer_serialization():
+    assert format_producer_cutoff(CUTOFF) == CUTOFF_PIN
+    assert format_producer_cutoff("2030-04-15T14:20:00.250Z") == (
+        "2030-04-15T14:20:00.250+0000"
+    )
+    with pytest.raises(AnswerFreezeError, match="sub-millisecond"):
+        format_producer_cutoff("2030-04-15T14:20:00.000500Z")
+
+
+def test_holdout_pins_from_gold_and_candidate():
+    pins = holdout_pins_from_gold(_holdout_gold(), _candidate_pins())
+    assert pins["incident_id"] == "incident-holdout-test"
+    assert pins["batch_id"] == "batch-holdout-test"
+    assert pins["cutoff_utc"] == CUTOFF_PIN
+    assert pins["step2_max_tokens"] == 2048
+    assert set(pins) == {
+        "batch_id",
+        "config_version",
+        "cutoff_utc",
+        "environment_id",
+        "incident_id",
+        "model_adapter_config_id",
+        "model_id",
+        "service_id",
+        "step2_max_tokens",
+        "tool_name",
+    }
+    bad = _candidate_pins()
+    bad["step2_max_tokens"] = "2048"
+    with pytest.raises(AnswerFreezeError, match="positive int"):
+        holdout_pins_from_gold(_holdout_gold(), bad)
+
+
+def test_holdout_lock_verify_roundtrip_disjoint():
+    freeze, labels = _holdout_lock()
+    result = verify_holdout_lock(
+        freeze=freeze,
+        labels=labels,
+        forbidden_case_ids=[CASE_ID],
+        forbidden_batch_ids=["batch-test"],
+    )
+    assert result["passed"] is True, result["checks"]
+    assert result["digests"]["freeze_id"] == freeze["freeze_id"]
+    clash = verify_holdout_lock(
+        freeze=freeze,
+        labels=labels,
+        forbidden_case_ids=["incident-holdout-test"],
+        forbidden_batch_ids=["batch-holdout-test"],
+    )
+    assert clash["passed"] is False
+    assert clash["checks"]["disjoint_from_forbidden_cases"] is False
+    assert clash["checks"]["batch_not_forbidden"] is False
+
+
+def test_holdout_verify_rejects_dev_split():
+    freeze, labels = _holdout_lock()
+    dev_labels = copy.deepcopy(labels)
+    dev_labels["split"] = "dev"
+    result = verify_holdout_lock(freeze=freeze, labels=dev_labels)
     assert result["checks"]["split_locked"] is False
     assert result["passed"] is False
 

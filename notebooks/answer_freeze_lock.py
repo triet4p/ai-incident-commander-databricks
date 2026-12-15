@@ -16,6 +16,16 @@
 # MAGIC   hashes, pin equality, split/isolation). It executes no scoring
 # MAGIC   and never opens holdout; a directory listing alone is not this
 # MAGIC   check.
+# MAGIC - `lock_holdout` (trusted-setup identity): locks a producer-less
+# MAGIC   holdout freeze/labels pair for one pinned Gold fact row of a new
+# MAGIC   case/batch, before any candidate output exists. Pins join the
+# MAGIC   Gold row (incident/environment/service/batch/cutoff) with the
+# MAGIC   candidate pins declared in the synced app configuration, and the
+# MAGIC   case set must be disjoint from the already locked dev freeze.
+# MAGIC   `open_holdout` must stay false: locking is not opening.
+# MAGIC - `verify_holdout` (scorer identity): recomputes that holdout lock
+# MAGIC   (digests, pins, disjointness, exact bundle contents) without
+# MAGIC   scoring and without opening holdout.
 # MAGIC
 # MAGIC The notebook exit is body-free: identifiers, hashes, counts and
 # MAGIC assertion booleans only. Gold observation text, labels payloads and
@@ -54,6 +64,22 @@ dbutils.widgets.text("open_holdout", "false", "Must stay false on this path")
 dbutils.widgets.text("expected_direct_bundle_sha256", "", "Placed direct producer sha256")
 dbutils.widgets.text(
     "expected_on_demand_bundle_sha256", "", "Placed on-demand producer sha256"
+)
+dbutils.widgets.text(
+    "expected_config_version", "", "Candidate config version (lock_holdout)"
+)
+dbutils.widgets.text(
+    "expected_model_adapter_config_id", "", "Candidate model adapter (lock_holdout)"
+)
+dbutils.widgets.text("expected_model_id", "", "Candidate model id (lock_holdout)")
+dbutils.widgets.text(
+    "expected_step2_max_tokens", "", "Candidate step-2 budget (lock_holdout)"
+)
+dbutils.widgets.text("expected_tool_name", "", "Candidate tool name (lock_holdout)")
+dbutils.widgets.text(
+    "dev_freeze_dir",
+    "",
+    "Locked dev bundle dir for disjointness (holdout modes; empty = default)",
 )
 dbutils.widgets.text("expected_freeze_sha256", "", "Locked freeze.json file sha256 (verify)")
 dbutils.widgets.text("expected_labels_sha256", "", "Locked labels.json file sha256 (verify)")
@@ -142,7 +168,9 @@ from synthetic_incidents.answer_freeze import (  # noqa: E402
     build_labels_case,
     common_invariant_pins,
     format_utc_z,
+    holdout_pins_from_gold,
     parse_utc,
+    verify_holdout_lock,
     verify_locked_bundle,
 )
 from synthetic_incidents.serialization import canonical_json  # noqa: E402
@@ -168,18 +196,29 @@ base_exit: dict = {
     "source": {"answer_freeze_file": str(module_file)},
 }
 
-if mode not in ("lock", "verify"):
+HOLDOUT_MODES = ("lock_holdout", "verify_holdout")
+if mode not in ("lock", "verify", *HOLDOUT_MODES):
     base_exit["stage"] = "mode_invalid"
     exit_with(base_exit)
 if not _TAG_RE.fullmatch(freeze_tag) or ".." in freeze_tag:
     base_exit["stage"] = "tag_invalid"
     exit_with(base_exit)
-if widget("open_holdout") == "true" or split == "holdout":
-    base_exit["stage"] = "holdout_not_approved"
-    exit_with(base_exit)
-if split != "dev":
-    base_exit["stage"] = "split_not_approved"
-    exit_with(base_exit)
+if mode in HOLDOUT_MODES:
+    # Locking/verifying a holdout freeze never opens the holdout gate:
+    # an open request on this path is refused outright, for every mode.
+    if widget("open_holdout") == "true":
+        base_exit["stage"] = "holdout_open_requested_refused"
+        exit_with(base_exit)
+    if split != "holdout":
+        base_exit["stage"] = "split_not_approved"
+        exit_with(base_exit)
+else:
+    if widget("open_holdout") == "true" or split == "holdout":
+        base_exit["stage"] = "holdout_not_approved"
+        exit_with(base_exit)
+    if split != "dev":
+        base_exit["stage"] = "split_not_approved"
+        exit_with(base_exit)
 
 producer_dirs = {
     "direct": widget("direct_producer_dir"),
@@ -197,33 +236,37 @@ bundle_root = f"{frozen_root}/{freeze_tag}"
 # COMMAND ----------
 
 # Read the placed producer bundles (lock) or the locked bundles (verify).
+# Holdout modes are producer-less by design: no candidate output exists
+# yet, so there is nothing to read or hash on this path.
 producer_texts: dict[str, str] = {}
 producers: dict[str, dict] = {}
-try:
-    for arm in ARMS:
-        directory = (
-            producer_dirs[arm] if mode == "lock" else f"{bundle_root}/{arm}"
-        )
-        producer_texts[arm] = read_text(f"{directory}/producer.json")
-        producers[arm] = json.loads(producer_texts[arm])
-except Exception as error:  # closed label only; no payload text leaves
-    base_exit["stage"] = "producer_read_failed"
-    base_exit["error_class"] = type(error).__name__
-    exit_with(base_exit)
+producer_sha256: dict[str, str] = {}
+if mode not in HOLDOUT_MODES:
+    try:
+        for arm in ARMS:
+            directory = (
+                producer_dirs[arm] if mode == "lock" else f"{bundle_root}/{arm}"
+            )
+            producer_texts[arm] = read_text(f"{directory}/producer.json")
+            producers[arm] = json.loads(producer_texts[arm])
+    except Exception as error:  # closed label only; no payload text leaves
+        base_exit["stage"] = "producer_read_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
 
-producer_sha256 = {arm: sha256_text(text) for arm, text in producer_texts.items()}
-expected_sha = {
-    "direct": widget("expected_direct_bundle_sha256"),
-    "on-demand": widget("expected_on_demand_bundle_sha256"),
-}
-producer_hash_ok = all(
-    not expected_sha[arm] or expected_sha[arm] == producer_sha256[arm]
-    for arm in ARMS
-)
-base_exit["producer_sha256"] = producer_sha256
-if not producer_hash_ok:
-    base_exit["stage"] = "producer_hash_mismatch"
-    exit_with(base_exit)
+    producer_sha256 = {arm: sha256_text(text) for arm, text in producer_texts.items()}
+    expected_sha = {
+        "direct": widget("expected_direct_bundle_sha256"),
+        "on-demand": widget("expected_on_demand_bundle_sha256"),
+    }
+    producer_hash_ok = all(
+        not expected_sha[arm] or expected_sha[arm] == producer_sha256[arm]
+        for arm in ARMS
+    )
+    base_exit["producer_sha256"] = producer_sha256
+    if not producer_hash_ok:
+        base_exit["stage"] = "producer_hash_mismatch"
+        exit_with(base_exit)
 
 # COMMAND ----------
 
@@ -274,6 +317,321 @@ if mode == "verify":
                 "labels_file_sha256": file_sha256["labels"],
             },
             "arms": list(ARMS),
+        }
+    )
+    exit_with(base_exit)
+
+# COMMAND ----------
+
+if mode in HOLDOUT_MODES:
+    # Producer-less holdout path. The dev freeze is read here, on
+    # Databricks, only for its case_ids/batch pin so disjointness is
+    # proven against the locked dev set without exposing any labels.
+    dev_dir_raw = widget("dev_freeze_dir") or (
+        f"{frozen_root}/answer-scoring-dev-v1/direct"
+    )
+    try:
+        dev_dir = zone_dir(dev_dir_raw, "dev_freeze_dir")
+        dev_freeze = json.loads(read_text(f"{dev_dir}/freeze.json"))
+    except Exception as error:  # closed label only; no payload text leaves
+        base_exit["stage"] = "dev_freeze_read_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
+    dev_pins = dev_freeze.get("pins") if isinstance(dev_freeze.get("pins"), dict) else {}
+    forbidden_cases = [str(v) for v in (dev_freeze.get("case_ids") or [])]
+    forbidden_batches = [str(dev_pins.get("batch_id"))]
+    if not forbidden_cases or not dev_freeze.get("freeze_id"):
+        base_exit["stage"] = "dev_freeze_invalid"
+        exit_with(base_exit)
+
+    if mode == "verify_holdout":
+        locked_holdout: dict[str, str] = {}
+        try:
+            locked_holdout = {
+                "freeze": read_text(f"{bundle_root}/freeze.json"),
+                "labels": read_text(f"{bundle_root}/labels.json"),
+                "provenance": read_text(f"{bundle_root}/provenance.json"),
+            }
+            bundle_names = sorted(
+                str(getattr(entry, "name", entry)).rstrip("/").rsplit("/", 1)[-1]
+                for entry in dbutils.fs.ls(bundle_root)
+            )
+        except Exception as error:  # closed label only; no payload text leaves
+            base_exit["stage"] = "locked_read_failed"
+            base_exit["error_class"] = type(error).__name__
+            exit_with(base_exit)
+        freeze_h = json.loads(locked_holdout["freeze"])
+        labels_h = json.loads(locked_holdout["labels"])
+        provenance_h = json.loads(locked_holdout["provenance"])
+        file_sha_h = {
+            "freeze": sha256_text(locked_holdout["freeze"]),
+            "labels": sha256_text(locked_holdout["labels"]),
+        }
+        result_h = verify_holdout_lock(
+            freeze=freeze_h,
+            labels=labels_h,
+            forbidden_case_ids=forbidden_cases,
+            forbidden_batch_ids=forbidden_batches,
+        )
+        checks_h = dict(result_h["checks"])
+        checks_h["freeze_id_differs_from_dev"] = (
+            freeze_h.get("freeze_id") != dev_freeze.get("freeze_id")
+        )
+        checks_h["provenance_binding"] = (
+            provenance_h.get("freeze_id") == freeze_h.get("freeze_id")
+            and provenance_h.get("case_set_sha256")
+            == freeze_h.get("case_set_sha256")
+            and provenance_h.get("labels_version")
+            == freeze_h.get("labels_version")
+            and provenance_h.get("split") == "holdout"
+            and provenance_h.get("holdout_opened") is False
+            and provenance_h.get("scoring_executed") is False
+        )
+        checks_h["bundle_contents_exact"] = bundle_names == [
+            "freeze.json",
+            "labels.json",
+            "provenance.json",
+        ]
+        expected_freeze_sha_h = widget("expected_freeze_sha256")
+        expected_labels_sha_h = widget("expected_labels_sha256")
+        checks_h["freeze_file_sha"] = (
+            not expected_freeze_sha_h or expected_freeze_sha_h == file_sha_h["freeze"]
+        )
+        checks_h["labels_file_sha"] = (
+            not expected_labels_sha_h or expected_labels_sha_h == file_sha_h["labels"]
+        )
+        passed_h = bool(result_h["passed"]) and all(checks_h.values())
+        base_exit.update(
+            {
+                "status": "PASS" if passed_h else "FAIL",
+                "stage": "verified_holdout" if passed_h else "verify_holdout_failed",
+                "checks": checks_h,
+                "digests": {
+                    **result_h["digests"],
+                    "freeze_file_sha256": file_sha_h["freeze"],
+                    "labels_file_sha256": file_sha_h["labels"],
+                },
+                "bundle_root": bundle_root,
+                "dev_freeze_id": dev_freeze.get("freeze_id"),
+                "producer": None,
+            }
+        )
+        exit_with(base_exit)
+
+    # lock_holdout: candidate pins must match the synced app configuration.
+    expected_case_id = widget("expected_case_id")
+    expected_evidence_id = widget("expected_evidence_id")
+    expected_batch_id = widget("expected_batch_id")
+    for value in (expected_case_id, expected_evidence_id, expected_batch_id):
+        if not _ID_RE.fullmatch(value):
+            base_exit["stage"] = "params_invalid"
+            exit_with(base_exit)
+    _ENV_TO_PIN = {
+        "APP_CONFIG_VERSION": "config_version",
+        "APP_MODEL_ADAPTER_CONFIG_ID": "model_adapter_config_id",
+        "APP_MODEL_ID": "model_id",
+        "APP_STEP2_MAX_TOKENS": "step2_max_tokens",
+        "APP_PROMPT_VERSION": None,
+    }
+    _WIDGET_TO_PIN = {
+        "config_version": widget("expected_config_version"),
+        "model_adapter_config_id": widget("expected_model_adapter_config_id"),
+        "model_id": widget("expected_model_id"),
+        "step2_max_tokens": widget("expected_step2_max_tokens"),
+        "tool_name": widget("expected_tool_name"),
+    }
+    try:
+        app_yaml = (
+            repo_root / "apps" / "ai-incident-commander" / "app.yaml"
+        ).read_text(encoding="utf-8")
+    except Exception as error:  # closed label only; no payload text leaves
+        base_exit["stage"] = "app_config_read_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
+    declared: dict[str, str] = {}
+    for env_name, pin_key in _ENV_TO_PIN.items():
+        if pin_key is None:
+            continue
+        found = re.search(
+            rf"-\s*name:\s*{env_name}\s*\n\s*value:\s*\"([^\"]+)\"", app_yaml
+        )
+        if found:
+            declared[pin_key] = found.group(1)
+    # tool_name is a code pin of the investigate producer, not app env:
+    # read it from the synced producer source instead of restating it.
+    try:
+        probe_text = (
+            repo_root / "apps" / "ai-incident-commander" / "model_leg.py"
+        ).read_text(encoding="utf-8")
+        tool_found = re.search(r'^TOOL_NAME\s*=\s*"([^"]+)"', probe_text, re.M)
+        if tool_found:
+            declared["tool_name"] = tool_found.group(1)
+    except OSError:
+        pass
+    candidate_match = {
+        key: declared.get(key) == value
+        for key, value in _WIDGET_TO_PIN.items()
+        if key != "step2_max_tokens"
+    }
+    try:
+        candidate_match["step2_max_tokens"] = int(
+            declared.get("step2_max_tokens", "")
+        ) == int(_WIDGET_TO_PIN["step2_max_tokens"])
+    except (TypeError, ValueError):
+        candidate_match["step2_max_tokens"] = False
+    if not all(candidate_match.values()):
+        base_exit["stage"] = "candidate_pin_mismatch"
+        base_exit["candidate_match"] = candidate_match
+        exit_with(base_exit)
+    candidate_pins: dict[str, object] = {
+        "config_version": _WIDGET_TO_PIN["config_version"],
+        "model_adapter_config_id": _WIDGET_TO_PIN["model_adapter_config_id"],
+        "model_id": _WIDGET_TO_PIN["model_id"],
+        "step2_max_tokens": int(_WIDGET_TO_PIN["step2_max_tokens"]),
+        "tool_name": _WIDGET_TO_PIN["tool_name"],
+    }
+
+    try:
+        rows = spark.sql(
+            "SELECT incident_id, evidence_id, environment_id, service_id,"
+            " source_batch_id, diagnostic_cutoff_utc, source_available_at_utc,"
+            " event_time_utc"
+            " FROM ai_incident_commander.gold_layer.incident_timeline"
+            f" WHERE incident_id = '{expected_case_id}'"
+            f" AND evidence_id = '{expected_evidence_id}'"
+            f" AND source_batch_id = '{expected_batch_id}'"
+        ).collect()
+    except Exception as error:
+        base_exit["stage"] = "gold_read_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
+    if len(rows) != 1:
+        base_exit["stage"] = "gold_row_not_unique"
+        base_exit["gold_rows"] = len(rows)
+        exit_with(base_exit)
+    gold = rows[0].asDict()
+
+    try:
+        pins_h = holdout_pins_from_gold(gold, candidate_pins)
+        gold_matches_h = (
+            gold["incident_id"] == pins_h["incident_id"] == expected_case_id
+            and gold["environment_id"] == pins_h["environment_id"]
+            and gold["service_id"] == pins_h["service_id"]
+            and gold["source_batch_id"] == pins_h["batch_id"] == expected_batch_id
+            and parse_utc(gold["diagnostic_cutoff_utc"], "gold cutoff")
+            == parse_utc(pins_h["cutoff_utc"], "pin cutoff")
+        )
+        labels_case_h = build_labels_case(
+            case_id=expected_case_id,
+            split="holdout",
+            evidence_key=expected_evidence_id,
+            available_at_utc=gold["source_available_at_utc"],
+            cutoff_utc=gold["diagnostic_cutoff_utc"],
+            event_time_utc=gold["event_time_utc"],
+            window_start_utc=widget("expected_window_start_utc"),
+            window_end_exclusive_utc=widget("expected_window_end_exclusive_utc"),
+        )
+        if not labels_case_h["critical_evidence"][0]["in_scope"]:
+            raise AnswerFreezeError("pinned Gold fact is not in scope at cutoff")
+        freeze_h = build_freeze(
+            labels_cases=[labels_case_h],
+            split="holdout",
+            labels_version=labels_version,
+            pins=pins_h,
+        )
+        labels_h = build_labels_bundle(
+            freeze_id=freeze_h["freeze_id"],
+            labels_version=labels_version,
+            split="holdout",
+            cases=[labels_case_h],
+        )
+        result_h = verify_holdout_lock(
+            freeze=freeze_h,
+            labels=labels_h,
+            forbidden_case_ids=forbidden_cases,
+            forbidden_batch_ids=forbidden_batches,
+        )
+    except Exception as error:
+        base_exit["stage"] = "lock_build_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
+    if not gold_matches_h or not result_h["passed"]:
+        base_exit["stage"] = "lock_checks_failed"
+        base_exit["checks"] = result_h["checks"]
+        base_exit["gold_matches_pins"] = bool(gold_matches_h)
+        exit_with(base_exit)
+
+    # Append-only write: a pre-existing bundle root refuses the whole lock.
+    try:
+        dbutils.fs.ls(bundle_root)
+        base_exit["stage"] = "dir_exists"
+        exit_with(base_exit)
+    except Exception:
+        pass  # absent is the expected path; every put below refuses overwrite
+
+    freeze_text_h = canonical_json(freeze_h) + "\n"
+    labels_text_h = canonical_json(labels_h) + "\n"
+    file_sha_h = {
+        "freeze": sha256_text(freeze_text_h),
+        "labels": sha256_text(labels_text_h),
+    }
+    provenance_h = {
+        "split": "holdout",
+        "case_id": expected_case_id,
+        "source_batch_id": expected_batch_id,
+        "gold_evidence_id": expected_evidence_id,
+        "gold_available_at_utc": format_utc_z(
+            gold["source_available_at_utc"], "available_at_utc"
+        ),
+        "candidate_arms_intended": ["direct", "on-demand"],
+        "candidate_pins": candidate_pins,
+        "freeze_id": freeze_h["freeze_id"],
+        "case_set_sha256": freeze_h["case_set_sha256"],
+        "labels_version": labels_version,
+        "dev_freeze_id": dev_freeze.get("freeze_id"),
+        "disjoint_from_dev": True,
+        "locked_by": base_exit["identity"]["current_user"],
+        "holdout_opened": False,
+        "scoring_executed": False,
+        "producer": None,
+    }
+    provenance_text_h = canonical(provenance_h)
+    try:
+        dbutils.fs.mkdirs(bundle_root)
+        dbutils.fs.put(f"{bundle_root}/freeze.json", freeze_text_h, overwrite=False)
+        dbutils.fs.put(f"{bundle_root}/labels.json", labels_text_h, overwrite=False)
+        dbutils.fs.put(
+            f"{bundle_root}/provenance.json", provenance_text_h, overwrite=False
+        )
+        if sha256_text(read_text(f"{bundle_root}/freeze.json")) != file_sha_h["freeze"]:
+            raise RuntimeError("freeze readback mismatch")
+        if sha256_text(read_text(f"{bundle_root}/labels.json")) != file_sha_h["labels"]:
+            raise RuntimeError("labels readback mismatch")
+        if sha256_text(read_text(f"{bundle_root}/provenance.json")) != sha256_text(
+            provenance_text_h
+        ):
+            raise RuntimeError("provenance readback mismatch")
+    except Exception as error:
+        base_exit["stage"] = "write_failed"
+        base_exit["error_class"] = type(error).__name__
+        exit_with(base_exit)
+
+    base_exit.update(
+        {
+            "status": "PASS",
+            "stage": "locked_holdout",
+            "checks": result_h["checks"],
+            "digests": {
+                **result_h["digests"],
+                "freeze_file_sha256": file_sha_h["freeze"],
+                "labels_file_sha256": file_sha_h["labels"],
+                "provenance_file_sha256": sha256_text(provenance_text_h),
+            },
+            "bundle_root": bundle_root,
+            "gold_matches_pins": True,
+            "dev_freeze_id": dev_freeze.get("freeze_id"),
+            "candidate_match": candidate_match,
+            "producer": None,
         }
     )
     exit_with(base_exit)

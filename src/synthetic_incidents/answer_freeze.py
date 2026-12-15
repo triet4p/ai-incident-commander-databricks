@@ -57,6 +57,18 @@ VARYING_PIN_KEYS = (
     "run_id",
 )
 
+# Candidate pins for a producer-less holdout lock. They name the live
+# candidate snapshot exactly as the app configuration declares them, so a
+# later holdout output from that same candidate reproduces them verbatim.
+# The remaining invariant pins come from the pinned Gold row instead.
+CANDIDATE_PIN_KEYS = (
+    "config_version",
+    "model_adapter_config_id",
+    "model_id",
+    "step2_max_tokens",
+    "tool_name",
+)
+
 
 class AnswerFreezeError(RuntimeError):
     """A freeze/labels derivation violates the locking contract."""
@@ -89,6 +101,28 @@ def format_utc_z(value: object, where: str) -> str:
     if parsed.microsecond:
         return parsed.isoformat().replace("+00:00", "Z")
     return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def format_producer_cutoff(value: object, where: str = "cutoff_utc") -> str:
+    """Render a cutoff in the producer serialization the scorer compares.
+
+    Producer bundles carry the cutoff exactly as the delivered Gold row
+    serializes it (millisecond precision, ``+0000`` offset). A freeze pin
+    locked before any producer exists must use that same byte shape or
+    the later scorer run would reject the bundle on pin drift, so a
+    sub-millisecond instant -- which the shape cannot reproduce -- is
+    rejected instead of silently rounded.
+    """
+    parsed = parse_utc(value, where)
+    if parsed.microsecond % 1000:
+        raise AnswerFreezeError(
+            f"{where} carries sub-millisecond precision the producer "
+            "serialization cannot reproduce"
+        )
+    return (
+        parsed.strftime("%Y-%m-%dT%H:%M:%S.")
+        + f"{parsed.microsecond // 1000:03d}+0000"
+    )
 
 
 def _producer_case(producer: Mapping[str, object], arm: str) -> Mapping[str, object]:
@@ -128,6 +162,54 @@ def common_invariant_pins(
                 raise AnswerFreezeError(f"{arm}: invariant pin {key} drifts across arms")
             common[key] = pins[key]
     return {key: common[key] for key in sorted(common)}
+
+
+def holdout_pins_from_gold(
+    gold: Mapping[str, object],
+    candidate_pins: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the invariant freeze pins for a producer-less holdout lock.
+
+    Incident-scoped pins (incident, environment, service, batch, cutoff)
+    come from the single pinned Gold fact row; candidate pins (config,
+    model adapter/model, step-2 budget, tool) are supplied by the caller
+    from the live candidate configuration and must be exactly the
+    candidate key set. The cutoff is rendered in producer serialization
+    so the freeze pin matches what a later holdout producer bundle from
+    the same candidate will carry byte-for-byte.
+    """
+    if set(candidate_pins) != set(CANDIDATE_PIN_KEYS):
+        raise AnswerFreezeError(
+            "candidate pins must be exactly the candidate keys, "
+            f"got {sorted(candidate_pins)}"
+        )
+    step2 = candidate_pins["step2_max_tokens"]
+    if isinstance(step2, bool) or not isinstance(step2, int) or step2 <= 0:
+        raise AnswerFreezeError("candidate pin step2_max_tokens must be a positive int")
+    for key in CANDIDATE_PIN_KEYS:
+        if key == "step2_max_tokens":
+            continue
+        if not isinstance(candidate_pins[key], str) or not candidate_pins[key]:
+            raise AnswerFreezeError(f"candidate pin {key} must be a non-empty string")
+    gold_text = {}
+    for key in ("incident_id", "environment_id", "service_id", "source_batch_id"):
+        value = gold.get(key)
+        if not isinstance(value, str) or not value:
+            raise AnswerFreezeError(f"pinned Gold row is missing {key}")
+        gold_text[key] = value
+    pins: dict[str, object] = {
+        "batch_id": gold_text["source_batch_id"],
+        "config_version": candidate_pins["config_version"],
+        "cutoff_utc": format_producer_cutoff(gold.get("diagnostic_cutoff_utc")),
+        "environment_id": gold_text["environment_id"],
+        "incident_id": gold_text["incident_id"],
+        "model_adapter_config_id": candidate_pins["model_adapter_config_id"],
+        "model_id": candidate_pins["model_id"],
+        "service_id": gold_text["service_id"],
+        "step2_max_tokens": step2,
+        "tool_name": candidate_pins["tool_name"],
+    }
+    return {key: pins[key] for key in sorted(pins)}
 
 
 def build_labels_case(
@@ -230,26 +312,21 @@ def build_freeze(
     return freeze
 
 
-def verify_locked_bundle(
-    *,
+def _labels_cases(labels: Mapping[str, object]) -> list[object]:
+    try:
+        return list(labels.get("cases") or [])
+    except TypeError:
+        return []
+
+
+def _freeze_labels_checks(
     freeze: Mapping[str, object],
     labels: Mapping[str, object],
-    producers: Mapping[str, Mapping[str, object]],
-    expected_split: str = "dev",
-) -> dict[str, object]:
-    """Recompute every lock binding without executing any scoring.
-
-    Returns named boolean checks plus the recomputed digests. A producer
-    bundle verifies only when its schema/split/status, every invariant
-    pin, its arm mode pin, and its claim set all match the locked
-    freeze/labels exactly (varying run/call pins are bound by the
-    placement key, declared in ``allowed_diff_keys``).
-    """
+    expected_split: str,
+    labels_cases: list[object],
+) -> dict[str, bool]:
+    """Recompute the freeze/labels bindings shared by every lock path."""
     checks: dict[str, bool] = {}
-    try:
-        labels_cases = list(labels.get("cases") or [])
-    except TypeError:
-        labels_cases = []
     checks["freeze_schema"] = freeze.get("schema") == FREEZE_SCHEMA
     checks["rubric_locked"] = freeze.get("rubric_version") == RUBRIC_VERSION
     checks["evaluator_locked"] = freeze.get("evaluator_version") == EVALUATOR_VERSION
@@ -284,6 +361,64 @@ def verify_locked_bundle(
         checks["cutoff_parseable"] = True
     except AnswerFreezeError:
         checks["cutoff_parseable"] = False
+    return checks
+
+
+def verify_holdout_lock(
+    *,
+    freeze: Mapping[str, object],
+    labels: Mapping[str, object],
+    forbidden_case_ids: Sequence[object] = (),
+    forbidden_batch_ids: Sequence[object] = (),
+) -> dict[str, object]:
+    """Recompute a producer-less holdout lock without executing any scoring.
+
+    The holdout freeze is locked before any candidate output exists, so
+    there is no producer bundle to bind yet: every freeze/labels digest
+    and pin is recomputed, the split must be exactly ``holdout``, and the
+    locked case set and source batch must be disjoint from the forbidden
+    (already used) case IDs and batch IDs the caller supplies from the
+    dev lock. Opening the gate remains a separate, later act; this
+    verification never scores and never opens holdout.
+    """
+    labels_cases = _labels_cases(labels)
+    checks = _freeze_labels_checks(freeze, labels, "holdout", labels_cases)
+    label_ids = {
+        str(c.get("case_id")) for c in labels_cases if isinstance(c, Mapping)
+    }
+    checks["disjoint_from_forbidden_cases"] = not (
+        label_ids & {str(case_id) for case_id in forbidden_case_ids}
+    )
+    freeze_pins = freeze.get("pins") if isinstance(freeze.get("pins"), Mapping) else {}
+    checks["batch_not_forbidden"] = str(freeze_pins.get("batch_id")) not in {
+        str(batch_id) for batch_id in forbidden_batch_ids
+    }
+    checks["cases_nonempty"] = bool(label_ids)
+    digests = {
+        "freeze_id": freeze_id_of(freeze),
+        "case_set_sha256": case_set_sha256(labels_cases),
+    }
+    return {"checks": checks, "passed": all(checks.values()), "digests": digests}
+
+
+def verify_locked_bundle(
+    *,
+    freeze: Mapping[str, object],
+    labels: Mapping[str, object],
+    producers: Mapping[str, Mapping[str, object]],
+    expected_split: str = "dev",
+) -> dict[str, object]:
+    """Recompute every lock binding without executing any scoring.
+
+    Returns named boolean checks plus the recomputed digests. A producer
+    bundle verifies only when its schema/split/status, every invariant
+    pin, its arm mode pin, and its claim set all match the locked
+    freeze/labels exactly (varying run/call pins are bound by the
+    placement key, declared in ``allowed_diff_keys``).
+    """
+    labels_cases = _labels_cases(labels)
+    checks = _freeze_labels_checks(freeze, labels, expected_split, labels_cases)
+    freeze_pins = freeze.get("pins") if isinstance(freeze.get("pins"), Mapping) else {}
 
     expected_claims = {
         str(c.get("case_id")): set((c.get("claims") or {}).keys())

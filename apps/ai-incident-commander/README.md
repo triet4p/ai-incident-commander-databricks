@@ -233,6 +233,16 @@ trace, từ chối bundle holdout khi chưa có duyệt mở tường minh
 (`open_holdout=true`), rồi đặt vào path mới không overwrite kèm
 provenance ghi identity người đặt, thời điểm, bảng/row nguồn và khóa nối.
 
+Sau khi bundle đã đặt, bước khóa freeze (`notebooks/answer_freeze_lock.py`,
+mode `lock`, identity trusted-setup) suy nhãn độc lập từ đúng một hàng fact
+Gold đã pin trên Databricks (fact/as-of/window, không đọc đáp án ứng viên),
+khóa freeze trên các pin invariant mà mọi bundle đã đặt của cohort tái tạo
+được, và ghi bundle chấm mới theo từng arm (freeze/labels/producer nguyên
+bytes/provenance, không overwrite). Lượt `verify` dưới identity scorer đọc
+lại nội dung và tái tính mọi digest/ràng buộc (freeze id, case-set hash,
+hash file, pin, split) mà không chấm điểm và không mở holdout; bước chấm
+riêng vẫn dùng scorer đã khóa trên bundle đã khóa này.
+
 Nhãn evidence: validate/plan/readback metadata là `local`/`CLI-observed`;
 chỉ assertion từ chính phiên App và kết quả model route trong phiên đó mới
 là `platform`. Thiếu `platform` thì ghi GAP riêng kèm điều kiện mở lại,

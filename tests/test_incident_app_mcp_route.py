@@ -99,6 +99,7 @@ def probe(
     rows: list[dict[str, object]] | None = None,
     tools: list[FakeTool] | None = None,
     env: dict[str, str] | None = None,
+    case_pin: dict[str, object] | None = None,
     run_id: str = "run_fixed",
     call_id: str = "call_fixed",
 ):
@@ -123,6 +124,7 @@ def probe(
         client_factory=lambda servers: client,
         run_id_factory=lambda: run_id,
         call_id_factory=lambda: call_id,
+        case_pin=case_pin,
     )
     return response, tool, client, server_kwargs
 
@@ -594,3 +596,137 @@ def test_denied_probe_request_rejects_missing_arguments_field() -> None:
     _assert_closed_rejection(present_empty, "DENIED_PRINCIPAL_NOT_CONFIGURED")
     assert factory_calls == []
     assert tool.calls == []
+
+
+OTHER_CASE_ID = "incident-0123456789abcdef01234567"
+
+
+def _case_entry(**overrides: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "case_id": route.PINNED_SLICE["incident_id"],
+        "split": "dev",
+        "incident_id": route.PINNED_SLICE["incident_id"],
+        "environment_id": "synthetic-production",
+        "service_id": "checkout-api",
+        "evidence_type": "ALERT_EVENT",
+        "batch_id": route.PINNED_SLICE["source_batch_id"],
+        "diagnostic_cutoff_utc": route.PINNED_SLICE["diagnostic_cutoff_utc"],
+        "window_start_utc": route.PINNED_SLICE["event_time_start_utc"],
+        "window_end_utc": route.PINNED_SLICE["event_time_end_exclusive_utc"],
+        "default": True,
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _case_env(*entries: dict[str, object]) -> dict[str, str]:
+    return {**ENV, route.CASE_ALLOWLIST_ENV: json.dumps(list(entries))}
+
+
+def test_default_case_pin_without_config_is_the_pinned_dev_case() -> None:
+    pin = route.resolve_case_pin(ENV)
+    assert pin["case_id"] == route.PINNED_SLICE["incident_id"]
+    assert pin["split"] == "dev"
+    assert pin["service_id"] == "checkout-api"
+    assert "default" not in pin
+    assert route.resolve_case_pin(ENV, pin["case_id"]) == pin
+
+
+def test_case_resolution_from_config_and_unknown_ids() -> None:
+    other = _case_entry(
+        case_id=OTHER_CASE_ID,
+        incident_id=OTHER_CASE_ID,
+        service_id="payments-api",
+        batch_id="batch-other0123456789abcdef",
+        default=False,
+    )
+    env = _case_env(_case_entry(), other)
+    assert route.resolve_case_pin(env)["case_id"] == route.PINNED_SLICE["incident_id"]
+    resolved = route.resolve_case_pin(env, OTHER_CASE_ID)
+    assert resolved["service_id"] == "payments-api"
+    assert resolved["batch_id"] == "batch-other0123456789abcdef"
+    assertion = route.route_assertion(env)
+    assert assertion["default_case_id"] == route.PINNED_SLICE["incident_id"]
+    assert {case["case_id"] for case in assertion["cases"]} == {
+        route.PINNED_SLICE["incident_id"],
+        OTHER_CASE_ID,
+    }
+    for bad in ("incident-unknown", "", "bad id", 123, ["x"]):
+        with pytest.raises(route.RouteRejected) as raised:
+            route.resolve_case_pin(env, bad)
+        assert raised.value.reason == "CASE_NOT_ALLOWLISTED"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not-json",
+        "{}",
+        "[]",
+        json.dumps([{k: v for k, v in _case_entry().items() if k != "batch_id"}]),
+        json.dumps([{**_case_entry(), "labels": []}]),
+        json.dumps([_case_entry(split="holdout")]),
+        json.dumps([_case_entry(incident_id=OTHER_CASE_ID)]),
+        json.dumps(
+            [
+                _case_entry(
+                    window_start_utc="2030-04-15T14:30:00Z",
+                    window_end_utc="2030-04-15T13:45:00Z",
+                )
+            ]
+        ),
+        json.dumps([_case_entry(default=False)]),
+        json.dumps([_case_entry(), _case_entry(default=False)]),
+        json.dumps(
+            [
+                _case_entry(
+                    case_id=OTHER_CASE_ID, incident_id=OTHER_CASE_ID, default=True
+                ),
+                _case_entry(
+                    case_id=OTHER_CASE_ID, incident_id=OTHER_CASE_ID, default=True
+                ),
+            ]
+        ),
+    ],
+)
+def test_invalid_case_allowlist_config_fails_closed(raw: str) -> None:
+    env = {**ENV, route.CASE_ALLOWLIST_ENV: raw}
+    with pytest.raises(route.RouteRejected) as raised:
+        route.resolve_case_pin(env)
+    assert raised.value.reason == "CASE_CONFIG_INVALID"
+    assert route.route_assertion(env)["status"] == "REJECTED"
+
+
+def test_validate_arguments_uses_the_resolved_case_pin() -> None:
+    pin = _case_entry(service_id="payments-api")
+    pin.pop("default")
+    assert route.validate_arguments({"p_service_id": "payments-api"}, pin) == {
+        "p_service_id": "payments-api"
+    }
+    with pytest.raises(route.RouteRejected) as raised:
+        route.validate_arguments({"p_service_id": "checkout-api"}, pin)
+    assert raised.value.reason == "ARG_OUT_OF_CONTRACT"
+    with pytest.raises(route.RouteRejected) as raised:
+        route.validate_arguments({}, {"service_id": "payments-api"})
+    assert raised.value.reason == "CASE_PIN_MISMATCH"
+
+
+def test_probe_with_case_pin_accepts_matching_row_and_rejects_default_row() -> None:
+    pin = route.resolve_case_pin(ENV)
+    pin = {
+        **pin,
+        "batch_id": "batch-other0123456789abcdef",
+        "diagnostic_cutoff_utc": "2030-04-15T14:25:00Z",
+    }
+    matching = inline_row(
+        source_batch_id="batch-other0123456789abcdef",
+        diagnostic_cutoff_utc="2030-04-15T14:25:00Z",
+    )
+    response, _, _, _ = probe(rows=[matching], case_pin=pin)
+    assert response["status"] == "OK"
+    assert response["result"]["source_batch_id"] == "batch-other0123456789abcdef"
+
+    response, _, _, _ = probe(case_pin=pin)
+    assert response["reason"] == "SLICE_MISMATCH"
+    assert response["reference"] is None
+    assert response["citation"] is None

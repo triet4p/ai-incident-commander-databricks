@@ -100,6 +100,7 @@ class Harness:
         self.order: list[str] = []
         self.payloads: list[dict] = []
         self.mcp_args: list[dict] = []
+        self.mcp_pins: list[dict] = []
 
     def transport(self, url, body, headers, timeout):
         self.order.append("model")
@@ -111,9 +112,10 @@ class Harness:
         self.order.append("discover")
         return {"tool_name": inv.TOOL_NAME, "argument_names": sorted(CLOSED)}
 
-    def mcp_run(self, args):
+    def mcp_run(self, args, case_pin=None):
         self.order.append("mcp")
         self.mcp_args.append(dict(args))
+        self.mcp_pins.append(dict(case_pin or {}))
         if self.mcp_status != "OK":
             return {
                 "status": "REJECTED",
@@ -149,7 +151,7 @@ class Harness:
             ),
         }
 
-    def run(self, body, env=None, bundle_store=None):
+    def run(self, body, env=None, bundle_store=None, resolve_case=None):
         return inv.run_investigate(
             ENV if env is None else env,
             body,
@@ -157,6 +159,8 @@ class Harness:
             discover_tool=self.discover,
             mcp_run=self.mcp_run,
             validate_arguments=route.validate_arguments,
+            resolve_case=resolve_case
+            or (lambda case_id=None: route.resolve_case_pin(ENV, case_id)),
             bundle_store=bundle_store,
         )
 
@@ -575,3 +579,100 @@ def test_store_failure_is_closed_and_publishes_nothing():
         assert result["claim_publish"]["reason"] == "STORE_UNAVAILABLE"
         assert result["claim_publish"]["claims"] == 0
         assert "STORE_DOWN_DETAIL" not in json.dumps(result)
+
+
+OTHER_INCIDENT_ID = "incident-0123456789abcdef01234567"
+
+
+def _other_case_pin() -> dict[str, object]:
+    return {
+        **route.resolve_case_pin(ENV),
+        "case_id": OTHER_INCIDENT_ID,
+        "incident_id": OTHER_INCIDENT_ID,
+        "service_id": "payments-api",
+        "batch_id": "batch-other0123456789abcdef",
+    }
+
+
+def _other_case_resolver(case_id=None):
+    if case_id == OTHER_INCIDENT_ID:
+        return _other_case_pin()
+    raise route.RouteRejected("CASE_NOT_ALLOWLISTED")
+
+
+def test_case_outside_allowlist_is_rejected_before_any_leg():
+    for mode in ("direct", "preload", "on-demand"):
+        store = FakeBundleStore()
+        harness = Harness([answer_body()])
+        result = harness.run(
+            {"mode": mode, "case_id": OTHER_INCIDENT_ID}, bundle_store=store
+        )
+        assert result["status"] == "REJECTED"
+        assert result["reason"] == "CASE_NOT_ALLOWLISTED"
+        assert result["tool_calls"] == 0
+        assert harness.order == []
+        assert harness.payloads == []
+        assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+        assert store.bundles == []
+
+
+def test_malformed_case_id_and_caller_supplied_pins_are_rejected():
+    harness = Harness([])
+    result = harness.run({"mode": "direct", "case_id": 123})
+    assert result["reason"] == "CASE_NOT_ALLOWLISTED"
+    assert harness.order == []
+
+    result = harness.run(
+        {"mode": "direct", "case_id": INCIDENT_ID, "incident_id": INCIDENT_ID}
+    )
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "MODE_INVALID"
+    assert harness.order == []
+
+
+def test_allowlisted_case_id_drives_pin_and_published_bundle():
+    store = FakeBundleStore()
+    harness = Harness([])
+    harness.published = {"incident_id": OTHER_INCIDENT_ID}
+    result = harness.run(
+        {"mode": "direct", "case_id": OTHER_INCIDENT_ID},
+        bundle_store=store,
+        resolve_case=_other_case_resolver,
+    )
+    assert result["status"] == "OK"
+    assert harness.mcp_pins[0]["case_id"] == OTHER_INCIDENT_ID
+    assert harness.mcp_pins[0]["service_id"] == "payments-api"
+    assert result["pins"]["case_id"] == OTHER_INCIDENT_ID
+    assert result["pins"]["split"] == "dev"
+    assert result["pins"]["closed_arguments"] == {
+        "p_evidence_type": "ALERT_EVENT",
+        "p_service_id": "payments-api",
+    }
+    assert result["claim_publish"]["status"] == "PUBLISHED"
+    bundle = store.bundles[0]
+    assert bundle["split"] == "dev"
+    case = bundle["cases"][0]
+    assert case["case_id"] == OTHER_INCIDENT_ID
+    assert case["trace_event"]["case_id"] == OTHER_INCIDENT_ID
+    assert case["trace_event"]["split"] == "dev"
+
+
+def test_delivery_for_another_incident_publishes_nothing():
+    store = FakeBundleStore()
+    harness = Harness([])
+    result = harness.run(
+        {"mode": "direct", "case_id": OTHER_INCIDENT_ID},
+        bundle_store=store,
+        resolve_case=_other_case_resolver,
+    )
+    assert result["status"] == "OK"
+    assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+    assert result["claim_publish"]["reason"] == "CASE_PIN_MISMATCH"
+    assert store.bundles == []
+
+
+def test_default_case_pin_is_reported_when_no_case_id_given():
+    result = Harness([]).run({"mode": "direct"})
+    assert result["pins"]["case_id"] == INCIDENT_ID
+    assert result["pins"]["split"] == "dev"
+    assert result["pins"]["closed_arguments"] == CLOSED

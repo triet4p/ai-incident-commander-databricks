@@ -124,9 +124,21 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   field `arguments` hiện diện (kể cả `{"arguments": {}}`) mới vào route. Không trả
   observation text, measurement hay payload thô.
 - `POST /probe/investigate` với body đóng đúng `{"mode": "direct"}` (hoặc
-  `preload`/`on-demand`) → một arm điều tra có giới hạn rồi trả tóm tắt không
+  `preload`/`on-demand`), kèm trường tùy chọn duy nhất `case_id` → một arm
+  điều tra có giới hạn rồi trả tóm tắt không
   thân gồm pin, thời gian từng pha, số model step/tool call và chuỗi
-  discover → call → source ref → citation khi tool leg cấp. `direct` gọi
+  discover → call → source ref → citation khi tool leg cấp. Case được chọn
+  chỉ bằng `case_id` tra trong allowlist cấu hình triển khai
+  (`APP_CASE_ALLOWLIST_JSON` trong `app.yaml`): toàn bộ pin của ca (incident,
+  environment, service, evidence type, batch, cutoff, cửa sổ thời gian) đến
+  từ cấu hình đó và được managed route kiểm lại trên từng hàng trả về; caller
+  không gửi được trường pin nào khác, ca ngoài allowlist bị từ chối
+  (`CASE_NOT_ALLOWLISTED`) trước mọi model/tool call, và cấu hình allowlist
+  sai bị đóng fail-closed (`CASE_CONFIG_INVALID`). Bản triển khai hiện tại
+  duyệt đúng một ca dev — ca mà function pinned v1 phục vụ được; thêm ca
+  holdout chỉ qua cổng holdout riêng, không bằng cách sửa body hay cấu hình
+  trong lượt chạy. Thiếu `case_id` thì dùng ca mặc định của allowlist.
+  `direct` gọi
   tool lập trình không qua model; `preload` discover và gửi schema trước
   model step đầu rồi dùng step 2 sau tool để trả lời; `on-demand` gửi
   tên-only ở step 1, discover sau khi model chọn tool và gửi schema đã

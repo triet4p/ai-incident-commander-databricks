@@ -140,14 +140,168 @@ def expected_server_url(env: Mapping[str, str]) -> str:
     return f"https://{_pinned_host(env)}/api/2.0/mcp/functions/{path}"
 
 
-def validate_arguments(value: object) -> dict[str, str]:
-    """Accept only the two closed v1 arguments with their pinned values."""
+# Approved-case allowlist, supplied by deployment configuration and never by
+# a caller. A request may name a case only by ``case_id``; the whole pin
+# tuple (incident, environment, service, evidence type, batch, cutoff and
+# window) then comes from this configuration and is re-enforced on the
+# returned row. Only the ``dev`` split is approved in this snapshot: a
+# holdout entry may be added later only under the separate holdout gate.
+# Without the env config the allowlist is exactly the built-in default pin
+# below, so deployments predating the config keep their behaviour.
+CASE_ALLOWLIST_ENV = "APP_CASE_ALLOWLIST_JSON"
+APPROVED_CASE_SPLITS = ("dev",)
+_CASE_PIN_REQUIRED = frozenset(
+    {
+        "case_id",
+        "split",
+        "incident_id",
+        "environment_id",
+        "service_id",
+        "evidence_type",
+        "batch_id",
+        "diagnostic_cutoff_utc",
+        "window_start_utc",
+        "window_end_utc",
+    }
+)
+_CASE_PIN_FIELDS = _CASE_PIN_REQUIRED | {"default"}
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _default_case_pin() -> dict[str, object]:
+    """The single built-in allowlist entry: the case the v1 function serves."""
+    return {
+        "case_id": PINNED_SLICE["incident_id"],
+        "split": "dev",
+        "incident_id": PINNED_SLICE["incident_id"],
+        "environment_id": PINNED_SLICE["environment_id"],
+        "service_id": PINNED_SLICE["service_id"],
+        "evidence_type": PINNED_SLICE["evidence_type"],
+        "batch_id": PINNED_SLICE["source_batch_id"],
+        "diagnostic_cutoff_utc": PINNED_SLICE["diagnostic_cutoff_utc"],
+        "window_start_utc": PINNED_SLICE["event_time_start_utc"],
+        "window_end_utc": PINNED_SLICE["event_time_end_exclusive_utc"],
+        "default": True,
+    }
+
+
+def _pin_slice(case_pin: Mapping[str, object]) -> dict[str, object]:
+    """Render a case pin in the slice shape the row validation expects."""
+    required = {
+        "incident_id": case_pin.get("incident_id"),
+        "environment_id": case_pin.get("environment_id"),
+        "diagnostic_cutoff_utc": case_pin.get("diagnostic_cutoff_utc"),
+        "source_batch_id": case_pin.get("batch_id"),
+        "evidence_type": case_pin.get("evidence_type"),
+        "service_id": case_pin.get("service_id"),
+        "event_time_start_utc": case_pin.get("window_start_utc"),
+        "event_time_end_exclusive_utc": case_pin.get("window_end_utc"),
+    }
+    if any(not isinstance(value, str) or not value for value in required.values()):
+        raise RouteRejected("CASE_PIN_MISMATCH")
+    return {**required, "row_limit": 1}
+
+
+def case_allowlist(env: Mapping[str, str]) -> list[dict[str, object]]:
+    """Parse and validate the configured case allowlist; fail closed.
+
+    Every entry must carry the full closed pin tuple with exactly one
+    ``default`` entry, unique case ids, an approved split and a coherent
+    window. ``case_id`` is the incident id, mirroring the producer schema,
+    so a config entry that disagrees with itself is invalid.
+    """
+    raw = env.get(CASE_ALLOWLIST_ENV)
+    if raw is None or raw == "":
+        return [_default_case_pin()]
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError) as error:
+        raise RouteRejected("CASE_CONFIG_INVALID") from error
+    if not isinstance(parsed, list) or not parsed:
+        raise RouteRejected("CASE_CONFIG_INVALID")
+    entries: list[dict[str, object]] = []
+    defaults = 0
+    seen: set[str] = set()
+    for item in parsed:
+        if not isinstance(item, Mapping):
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        if set(item) - _CASE_PIN_FIELDS or not _CASE_PIN_REQUIRED <= set(item):
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        entry = dict(item)
+        for field in _CASE_PIN_REQUIRED:
+            if not isinstance(entry[field], str) or not entry[field].strip():
+                raise RouteRejected("CASE_CONFIG_INVALID")
+        if entry["split"] not in APPROVED_CASE_SPLITS:
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        if not _CASE_ID_RE.fullmatch(str(entry["case_id"])):
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        if entry["case_id"] != entry["incident_id"]:
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        start = _utc(entry["window_start_utc"])
+        end = _utc(entry["window_end_utc"])
+        cutoff = _utc(entry["diagnostic_cutoff_utc"])
+        if start is None or end is None or cutoff is None or not start < end:
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        is_default = entry.get("default", False)
+        if not isinstance(is_default, bool):
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        entry["default"] = is_default
+        defaults += int(is_default)
+        if entry["case_id"] in seen:
+            raise RouteRejected("CASE_CONFIG_INVALID")
+        seen.add(str(entry["case_id"]))
+        entries.append(entry)
+    if defaults != 1:
+        raise RouteRejected("CASE_CONFIG_INVALID")
+    return entries
+
+
+def resolve_case_pin(
+    env: Mapping[str, str], case_id: object = None
+) -> dict[str, object]:
+    """Resolve one approved case pin by id; ``None`` selects the default.
+
+    An unknown, malformed or unapproved id is rejected before any tool or
+    model work happens. The returned pin carries no ``default`` flag.
+    """
+    entries = case_allowlist(env)
+    if case_id is None:
+        chosen = next(entry for entry in entries if entry["default"])
+    else:
+        if not isinstance(case_id, str) or not _CASE_ID_RE.fullmatch(case_id):
+            raise RouteRejected("CASE_NOT_ALLOWLISTED")
+        chosen = next(
+            (entry for entry in entries if entry["case_id"] == case_id), None
+        )
+        if chosen is None:
+            raise RouteRejected("CASE_NOT_ALLOWLISTED")
+    pin = dict(chosen)
+    pin.pop("default", None)
+    return pin
+
+
+def validate_arguments(
+    value: object, case_pin: Mapping[str, object] | None = None
+) -> dict[str, str]:
+    """Accept only the two closed v1 arguments with their pinned values.
+
+    With a case pin, the expected service and evidence type come from that
+    pin; without one, the built-in default case pins apply unchanged.
+    """
+    closed: Mapping[str, object] = CLOSED_ARGUMENTS
+    if case_pin is not None:
+        closed = {
+            "p_evidence_type": case_pin.get("evidence_type"),
+            "p_service_id": case_pin.get("service_id"),
+        }
+        if any(not isinstance(v, str) or not v for v in closed.values()):
+            raise RouteRejected("CASE_PIN_MISMATCH")
     if not isinstance(value, Mapping):
         raise RouteRejected("ARGS_INVALID")
-    if set(value) - set(CLOSED_ARGUMENTS):
+    if set(value) - set(closed):
         raise RouteRejected("ARG_OUT_OF_CONTRACT")
     prepared: dict[str, str] = {}
-    for key, expected in CLOSED_ARGUMENTS.items():
+    for key, expected in closed.items():
         if key not in value:
             continue
         supplied = value[key]
@@ -178,6 +332,14 @@ def route_assertion(env: Mapping[str, str]) -> dict[str, object]:
             "reason": error.reason,
             "function_fqn": FUNCTION_FQN,
         }
+    try:
+        allowlist = case_allowlist(env)
+    except RouteRejected as error:
+        return {
+            "status": "REJECTED",
+            "reason": error.reason,
+            "function_fqn": FUNCTION_FQN,
+        }
     status = "OK" if pinned_fqn == FUNCTION_FQN else "PIN_MISMATCH"
     return {
         "status": status,
@@ -188,6 +350,17 @@ def route_assertion(env: Mapping[str, str]) -> dict[str, object]:
         "mcp_server_url": url,
         "execution_mode": mode,
         "closed_arguments": dict(CLOSED_ARGUMENTS),
+        "cases": [
+            {
+                "case_id": entry["case_id"],
+                "split": entry["split"],
+                "incident_id": entry["incident_id"],
+            }
+            for entry in allowlist
+        ],
+        "default_case_id": next(
+            entry["case_id"] for entry in allowlist if entry["default"]
+        ),
         "slice": dict(PINNED_SLICE),
         "slice_sha256": _digest(PINNED_SLICE),
         "sdk_available": _module_available("databricks.sdk"),
@@ -320,19 +493,27 @@ def _coerce_rows(result: object) -> list[Mapping[str, object]]:
     return rows
 
 
-def _validate_row(row: Mapping[str, object]) -> dict[str, object]:
-    """Check the returned row against every server-side slice pin."""
+def _validate_row(
+    row: Mapping[str, object], slice_pin: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """Check the returned row against every server-side slice pin.
+
+    Without a pin the built-in default slice applies; with one, every pin
+    (incident, environment, cutoff, batch, type, service and window) comes
+    from the resolved approved case.
+    """
+    slice_map: Mapping[str, object] = PINNED_SLICE if slice_pin is None else slice_pin
     for key in ("incident_id", "environment_id", "evidence_type", "service_id"):
-        if row.get(key) != PINNED_SLICE[key]:
+        if row.get(key) != slice_map[key]:
             raise RouteRejected("SLICE_MISMATCH")
     cutoff = _utc(row.get("diagnostic_cutoff_utc"))
-    if cutoff != _utc(PINNED_SLICE["diagnostic_cutoff_utc"]):
+    if cutoff != _utc(slice_map["diagnostic_cutoff_utc"]):
         raise RouteRejected("SLICE_MISMATCH")
-    if row.get("source_batch_id") != PINNED_SLICE["source_batch_id"]:
+    if row.get("source_batch_id") != slice_map["source_batch_id"]:
         raise RouteRejected("SLICE_MISMATCH")
     event_time = _utc(row.get("event_time_utc"))
-    window_start = _utc(PINNED_SLICE["event_time_start_utc"])
-    window_end = _utc(PINNED_SLICE["event_time_end_exclusive_utc"])
+    window_start = _utc(slice_map["event_time_start_utc"])
+    window_end = _utc(slice_map["event_time_end_exclusive_utc"])
     available = _utc(row.get("source_available_at_utc"))
     if (
         event_time is None
@@ -446,11 +627,20 @@ def run_mcp_probe(
     client_factory: Callable[[Sequence[Any]], Any] = _default_client,
     run_id_factory: Callable[[], str] = lambda: "run_" + uuid.uuid4().hex,
     call_id_factory: Callable[[], str] = lambda: "call_" + uuid.uuid4().hex,
+    case_pin: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Discover, call and project one pinned Gold row under the App runtime."""
+    """Discover, call and project one pinned Gold row under the App runtime.
+
+    A resolved case pin narrows the closed arguments and replaces the
+    default slice for row validation; an incoherent pin is rejected before
+    any discovery or call.
+    """
     run_id = run_id_factory()
     try:
-        validated = validate_arguments(arguments)
+        slice_map: Mapping[str, object] = (
+            PINNED_SLICE if case_pin is None else _pin_slice(case_pin)
+        )
+        validated = validate_arguments(arguments, case_pin)
         url = expected_server_url(env)
         pinned_fqn = env.get("APP_MCP_FUNCTION_ID", FUNCTION_FQN)
         if pinned_fqn != FUNCTION_FQN:
@@ -476,9 +666,9 @@ def run_mcp_probe(
         mcp_call_id = call_id_factory()
         tool_name, result = asyncio.run(_discover_and_call(client, validated, mcp_call_id))
         rows = _coerce_rows(result)
-        if len(rows) != PINNED_SLICE["row_limit"]:
+        if len(rows) != slice_map["row_limit"]:
             raise RouteRejected("ROW_COUNT_MISMATCH")
-        published = _validate_row(rows[0])
+        published = _validate_row(rows[0], slice_map)
     except RouteRejected as error:
         return _rejection(run_id, error, mcp_call_id=mcp_call_id)
     except Exception as error:
@@ -502,7 +692,7 @@ def run_mcp_probe(
     reference = {
         "ref_id": "ref_" + _digest(source_ids)[:24],
         "source_ids": source_ids,
-        "source_pointer": f"{CATALOG}.{SCHEMA}.incident_timeline@{PINNED_SLICE['source_batch_id']}",
+        "source_pointer": f"{CATALOG}.{SCHEMA}.incident_timeline@{slice_map['source_batch_id']}",
     }
     citation = {
         "citation_id": "cite_" + reference["ref_id"][4:],

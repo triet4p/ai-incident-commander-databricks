@@ -33,9 +33,12 @@ bounded process it reports:
   ``preload`` whose tool schema reaches the model before its first step,
   or ``on-demand`` whose schema reaches the model only after it selects
   the tool by name, for a second-step re-proposal that is validated
-before the single tool call). At most one tool call and two model steps;
-the response is a body-free summary and a citation appears only when the
-tool leg granted one in this request. A completed arm also publishes one
+before the single tool call). An optional ``case_id`` selects one case from
+  the deployment allowlist (``APP_CASE_ALLOWLIST_JSON``); an unapproved case
+  is rejected before any model or tool work. At most one tool call and two
+  model steps; the response is a body-free summary and a citation appears
+  only when the tool leg granted one in this request. A completed arm also
+  publishes one
 claim-level producer-schema bundle minted from that same delivery into
 the app-owned bundle store; the response itself stays body-free.
 - ``POST /probe/producer-output`` -- one claim-level producer run with no
@@ -569,8 +572,13 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     os.environ,
                     model_transport=_urllib_transport,
                     discover_tool=lambda: route.discover_tool(os.environ),
-                    mcp_run=lambda args: route.run_mcp_probe(args, env=os.environ),
+                    mcp_run=lambda args, case_pin: route.run_mcp_probe(
+                        args, env=os.environ, case_pin=case_pin
+                    ),
                     validate_arguments=route.validate_arguments,
+                    resolve_case=lambda case_id: route.resolve_case_pin(
+                        os.environ, case_id
+                    ),
                     bundle_store=_producer_bundle_store(),
                 ),
             )

@@ -1,6 +1,9 @@
 """Bounded model-and-tool investigation probe for the pinned timeline slice.
 
-One closed request body selects exactly one arm:
+One closed request body selects exactly one arm and, optionally, one
+approved case by ``case_id``, resolved from the deployment allowlist
+before any model or tool work; unapproved cases are rejected with no
+tool call. Without ``case_id`` the default approved case applies.
 
 - ``direct`` -- programmatic tool call only, no model step (the same closed
   call the MCP probe route makes);
@@ -37,15 +40,15 @@ publishes nothing -- the store is never called on those paths.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 
-MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
-USER_AGENT = "ai-incident-commander/1.0"
 INVESTIGATE_MAX_TOKENS = 512
 # Step 2 (the post-tool answer in preload, the schema re-proposal in
 # on-demand) carries its own finite budget: the shared 512 baseline
@@ -53,7 +56,6 @@ INVESTIGATE_MAX_TOKENS = 512
 # deployment-configurable through the environment pin below.
 INVESTIGATE_STEP2_MAX_TOKENS = 2048
 STEP2_MAX_TOKENS_ENV = "APP_STEP2_MAX_TOKENS"
-INVESTIGATE_MODEL_TIMEOUT_S = 60.0
 MAX_TOOL_CALLS = 1
 
 # Claim-level publish contract, mirroring the producer-output schema: one
@@ -74,7 +76,6 @@ QUESTION = (
     "name remaining unknowns, and propose one read-only diagnostic step. "
     "Do not assert causation without evidence."
 )
-TOOL_NAME = "read_incident_timeline_v1"
 CLOSED_ARGUMENTS = {
     "p_evidence_type": "ALERT_EVENT",
     "p_service_id": "checkout-api",
@@ -92,11 +93,44 @@ def _resolve_step2_max_tokens(env: Mapping[str, str]) -> int:
         return INVESTIGATE_STEP2_MAX_TOKENS
     return max(resolved, INVESTIGATE_MAX_TOKENS)
 
-ModelTransport = Callable[[str, bytes, Mapping[str, str], float], tuple[int, Mapping[str, object]]]
 DiscoverTool = Callable[[], Mapping[str, object]]
-McpRun = Callable[[Mapping[str, str]], Mapping[str, object]]
-ValidateArguments = Callable[[object], dict[str, str]]
+McpRun = Callable[
+    [Mapping[str, str], Mapping[str, object] | None], Mapping[str, object]
+]
+ValidateArguments = Callable[
+    [object, Mapping[str, object] | None], dict[str, str]
+]
+CaseResolver = Callable[[object], Mapping[str, object]]
 BundleStore = Callable[[Mapping[str, object]], Mapping[str, object]]
+
+
+def _load_model_leg():
+    """Load the sibling model-leg module without changing the import path."""
+    _spec = importlib.util.spec_from_file_location(
+        "incident_model_leg", Path(__file__).with_name("model_leg.py")
+    )
+    _module = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_module)
+    return _module
+
+
+_model_leg = _load_model_leg()
+MODEL_ROUTE_URL = _model_leg.MODEL_ROUTE_URL
+USER_AGENT = _model_leg.USER_AGENT
+INVESTIGATE_MODEL_TIMEOUT_S = _model_leg.MODEL_TIMEOUT_S
+TOOL_NAME = _model_leg.TOOL_NAME
+ModelTransport = _model_leg.ModelTransport
+_Model = _model_leg.ModelLeg
+_tool_last_name = _model_leg.tool_last_name
+_parse_proposed = _model_leg.parse_proposed
+_first_tool_call = _model_leg.first_tool_call
+_step_record = _model_leg.step_record
+_name_only_schema = _model_leg.name_only_schema
+
+
+def _full_schema(argument_names: object) -> dict[str, object]:
+    """Discovered-schema spec restricted to this probe's closed arguments."""
+    return _model_leg.full_schema(argument_names, CLOSED_ARGUMENTS)
 
 
 def _utc_now() -> str:
@@ -108,167 +142,48 @@ def _digest(value: Mapping[str, object]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _tool_last_name(name: object) -> str:
-    if not isinstance(name, str) or not name:
-        return ""
-    return name.replace("__", ".").rsplit(".", 1)[-1]
+def _resolve_requested_case(
+    resolve_case: CaseResolver | None, requested: object
+) -> tuple[Mapping[str, object] | None, str | None]:
+    """Resolve the caller-named case; ``(None, None)`` means the default pin.
+
+    Without an injected resolver no caller id is ever trusted, and with one
+    it must come back from the deployment allowlist. Closed ``CASE_`` reasons
+    from the resolver pass through; anything else fails closed.
+    """
+    if resolve_case is None:
+        return (None, None) if requested is None else (None, "CASE_NOT_ALLOWLISTED")
+    try:
+        pin = resolve_case(requested)
+    except Exception as error:
+        reason = getattr(error, "reason", None)
+        closed = reason if isinstance(reason, str) and reason.startswith("CASE_") else None
+        return None, closed or "CASE_NOT_ALLOWLISTED"
+    if not isinstance(pin, Mapping) or not pin:
+        return None, "CASE_PIN_MISMATCH"
+    return pin, None
 
 
-def _usage(body: Mapping[str, object]) -> dict[str, int]:
-    raw = body.get("usage")
-    usage = raw if isinstance(raw, Mapping) else {}
-    out: dict[str, int] = {}
-    for provider_key, key in (
-        ("prompt_tokens", "input_tokens"),
-        ("completion_tokens", "output_tokens"),
-        ("total_tokens", "total_tokens"),
-    ):
-        value = usage.get(provider_key)
-        out[key] = value if isinstance(value, int) and not isinstance(value, bool) else 0
-    return out
+def _validate_or_reason(
+    validate_arguments: ValidateArguments,
+    value: object,
+    case_pin: Mapping[str, object] | None,
+) -> tuple[dict[str, str] | None, str | None]:
+    """Validate closed arguments against the pin; closed reasons pass through."""
+    try:
+        return validate_arguments(value, case_pin), None
+    except Exception as error:
+        reason = getattr(error, "reason", None)
+        closed = reason if isinstance(reason, str) and reason.startswith("CASE_") else None
+        return None, closed or "ARGS_OUT_OF_CONTRACT"
 
 
-def _full_schema(argument_names: object) -> dict[str, object]:
-    """OpenAI function schema built only from discovered closed arguments."""
-    discovered = (
-        {name for name in argument_names if isinstance(name, str)}
-        if isinstance(argument_names, (list, tuple, set))
-        else set()
-    )
-    keys = sorted(discovered & set(CLOSED_ARGUMENTS)) or sorted(CLOSED_ARGUMENTS)
-    properties = {
-        key: {"type": "string", "enum": [CLOSED_ARGUMENTS[key]]} for key in keys
-    }
-    return {
-        "type": "function",
-        "function": {
-            "name": TOOL_NAME,
-            "parameters": {
-                "type": "object",
-                "properties": properties,
-                "required": keys,
-                "additionalProperties": False,
-            },
-        },
-    }
-
-
-def _name_only_schema() -> dict[str, object]:
-    """First-step on-demand spec: the tool name, deliberately no schema."""
-    return {"type": "function", "function": {"name": TOOL_NAME}}
-
-
-def _parse_proposed(raw: object) -> dict[str, object] | None:
-    """Parse provider tool arguments; keep only closed scalar shapes."""
-    parsed: object = raw
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            return None
-    if not isinstance(parsed, Mapping):
-        return None
-    out: dict[str, object] = {}
-    for key, value in parsed.items():
-        if not isinstance(key, str):
-            return None
-        if isinstance(value, str):
-            out[key] = value[:128]
-        elif isinstance(value, int) and not isinstance(value, bool):
-            out[key] = value
-        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-            out[key] = list(value)[:8]
-        else:
-            return None
-    return out
-
-
-def _first_tool_call(body: Mapping[str, object]) -> dict[str, object] | None:
-    choices = body.get("choices")
-    first = choices[0] if isinstance(choices, list) and choices else {}
-    message = first.get("message") if isinstance(first, Mapping) else None
-    if not isinstance(message, Mapping):
-        return None
-    calls = message.get("tool_calls")
-    if not isinstance(calls, list) or not calls:
-        return None
-    call = calls[0] if isinstance(calls[0], Mapping) else {}
-    function = call.get("function") if isinstance(call, Mapping) else None
-    if not isinstance(function, Mapping):
-        return None
-    return {
-        "id": call.get("id") if isinstance(call.get("id"), str) else "",
-        "name": function.get("name"),
-        "arguments": function.get("arguments"),
-        "message": message,
-    }
-
-
-def _step_record(step: int, body: Mapping[str, object], latency_ms: int, call: Mapping[str, object] | None) -> dict[str, object]:
-    choices = body.get("choices")
-    first = choices[0] if isinstance(choices, list) and choices else {}
-    finish = first.get("finish_reason") if isinstance(first, Mapping) else None
-    record: dict[str, object] = {
-        "step": step,
-        "latency_ms": latency_ms,
-        "finish_reason": finish if isinstance(finish, str) else "OTHER",
-        "usage": _usage(body),
-        "tool_call_present": call is not None,
-    }
-    if call is not None:
-        record["protocol_call_id"] = call.get("id", "")
-        record["proposed_tool_name"] = _tool_last_name(call.get("name"))
-        record["proposed_arguments"] = _parse_proposed(call.get("arguments"))
-    return record
-
-
-class _Model:
-    """One bounded chat-completions leg; never returns provider content."""
-
-    def __init__(self, env: Mapping[str, str], transport: ModelTransport, clock: Callable[[], float]) -> None:
-        self._env = env
-        self._transport = transport
-        self._clock = clock
-
-    def available(self) -> bool:
-        return bool(self._env.get("MODEL_API_KEY")) and bool(self._env.get("APP_MODEL_ID"))
-
-    def call(
-        self,
-        messages: list[dict[str, object]],
-        *,
-        tools: list[dict[str, object]] | None = None,
-        max_tokens: int = INVESTIGATE_MAX_TOKENS,
-    ) -> tuple[int, Mapping[str, object], int]:
-        payload: dict[str, object] = {
-            "model": self._env.get("APP_MODEL_ID", ""),
-            "messages": messages,
-            "max_tokens": max_tokens,
-        }
-        if tools is not None:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-        headers = {
-            "Authorization": f"Bearer {self._env.get('MODEL_API_KEY', '')}",
-            "Content-Type": "application/json",
-            "x-opencode-session": "ses_" + uuid.uuid4().hex,
-            "User-Agent": USER_AGENT,
-        }
-        started = self._clock()
-        try:
-            status, body = self._transport(
-                MODEL_ROUTE_URL,
-                json.dumps(payload).encode("utf-8"),
-                headers,
-                INVESTIGATE_MODEL_TIMEOUT_S,
-            )
-        except Exception:
-            return 0, {}, round((self._clock() - started) * 1000)
-        return status, body, round((self._clock() - started) * 1000)
-
-
-def _execute_tool_leg(mcp_run: McpRun, validated: Mapping[str, str]) -> dict[str, object]:
-    result = mcp_run(validated)
+def _execute_tool_leg(
+    mcp_run: McpRun,
+    validated: Mapping[str, str],
+    case_pin: Mapping[str, object] | None,
+) -> dict[str, object]:
+    result = mcp_run(validated, case_pin)
     if result.get("status") != "OK":
         return {
             "status": result.get("status") if isinstance(result.get("status"), str) else "REJECTED",
@@ -327,6 +242,7 @@ def _publish_claim(
     started_all: float,
     started_at_utc: str,
     clock: Callable[[], float],
+    case_pin: Mapping[str, object] | None,
     bundle_store: BundleStore | None,
 ) -> dict[str, object]:
     """Publish one claim-level bundle from this run's own tool delivery.
@@ -370,6 +286,11 @@ def _publish_claim(
         and ref_id
     ):
         return not_published("MALFORMED_DELIVERY")
+    pin = case_pin or {}
+    if pin.get("incident_id") not in (None, incident_id):
+        return not_published("CASE_PIN_MISMATCH")
+    bundle_split = pin.get("split") if isinstance(pin.get("split"), str) and pin.get("split") else "dev"
+    bundle_case_id = pin.get("case_id") if isinstance(pin.get("case_id"), str) and pin.get("case_id") else incident_id
 
     duration_ms = round((clock() - started_all) * 1000)
     trace_event = {
@@ -378,6 +299,8 @@ def _publish_claim(
         "mcp_run_id": leg.get("run_id") if isinstance(leg.get("run_id"), str) else None,
         "mcp_call_id": leg.get("mcp_call_id") if isinstance(leg.get("mcp_call_id"), str) else None,
         "mode": mode,
+        "case_id": bundle_case_id,
+        "split": bundle_split,
         "citation_id": citation_id,
         "ref_id": ref_id,
         "evidence_id": evidence_id,
@@ -389,8 +312,8 @@ def _publish_claim(
         "join_fields": ("run_id", "mcp_call_id", "citation_id", "ref_id"),
     }
     case = {
-        "case_id": incident_id,
-        "split": "dev",
+        "case_id": bundle_case_id,
+        "split": bundle_split,
         "status": "PUBLISHED",
         "pins": {
             "incident_id": incident_id,
@@ -427,7 +350,7 @@ def _publish_claim(
         "metrics": {"end_to_end_ms": duration_ms, "tool_calls": 1},
         "trace_event": trace_event,
     }
-    bundle = {"schema": PRODUCER_SCHEMA, "split": "dev", "cases": [case]}
+    bundle = {"schema": PRODUCER_SCHEMA, "split": bundle_split, "cases": [case]}
     try:
         stored = bundle_store(bundle)
     except Exception:
@@ -456,9 +379,15 @@ def run_investigate(
     mcp_run: McpRun,
     validate_arguments: ValidateArguments,
     clock: Callable[[], float] = time.monotonic,
+    resolve_case: CaseResolver | None = None,
     bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
-    """Run one bounded investigation arm and return a body-free summary."""
+    """Run one bounded investigation arm and return a body-free summary.
+
+    The optional ``case_id`` body field is resolved against the approved
+    allowlist before any model or tool work; an unapproved or malformed id
+    rejects the request with zero tool calls and nothing published.
+    """
     started_all = clock()
     run_id = "run_" + uuid.uuid4().hex
     step2_max_tokens = _resolve_step2_max_tokens(env)
@@ -502,16 +431,34 @@ def run_investigate(
 
     if (
         not isinstance(body, Mapping)
-        or set(body) != {"mode"}
+        or set(body) not in ({"mode"}, {"mode", "case_id"})
         or body.get("mode") not in MODES
     ):
         return finish({})
     mode = str(body["mode"])
     base["mode"] = mode
 
+    case_pin, case_reason = _resolve_requested_case(resolve_case, body.get("case_id"))
+    if case_reason is not None:
+        return finish({"reason": case_reason})
+    if case_pin is not None:
+        pins = dict(base["pins"])
+        pins["case_id"] = case_pin.get("case_id", "")
+        pins["split"] = case_pin.get("split", "")
+        pins["closed_arguments"] = {
+            "p_evidence_type": case_pin.get("evidence_type", ""),
+            "p_service_id": case_pin.get("service_id", ""),
+        }
+        base["pins"] = pins
+
     if mode == "direct":
         leg_started = clock()
-        leg = _execute_tool_leg(mcp_run, validate_arguments({}))
+        validated_direct, validate_reason = _validate_or_reason(
+            validate_arguments, {}, case_pin
+        )
+        if validate_reason is not None:
+            return finish({"reason": validate_reason})
+        leg = _execute_tool_leg(mcp_run, validated_direct or {}, case_pin)
         extra: dict[str, object] = {
             "status": "OK" if leg["status"] == "OK" else "FAILED_MCP",
             "reason": "NONE" if leg["status"] == "OK" else leg.get("reason"),
@@ -531,6 +478,7 @@ def run_investigate(
                 started_all=started_all,
                 started_at_utc=str(base["observed_at"]),
                 clock=clock,
+                case_pin=case_pin,
                 bundle_store=bundle_store,
             )
         return finish(extra)
@@ -646,15 +594,21 @@ def run_investigate(
         return finish(
             {"status": "REJECTED", "reason": "ARGS_UNPARSEABLE", "phases": phases, "model_steps": steps}
         )
-    try:
-        validated = validate_arguments(proposed)
-    except Exception:
+    validated, validate_reason = _validate_or_reason(
+        validate_arguments, proposed, case_pin
+    )
+    if validate_reason is not None:
         return finish(
-            {"status": "REJECTED", "reason": "ARGS_OUT_OF_CONTRACT", "phases": phases, "model_steps": steps}
+            {
+                "status": "REJECTED",
+                "reason": validate_reason,
+                "phases": phases,
+                "model_steps": steps,
+            }
         )
 
     tool_started = clock()
-    leg = _execute_tool_leg(mcp_run, validated)
+    leg = _execute_tool_leg(mcp_run, validated or {}, case_pin)
     tool_leg_ms = round((clock() - tool_started) * 1000)
     if leg["status"] != "OK":
         return finish(
@@ -691,6 +645,7 @@ def run_investigate(
                     started_all=started_all,
                     started_at_utc=str(base["observed_at"]),
                     clock=clock,
+                    case_pin=case_pin,
                     bundle_store=bundle_store,
                 ),
                 "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
@@ -741,6 +696,7 @@ def run_investigate(
             started_all=started_all,
             started_at_utc=str(base["observed_at"]),
             clock=clock,
+            case_pin=case_pin,
             bundle_store=bundle_store,
         )
     return finish(extra)
@@ -754,6 +710,7 @@ def run_investigate_request(
     discover_tool: DiscoverTool,
     mcp_run: McpRun,
     validate_arguments: ValidateArguments,
+    resolve_case: CaseResolver | None = None,
     bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
     """HTTP entry point: the closed body allowlist is enforced inside."""
@@ -764,5 +721,6 @@ def run_investigate_request(
         discover_tool=discover_tool,
         mcp_run=mcp_run,
         validate_arguments=validate_arguments,
+        resolve_case=resolve_case,
         bundle_store=bundle_store,
     )

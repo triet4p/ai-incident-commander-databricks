@@ -36,6 +36,12 @@ ENV = {
 }
 SECRET_TEXT = "PROVIDER_SECRET_MUST_NOT_LEAK"
 CLOSED = {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
+# Inline fake delivery mirroring the pinned-slice identifiers the producer
+# tests use; no project data is read here.
+INCIDENT_ID = "incident-5241db878f60ca5dc457b525"
+EVIDENCE_ID = "alert-event-7833dcfaab20766eff32d196"
+PAYLOAD_SHA = "1c8e6950a19eb39ccbb743ba36eaf068c1ed392b9dfb3fc63dff32872e80323f"
+SOURCE_POINTER = "ai_incident_commander.gold_layer.incident_timeline@batch-53eee30947ff7e5efef6a515"
 
 
 def tool_call_body(arguments: object, *, name: str = inv.TOOL_NAME) -> dict:
@@ -79,9 +85,18 @@ def answer_body() -> dict:
 class Harness:
     """Fake legs recording call order and payloads."""
 
-    def __init__(self, replies: list[dict], *, mcp_status: str = "OK") -> None:
+    def __init__(
+        self,
+        replies: list[dict],
+        *,
+        mcp_status: str = "OK",
+        published: dict | None = None,
+        with_citation: bool = True,
+    ) -> None:
         self.replies = list(replies)
         self.mcp_status = mcp_status
+        self.published = published or {}
+        self.with_citation = with_citation
         self.order: list[str] = []
         self.payloads: list[dict] = []
         self.mcp_args: list[dict] = []
@@ -106,6 +121,18 @@ class Harness:
                 "mcp_call_id": "call_fake_mcp",
                 "arguments_applied": {},
             }
+        row = {
+            "incident_id": INCIDENT_ID,
+            "evidence_type": "ALERT_EVENT",
+            "evidence_id": EVIDENCE_ID,
+            "environment_id": "synthetic-production",
+            "service_id": "checkout-api",
+            "source_batch_id": "batch-53eee30947ff7e5efef6a515",
+            "payload_sha256": PAYLOAD_SHA,
+            "diagnostic_cutoff_utc": "2030-04-15T14:20:00Z",
+            "observation": SECRET_TEXT,
+        }
+        row.update(self.published)
         return {
             "status": "OK",
             "reason": "NONE",
@@ -113,11 +140,16 @@ class Harness:
             "mcp_call_id": "call_fake_mcp",
             "arguments_applied": dict(args),
             "row_count": 1,
-            "reference": {"ref_id": "ref_fake123"},
-            "citation": {"citation_id": "cite_fake123", "ref_id": "ref_fake123"},
+            "result": row,
+            "reference": {"ref_id": "ref_fake123", "source_pointer": SOURCE_POINTER},
+            "citation": (
+                {"citation_id": "cite_fake123", "ref_id": "ref_fake123"}
+                if self.with_citation
+                else {}
+            ),
         }
 
-    def run(self, body, env=None):
+    def run(self, body, env=None, bundle_store=None):
         return inv.run_investigate(
             ENV if env is None else env,
             body,
@@ -125,7 +157,27 @@ class Harness:
             discover_tool=self.discover,
             mcp_run=self.mcp_run,
             validate_arguments=route.validate_arguments,
+            bundle_store=bundle_store,
         )
+
+
+class FakeBundleStore:
+    """Records published bundles; can simulate a closed store failure."""
+
+    def __init__(self, *, stored: bool = True, raises: bool = False) -> None:
+        self.bundles: list[dict] = []
+        self._stored = stored
+        self._raises = raises
+
+    def __call__(self, bundle):
+        self.bundles.append(bundle)
+        if self._raises:
+            raise RuntimeError("STORE_DOWN_DETAIL")
+        return {
+            "stored": self._stored,
+            "bundle_version": 7 if self._stored else None,
+            "bundle_sha256": "f" * 64 if self._stored else None,
+        }
 
 
 def test_body_allowlist_rejects_anything_but_closed_mode():
@@ -393,3 +445,133 @@ def test_on_demand_step2_truncation_distinguishes_old_baseline_from_new_pin():
     assert result_ok["model_steps"][1]["finish_reason"] == "tool_calls"
     assert result_ok["model_steps"][1]["proposed_arguments"] == CLOSED
     assert completed.mcp_args == [CLOSED]
+
+
+def _assert_published_claim(result, store: FakeBundleStore, mode: str) -> None:
+    publish = result["claim_publish"]
+    assert publish["status"] == "PUBLISHED"
+    assert publish["reason"] == "NONE"
+    assert publish["schema"] == "answer-producer-output/v1"
+    assert publish["claims"] == 1
+    assert publish["citation_id"] == "cite_fake123"
+    assert publish["bundle_version"] == 7
+    assert publish["bundle_sha256"] == "f" * 64
+    assert len(store.bundles) == 1
+    bundle = store.bundles[0]
+    assert bundle["schema"] == "answer-producer-output/v1"
+    assert bundle["split"] == "dev"
+    case = bundle["cases"][0]
+    assert case["status"] == "PUBLISHED"
+    assert case["case_id"] == INCIDENT_ID
+    assert case["split"] == "dev"
+    assert case["claims"] == [
+        {
+            "claim_id": f"claim_{EVIDENCE_ID}",
+            "section": "TIMELINE",
+            "citations": [{"citation_id": "cite_fake123", "evidence_key": EVIDENCE_ID}],
+        }
+    ]
+    assert case["grants"] == {"cite_fake123": EVIDENCE_ID}
+    assert case["delivered_evidence_keys"] == [EVIDENCE_ID]
+    pins = case["pins"]
+    assert pins["run_id"] == result["run_id"]
+    assert pins["mcp_run_id"] == "run_fake_mcp"
+    assert pins["mcp_call_id"] == "call_fake_mcp"
+    assert pins["mode"] == mode
+    assert pins["incident_id"] == INCIDENT_ID
+    trace = case["trace_event"]
+    assert trace["run_id"] == result["run_id"]
+    assert trace["mcp_call_id"] == "call_fake_mcp"
+    assert trace["citation_id"] == "cite_fake123"
+    assert trace["ref_id"] == "ref_fake123"
+    assert trace["evidence_id"] == EVIDENCE_ID
+    # Neither the stored bundle nor the operational summary may carry row
+    # content or provider text: identifiers and hashes only.
+    assert SECRET_TEXT not in json.dumps(bundle)
+    assert SECRET_TEXT not in json.dumps(result)
+
+
+def test_each_completed_arm_publishes_claim_from_its_own_delivery():
+    direct_store = FakeBundleStore()
+    direct = Harness([]).run({"mode": "direct"}, bundle_store=direct_store)
+    assert direct["status"] == "OK"
+    _assert_published_claim(direct, direct_store, "direct")
+
+    preload_store = FakeBundleStore()
+    preload_harness = Harness([tool_call_body(CLOSED), answer_body()])
+    preload = preload_harness.run({"mode": "preload"}, bundle_store=preload_store)
+    assert preload["status"] == "COMPLETED"
+    _assert_published_claim(preload, preload_store, "preload")
+
+    on_demand_store = FakeBundleStore()
+    on_demand_harness = Harness([tool_call_body({}), tool_call_body(CLOSED)])
+    on_demand = on_demand_harness.run({"mode": "on-demand"}, bundle_store=on_demand_store)
+    assert on_demand["status"] == "COMPLETED"
+    _assert_published_claim(on_demand, on_demand_store, "on-demand")
+
+    # Each arm's bundle is keyed to its own run, never a shared summary.
+    runs = {
+        direct_store.bundles[0]["cases"][0]["pins"]["run_id"],
+        preload_store.bundles[0]["cases"][0]["pins"]["run_id"],
+        on_demand_store.bundles[0]["cases"][0]["pins"]["run_id"],
+    }
+    assert len(runs) == 3
+
+
+def test_completed_arm_without_store_publishes_nothing():
+    result = Harness([]).run({"mode": "direct"})
+    assert result["status"] == "OK"
+    assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+    assert result["claim_publish"]["reason"] == "NO_STORE"
+    assert result["claim_publish"]["claims"] == 0
+
+
+def test_malformed_delivery_publishes_nothing_and_skips_store():
+    store = FakeBundleStore()
+    harness = Harness([], published={"payload_sha256": "not-a-sha256"})
+    result = harness.run({"mode": "direct"}, bundle_store=store)
+    assert result["status"] == "OK"
+    assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+    assert result["claim_publish"]["reason"] == "MALFORMED_DELIVERY"
+    assert store.bundles == []
+
+
+def test_mcp_rejection_publishes_nothing():
+    store = FakeBundleStore()
+    harness = Harness([tool_call_body(CLOSED)], mcp_status="REJECTED")
+    result = harness.run({"mode": "preload"}, bundle_store=store)
+    assert result["status"] == "FAILED_MCP"
+    assert result["claim_publish"]["reason"] == "NOT_ATTEMPTED"
+    assert store.bundles == []
+
+
+def test_truncated_step2_publishes_nothing():
+    store = FakeBundleStore()
+    harness = _CapEnforcingHarness(needed=900)
+    env = {**ENV, inv.STEP2_MAX_TOKENS_ENV: str(inv.INVESTIGATE_MAX_TOKENS)}
+    result = harness.run({"mode": "preload"}, env=env, bundle_store=store)
+    assert result["status"] == "FAILED_MODEL_STEP2"
+    assert result["claim_publish"]["reason"] == "NOT_ATTEMPTED"
+    assert store.bundles == []
+
+
+def test_missing_citation_grant_publishes_nothing_and_skips_store():
+    store = FakeBundleStore()
+    harness = Harness([], with_citation=False)
+    result = harness.run({"mode": "direct"}, bundle_store=store)
+    assert result["status"] == "OK"
+    assert result["citation_granted"] is False
+    assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+    assert result["claim_publish"]["reason"] == "CITATION_NOT_GRANTED"
+    assert result["claim_publish"]["claims"] == 0
+    assert store.bundles == []
+
+
+def test_store_failure_is_closed_and_publishes_nothing():
+    for store in (FakeBundleStore(raises=True), FakeBundleStore(stored=False)):
+        result = Harness([]).run({"mode": "direct"}, bundle_store=store)
+        assert result["status"] == "OK"
+        assert result["claim_publish"]["status"] == "NOT_PUBLISHED"
+        assert result["claim_publish"]["reason"] == "STORE_UNAVAILABLE"
+        assert result["claim_publish"]["claims"] == 0
+        assert "STORE_DOWN_DETAIL" not in json.dumps(result)

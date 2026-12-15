@@ -20,15 +20,25 @@ configurable via APP_STEP2_MAX_TOKENS and never below the step-1 baseline),
 closed tool arguments validated against the same
 pins as the MCP route, and a citation is reported only when the tool leg
 itself granted one. The response is body-free: identifiers, hashes,
-counts, timings and finish-reason classes only -- never a provider message.
+counts, timings and finish-reason class only -- never a provider message.
 A rejected leg stops the arm fail-closed; nothing is retried and no result
 is seeded: every value comes from a live leg in this request.
+
+A completed arm also publishes one claim-level bundle in the producer
+schema (``answer-producer-output/v1``) minted from its own tool delivery:
+one ``TIMELINE`` claim citing the citation the leg actually granted for
+the evidence it actually delivered. The bundle goes only to the injected
+app-owned store; the response stays body-free and carries only the closed
+``claim_publish`` outcome (status, counts, join keys, bundle hash). An arm
+that did not complete, a delivery without a grant, or a malformed delivery
+publishes nothing -- the store is never called on those paths.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -45,6 +55,15 @@ INVESTIGATE_STEP2_MAX_TOKENS = 2048
 STEP2_MAX_TOKENS_ENV = "APP_STEP2_MAX_TOKENS"
 INVESTIGATE_MODEL_TIMEOUT_S = 60.0
 MAX_TOOL_CALLS = 1
+
+# Claim-level publish contract, mirroring the producer-output schema: one
+# fact claim per validated delivered evidence item, section ``TIMELINE``,
+# citing the citation granted in this same run.
+PRODUCER_SCHEMA = "answer-producer-output/v1"
+CLAIM_SECTION = "TIMELINE"
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_KIND = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 # Pinned question and closed tool arguments. Values mirror the MCP route
 # module's closed arguments and the dispatcher case pins; a caller cannot
@@ -77,6 +96,7 @@ ModelTransport = Callable[[str, bytes, Mapping[str, str], float], tuple[int, Map
 DiscoverTool = Callable[[], Mapping[str, object]]
 McpRun = Callable[[Mapping[str, str]], Mapping[str, object]]
 ValidateArguments = Callable[[object], dict[str, str]]
+BundleStore = Callable[[Mapping[str, object]], Mapping[str, object]]
 
 
 def _utc_now() -> str:
@@ -259,9 +279,19 @@ def _execute_tool_leg(mcp_run: McpRun, validated: Mapping[str, str]) -> dict[str
             "citation_id": None,
             "row_count": 0,
             "citation_granted": False,
+            "incident_id": None,
+            "evidence_id": None,
+            "evidence_type": None,
+            "payload_sha256": None,
+            "environment_id": None,
+            "service_id": None,
+            "source_batch_id": None,
+            "diagnostic_cutoff_utc": None,
+            "source_pointer": None,
         }
     reference = result.get("reference") if isinstance(result.get("reference"), Mapping) else {}
     citation = result.get("citation") if isinstance(result.get("citation"), Mapping) else {}
+    published = result.get("result") if isinstance(result.get("result"), Mapping) else {}
     return {
         "status": "OK",
         "reason": "NONE",
@@ -273,6 +303,147 @@ def _execute_tool_leg(mcp_run: McpRun, validated: Mapping[str, str]) -> dict[str
         "row_count": result.get("row_count"),
         "citation_granted": isinstance(citation.get("citation_id"), str) and bool(citation.get("citation_id")),
         "published_ref_id": reference.get("ref_id"),
+        # Closed delivery fields the claim publisher validates before it
+        # mints anything; identifiers and hashes only, never row content.
+        "incident_id": published.get("incident_id"),
+        "evidence_id": published.get("evidence_id"),
+        "evidence_type": published.get("evidence_type"),
+        "payload_sha256": published.get("payload_sha256"),
+        "environment_id": published.get("environment_id"),
+        "service_id": published.get("service_id"),
+        "source_batch_id": published.get("source_batch_id"),
+        "diagnostic_cutoff_utc": published.get("diagnostic_cutoff_utc"),
+        "source_pointer": reference.get("source_pointer"),
+    }
+
+
+def _publish_claim(
+    *,
+    leg: Mapping[str, object],
+    mode: str,
+    run_id: str,
+    env: Mapping[str, str],
+    step2_max_tokens: int,
+    started_all: float,
+    started_at_utc: str,
+    clock: Callable[[], float],
+    bundle_store: BundleStore | None,
+) -> dict[str, object]:
+    """Publish one claim-level bundle from this run's own tool delivery.
+
+    Only a completed arm reaches here. The claim is minted from the leg's
+    delivery -- never from summary counts -- and only when every field the
+    claim and citation shapes need is present and closed: a missing grant
+    or a malformed delivery publishes nothing and the store is not called.
+    The returned outcome is body-free (counts, join keys, bundle hash).
+    """
+
+    def text(key: str) -> str:
+        value = leg.get(key)
+        return value if isinstance(value, str) else ""
+
+    def not_published(reason: str) -> dict[str, object]:
+        return {
+            "status": "NOT_PUBLISHED",
+            "reason": reason,
+            "schema": PRODUCER_SCHEMA,
+            "claims": 0,
+            "citation_id": None,
+            "bundle_version": None,
+            "bundle_sha256": None,
+        }
+
+    if bundle_store is None:
+        return not_published("NO_STORE")
+    citation_id = text("citation_id")
+    if not leg.get("citation_granted") or not citation_id:
+        return not_published("CITATION_NOT_GRANTED")
+    evidence_id = text("evidence_id")
+    incident_id = text("incident_id")
+    ref_id = text("result_ref_id")
+    if not (
+        _ID.fullmatch(evidence_id)
+        and _ID.fullmatch(incident_id)
+        and _KIND.fullmatch(text("evidence_type"))
+        and _HEX64.fullmatch(text("payload_sha256"))
+        and text("source_pointer")
+        and ref_id
+    ):
+        return not_published("MALFORMED_DELIVERY")
+
+    duration_ms = round((clock() - started_all) * 1000)
+    trace_event = {
+        "kind": "INVESTIGATE_RUN",
+        "run_id": run_id,
+        "mcp_run_id": leg.get("run_id") if isinstance(leg.get("run_id"), str) else None,
+        "mcp_call_id": leg.get("mcp_call_id") if isinstance(leg.get("mcp_call_id"), str) else None,
+        "mode": mode,
+        "citation_id": citation_id,
+        "ref_id": ref_id,
+        "evidence_id": evidence_id,
+        "started_at_utc": started_at_utc,
+        "finished_at_utc": _utc_now(),
+        "duration_ms": duration_ms,
+        "tool_calls": 1,
+        "app_config_version": env.get("APP_CONFIG_VERSION", ""),
+        "join_fields": ("run_id", "mcp_call_id", "citation_id", "ref_id"),
+    }
+    case = {
+        "case_id": incident_id,
+        "split": "dev",
+        "status": "PUBLISHED",
+        "pins": {
+            "incident_id": incident_id,
+            "environment_id": text("environment_id") or None,
+            "service_id": text("service_id") or None,
+            "batch_id": text("source_batch_id") or None,
+            "cutoff_utc": text("diagnostic_cutoff_utc") or None,
+            "run_id": run_id,
+            "mcp_run_id": trace_event["mcp_run_id"],
+            "mcp_call_id": trace_event["mcp_call_id"],
+            "mode": mode,
+            "config_version": env.get("APP_CONFIG_VERSION", ""),
+            "prompt_version": env.get("APP_PROMPT_VERSION", ""),
+            "model_adapter_config_id": env.get("APP_MODEL_ADAPTER_CONFIG_ID", ""),
+            "model_id": env.get("APP_MODEL_ID", ""),
+            "step2_max_tokens": step2_max_tokens,
+            "tool_name": TOOL_NAME,
+        },
+        "claims": [
+            {
+                "claim_id": f"claim_{evidence_id}",
+                "section": CLAIM_SECTION,
+                "citations": [
+                    {"citation_id": citation_id, "evidence_key": evidence_id}
+                ],
+            }
+        ],
+        "grants": {citation_id: evidence_id},
+        "delivered_evidence_keys": [evidence_id],
+        # No memory leg runs on this path, so the delivery is not fresh-
+        # verified here; the trace is complete only as a join record.
+        "trace_complete": False,
+        "gap_claim_present": False,
+        "metrics": {"end_to_end_ms": duration_ms, "tool_calls": 1},
+        "trace_event": trace_event,
+    }
+    bundle = {"schema": PRODUCER_SCHEMA, "split": "dev", "cases": [case]}
+    try:
+        stored = bundle_store(bundle)
+    except Exception:
+        return not_published("STORE_UNAVAILABLE")
+    if not isinstance(stored, Mapping) or stored.get("stored") is not True:
+        return not_published("STORE_UNAVAILABLE")
+    version = stored.get("bundle_version")
+    bundle_sha = stored.get("bundle_sha256")
+    return {
+        "status": "PUBLISHED",
+        "reason": "NONE",
+        "schema": PRODUCER_SCHEMA,
+        "claims": 1,
+        "citation_id": citation_id,
+        "bundle_version": version if isinstance(version, int) else None,
+        "bundle_sha256": bundle_sha if isinstance(bundle_sha, str) else None,
     }
 
 
@@ -285,6 +456,7 @@ def run_investigate(
     mcp_run: McpRun,
     validate_arguments: ValidateArguments,
     clock: Callable[[], float] = time.monotonic,
+    bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
     """Run one bounded investigation arm and return a body-free summary."""
     started_all = clock()
@@ -299,6 +471,17 @@ def run_investigate(
         "model_steps": [],
         "mcp": None,
         "citation_granted": False,
+        # Default outcome for every path that never reaches the publish
+        # step; completed arms replace it with the real publish verdict.
+        "claim_publish": {
+            "status": "NOT_PUBLISHED",
+            "reason": "NOT_ATTEMPTED",
+            "schema": PRODUCER_SCHEMA,
+            "claims": 0,
+            "citation_id": None,
+            "bundle_version": None,
+            "bundle_sha256": None,
+        },
         "pins": {
             "config_version": env.get("APP_CONFIG_VERSION", ""),
             "prompt_version": env.get("APP_PROMPT_VERSION", ""),
@@ -329,17 +512,28 @@ def run_investigate(
     if mode == "direct":
         leg_started = clock()
         leg = _execute_tool_leg(mcp_run, validate_arguments({}))
-        return finish(
-            {
-                "status": "OK" if leg["status"] == "OK" else "FAILED_MCP",
-                "reason": "NONE" if leg["status"] == "OK" else leg.get("reason"),
-                "tool_calls": MAX_TOOL_CALLS,
-                "phases": {"description_phase": "programmatic_no_model"},
-                "tool_leg_ms": round((clock() - leg_started) * 1000),
-                "mcp": leg,
-                "citation_granted": leg["citation_granted"],
-            }
-        )
+        extra: dict[str, object] = {
+            "status": "OK" if leg["status"] == "OK" else "FAILED_MCP",
+            "reason": "NONE" if leg["status"] == "OK" else leg.get("reason"),
+            "tool_calls": MAX_TOOL_CALLS,
+            "phases": {"description_phase": "programmatic_no_model"},
+            "tool_leg_ms": round((clock() - leg_started) * 1000),
+            "mcp": leg,
+            "citation_granted": leg["citation_granted"],
+        }
+        if leg["status"] == "OK":
+            extra["claim_publish"] = _publish_claim(
+                leg=leg,
+                mode=mode,
+                run_id=run_id,
+                env=env,
+                step2_max_tokens=step2_max_tokens,
+                started_all=started_all,
+                started_at_utc=str(base["observed_at"]),
+                clock=clock,
+                bundle_store=bundle_store,
+            )
+        return finish(extra)
 
     model = _Model(env, model_transport, clock)
     if not model.available():
@@ -488,6 +682,17 @@ def run_investigate(
                 "tool_leg_ms": tool_leg_ms,
                 "mcp": leg,
                 "citation_granted": leg["citation_granted"],
+                "claim_publish": _publish_claim(
+                    leg=leg,
+                    mode=mode,
+                    run_id=run_id,
+                    env=env,
+                    step2_max_tokens=step2_max_tokens,
+                    started_all=started_all,
+                    started_at_utc=str(base["observed_at"]),
+                    clock=clock,
+                    bundle_store=bundle_store,
+                ),
                 "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
             }
         )
@@ -507,25 +712,38 @@ def run_investigate(
     http_ok = 200 <= status2 < 300
     truncated = http_ok and steps[-1]["finish_reason"] == "length"
     completed = http_ok and not truncated
-    return finish(
-        {
-            "status": "COMPLETED" if completed else "FAILED_MODEL_STEP2",
-            "reason": (
-                "NONE"
-                if completed
-                else "OUTPUT_TRUNCATED"
-                if truncated
-                else "MODEL_HTTP_ERROR"
-            ),
-            "phases": phases,
-            "model_steps": steps,
-            "tool_calls": 1,
-            "tool_leg_ms": tool_leg_ms,
-            "mcp": leg,
-            "citation_granted": leg["citation_granted"],
-            "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
-        }
-    )
+    extra = {
+        "status": "COMPLETED" if completed else "FAILED_MODEL_STEP2",
+        "reason": (
+            "NONE"
+            if completed
+            else "OUTPUT_TRUNCATED"
+            if truncated
+            else "MODEL_HTTP_ERROR"
+        ),
+        "phases": phases,
+        "model_steps": steps,
+        "tool_calls": 1,
+        "tool_leg_ms": tool_leg_ms,
+        "mcp": leg,
+        "citation_granted": leg["citation_granted"],
+        "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
+    }
+    if completed:
+        # A truncated or failed step-2 answer is not a completed arm, so
+        # nothing is published for it (the default NOT_ATTEMPTED stands).
+        extra["claim_publish"] = _publish_claim(
+            leg=leg,
+            mode=mode,
+            run_id=run_id,
+            env=env,
+            step2_max_tokens=step2_max_tokens,
+            started_all=started_all,
+            started_at_utc=str(base["observed_at"]),
+            clock=clock,
+            bundle_store=bundle_store,
+        )
+    return finish(extra)
 
 
 def run_investigate_request(
@@ -536,6 +754,7 @@ def run_investigate_request(
     discover_tool: DiscoverTool,
     mcp_run: McpRun,
     validate_arguments: ValidateArguments,
+    bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
     """HTTP entry point: the closed body allowlist is enforced inside."""
     return run_investigate(
@@ -545,4 +764,5 @@ def run_investigate_request(
         discover_tool=discover_tool,
         mcp_run=mcp_run,
         validate_arguments=validate_arguments,
+        bundle_store=bundle_store,
     )

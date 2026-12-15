@@ -15,7 +15,7 @@ liệu dự án, không gọi tool, không ghi trace; nó chỉ xuất assertion
 | `app.py` | HTTP server stdlib: `GET /health`, `GET /probe` (assertion runtime + identity hiệu lực qua SDK), `POST /probe/model` (một request model tối thiểu, bỏ thân phản hồi), `GET /probe/mcp/route`, `POST /probe/mcp`, `POST /probe/mcp/denied-principal`, `POST /probe/investigate` và `POST /probe/producer-output`. |
 | `mcp_route.py` | Client của managed MCP endpoint cho UC function: dựng server từ `DatabricksMCPServer.from_uc_function`, chỉ chuyển hai tham số đóng đã validate, kiểm lát cắt trả về và nối output/trace bằng ID cứng. |
 | `producer_output.py` | Compose output producer claim-level (`answer-producer-output/v1`) ngay tại điểm giao hàng: MCP leg giao bằng chứng thật, memory leg ghi+rồi-đọc-lại checkpoint từ chính bằng chứng đó, claim/citation/grants suy từ lượt giao thực tế; không nhận input từ caller. |
-| `investigate_probe.py` | Một lượt điều tra có giới hạn theo một trong ba arm (`direct`/`preload`/`on-demand`): tối đa một tool call và hai model step, tham số tool đóng theo pin của MCP route, citation chỉ khi tool leg tự cấp trong lượt này; response không chứa nội dung provider. |
+| `investigate_probe.py` | Một lượt điều tra có giới hạn theo một trong ba arm (`direct`/`preload`/`on-demand`): tối đa một tool call và hai model step, tham số tool đóng theo pin của MCP route, citation chỉ khi tool leg tự cấp trong lượt này; arm hoàn thành phát một bundle claim-level `answer-producer-output/v1` từ chính delivery của lượt vào store app-owned; response không chứa nội dung provider hay bytes bundle. |
 | `producer_bundle_store.py` | Row versioned của bundle producer trong schema riêng của App trên Lakebase (`incident_memory_app.producer_bundles_v1`): append theo version có guard, đọc row mới nhất cho bước đặt trusted-setup ở phía server; mọi lỗi đóng thành nhãn stage, không lộ token/payload. |
 | `requirements.txt` | Phụ thuộc runtime đã khai báo (`databricks-sdk`, `databricks-langchain`/`langchain`/`mcp` cho managed MCP client). |
 
@@ -142,7 +142,23 @@ Qua URL App (phiên người dùng đã xác thực trên workspace):
   `pins.step2_max_tokens` của tóm tắt. Step 2 của cả hai arm kết thúc
   `length` (bị cắt ở trần) trả `FAILED_MODEL_STEP2`/`OUTPUT_TRUNCATED`,
   không báo `COMPLETED`; với on-demand, truncation dừng trước khi
-  proposal được parse để gọi tool.
+  proposal được parse để gọi tool. Khi arm hoàn thành (`direct` OK,
+  `preload`/`on-demand` `COMPLETED`), route còn phát một bundle claim-level
+  `answer-producer-output/v1` đúc từ chính delivery của lượt đó — một claim
+  `TIMELINE` (`claim_<evidence_id>`) trích citation tool leg đã cấp trong
+  lượt, kèm `grants`, `delivered_evidence_keys`, pins của lượt (run/arm/mcp
+  call) và `trace_event` nối `run_id`/`mcp_call_id`/`citation_id`/`ref_id` —
+  rồi append vào cùng bảng bundle Lakebase app-owned như producer-output;
+  response vẫn body-free, chỉ thêm outcome đóng `claim_publish`
+  (`PUBLISHED`/`NOT_PUBLISHED`, số claim, citation, bundle version/hash).
+  Đường không hoàn thành, step 2 bị cắt, delivery mất grant, delivery
+  thiếu/sai field đóng (evidence id/kind, payload sha, source pointer, ref)
+  đều không publish và store không được gọi; riêng store lỗi thì store đã
+  được gọi nhưng raise hoặc trả `stored=false` nên publish không thành
+  công. Mọi đường này `claim_publish` báo `NOT_PUBLISHED` kèm reason đóng
+  (`STORE_UNAVAILABLE` cho store lỗi), trạng thái arm không đổi. Bundle của
+  investigate không có memory leg nên `trace_complete=false` — nó là bản ghi
+  nối khóa của lượt, không phải bằng chứng fresh-verify như producer-output.
 - `POST /probe/mcp/denied-principal` với cùng body → cùng một lượt probe dưới
   principal thiếu `EXECUTE`: kỳ vọng `REJECTED`/`PERMISSION_DENIED` kèm
   `run_id`/`mcp_call_id`, `result/reference/citation=null` ở cả response lẫn trace. Trước khi chạy ca này, `GET /probe/mcp/route` phải báo

@@ -33,9 +33,11 @@ bounded process it reports:
   ``preload`` whose tool schema reaches the model before its first step,
   or ``on-demand`` whose schema reaches the model only after it selects
   the tool by name, for a second-step re-proposal that is validated
-  before the single tool call). At most one tool call and two model steps;
-  the response is a body-free summary and a citation appears only when the
-  tool leg granted one in this request.
+before the single tool call). At most one tool call and two model steps;
+the response is a body-free summary and a citation appears only when the
+tool leg granted one in this request. A completed arm also publishes one
+claim-level producer-schema bundle minted from that same delivery into
+the app-owned bundle store; the response itself stays body-free.
 - ``POST /probe/producer-output`` -- one claim-level producer run with no
   caller input at all: the closed MCP route delivers the pinned Gold row
   under the app service principal, a checkpoint built from exactly that
@@ -569,6 +571,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     discover_tool=lambda: route.discover_tool(os.environ),
                     mcp_run=lambda args: route.run_mcp_probe(args, env=os.environ),
                     validate_arguments=route.validate_arguments,
+                    bundle_store=_producer_bundle_store(),
                 ),
             )
         elif self.path == "/probe/producer-output":

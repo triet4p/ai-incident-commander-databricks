@@ -19,40 +19,51 @@ except ImportError:  # pragma: no cover - exercised only on compute
     WorkspaceClient = None  # type: ignore[assignment]
     Format = None  # type: ignore[assignment]
 
-FUNCTION_NAME = "ai_incident_commander.gold_layer.read_incident_timeline_v1"
-
-EXPECTED = {
+# One harness serves every pinned timeline-function version: the version is
+# selected by widgets (function_name + the three slice identity fields),
+# each defaulting to the first version so a widget-less run checks that
+# version unchanged. The closed enum pins (evidence type, environment,
+# service) are identical across versions and stay fixed here.
+DEFAULT_FUNCTION_NAME = "ai_incident_commander.gold_layer.read_incident_timeline_v1"
+DEFAULT_EXPECTED = {
     "incident_id": "incident-5241db878f60ca5dc457b525",
-    "evidence_type": "ALERT_EVENT",
     "evidence_id": "alert-event-7833dcfaab20766eff32d196",
-    "environment_id": "synthetic-production",
-    "service_id": "checkout-api",
     "source_batch_id": "batch-53eee30947ff7e5efef6a515",
 }
 
-CASES = (
-    ("positive_default", f"SELECT * FROM {FUNCTION_NAME}()", 1),
-    (
-        "positive_explicit",
-        f"SELECT * FROM {FUNCTION_NAME}('ALERT_EVENT', 'checkout-api')",
-        1,
-    ),
-    (
-        "deny_other_evidence_type",
-        f"SELECT * FROM {FUNCTION_NAME}('METRIC', 'checkout-api')",
-        0,
-    ),
-    (
-        "deny_other_service",
-        f"SELECT * FROM {FUNCTION_NAME}('ALERT_EVENT', 'payments-api')",
-        0,
-    ),
-    (
-        "deny_sql_text_argument",
-        f"SELECT * FROM {FUNCTION_NAME}('ALERT_EVENT'' OR 1=1 --', 'checkout-api')",
-        0,
-    ),
-)
+
+def _widget(name: str, default: str) -> str:
+    try:
+        value = dbutils.widgets.get(name)  # noqa: F821 - compute only
+    except Exception:
+        return default
+    return value or default
+
+
+def _cases(function_name: str):
+    return (
+        ("positive_default", f"SELECT * FROM {function_name}()", 1),
+        (
+            "positive_explicit",
+            f"SELECT * FROM {function_name}('ALERT_EVENT', 'checkout-api')",
+            1,
+        ),
+        (
+            "deny_other_evidence_type",
+            f"SELECT * FROM {function_name}('METRIC', 'checkout-api')",
+            0,
+        ),
+        (
+            "deny_other_service",
+            f"SELECT * FROM {function_name}('ALERT_EVENT', 'payments-api')",
+            0,
+        ),
+        (
+            "deny_sql_text_argument",
+            f"SELECT * FROM {function_name}('ALERT_EVENT'' OR 1=1 --', 'checkout-api')",
+            0,
+        ),
+    )
 
 
 def _run_statement(client, warehouse_id: str, statement: str) -> dict:
@@ -78,15 +89,26 @@ def main() -> None:
     if WorkspaceClient is None:
         raise RuntimeError("databricks-sdk is required on compute")
     warehouse_id = dbutils.widgets.get("warehouse_id")  # noqa: F821 - compute only
+    function_name = _widget("function_name", DEFAULT_FUNCTION_NAME)
+    expected = {
+        "incident_id": _widget("expected_incident_id", DEFAULT_EXPECTED["incident_id"]),
+        "evidence_type": "ALERT_EVENT",
+        "evidence_id": _widget("expected_evidence_id", DEFAULT_EXPECTED["evidence_id"]),
+        "environment_id": "synthetic-production",
+        "service_id": "checkout-api",
+        "source_batch_id": _widget(
+            "expected_source_batch_id", DEFAULT_EXPECTED["source_batch_id"]
+        ),
+    }
     client = WorkspaceClient()
     verdicts = []
-    for name, statement, expected_rows in CASES:
+    for name, statement, expected_rows in _cases(function_name):
         outcome = _run_statement(client, warehouse_id, statement)
         row_count = len(outcome["rows"])
         passed = outcome["state"].endswith("SUCCEEDED") and row_count == expected_rows
         if name.startswith("positive") and passed and outcome["rows"]:
             row = dict(zip(outcome["columns"], outcome["rows"][0], strict=False))
-            passed = all(row.get(key) == value for key, value in EXPECTED.items())
+            passed = all(row.get(key) == value for key, value in expected.items())
         verdicts.append(
             {
                 "case": name,
@@ -96,7 +118,7 @@ def main() -> None:
                 "pass": passed,
             }
         )
-    summary = {"function": FUNCTION_NAME, "cases": verdicts, "pass": all(v["pass"] for v in verdicts)}
+    summary = {"function": function_name, "cases": verdicts, "pass": all(v["pass"] for v in verdicts)}
     print(json.dumps(summary, sort_keys=True))
     dbutils.notebook.exit(json.dumps(summary, sort_keys=True))  # noqa: F821 - compute only
 

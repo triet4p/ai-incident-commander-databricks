@@ -29,9 +29,8 @@ bounded process it reports:
   it classifies fresh against the presented incident/service/batch/snapshot
   and evidence references.
 - ``POST /probe/investigate`` -- one bounded model-and-tool investigation
-  arm selected by a closed request body (``direct`` programmatic call,
-  ``preload`` whose tool schema reaches the model before its first step,
-  or ``on-demand`` whose schema reaches the model only after it selects
+  arm selected by a closed request body (``direct`` programmatic call or
+  ``on-demand``, whose schema reaches the model only after it selects
   the tool by name, for a second-step re-proposal that is validated
 before the single tool call). An optional ``case_id`` selects one case from
   the deployment allowlist (``APP_CASE_ALLOWLIST_JSON``); an unapproved case
@@ -41,18 +40,11 @@ before the single tool call). An optional ``case_id`` selects one case from
   publishes one
 claim-level producer-schema bundle minted from that same delivery into
 the app-owned bundle store; the response itself stays body-free.
-- ``POST /probe/producer-output`` -- one claim-level producer run with no
-  caller input at all: the closed MCP route delivers the pinned Gold row
-  under the app service principal, a checkpoint built from exactly that
-  delivery is appended and read back fresh, both legs are composed into one
-  ``answer-producer-output/v1`` case carrying the granted citation, the
-  delivered evidence keys, memory state and a ``trace_event`` whose join
-  fields appear on both sides of any later readback, and the bundle is
-  persisted as a versioned row in the app-owned Lakebase store. The response
-  is a body-free summary (counts, join keys, hashes); bundle bytes never
-  leave the platform over HTTP. Placing the bundle into the scorer zone
-  stays a separate trusted-setup step that reads the stored row
-  server-side; this route never sees labels.
+  There is no ``/probe/producer-output`` route in this candidate: the
+  legacy demo composer hardcoded the former dev case and its retrieval
+  snapshot and carried no arm pin, so it could neither serve the locked
+  holdout case nor match a keyed placement. Completed investigate arms
+  are the producer path.
 - ``GET /probe/lakebase`` -- one bounded read-only Lakebase round trip: the
   runtime-injected ``PG*`` settings for the bound ``postgres`` resource,
   a short-lived database credential minted by the app service principal
@@ -62,9 +54,9 @@ the app-owned bundle store; the response itself stays body-free.
   from request input.
 
 Business inference stays in the investigation core package; the probes read
-no project data and no labels. The producer-output route reads exactly one
-pinned Gold row through the closed MCP function above and the app-owned
-memory checkpoint built from that delivery -- nothing else.
+no project data and no labels. Every route that can reach the tool
+resolves its case pin against the deployment allowlist first; a route
+with no resolver path serves nothing.
 """
 
 from __future__ import annotations
@@ -98,7 +90,6 @@ USER_AGENT = "ai-incident-commander/1.0"
 _MCP_ROUTE: object | None = None
 _LAKEBASE_PROBE: object | None = None
 _MEMORY_CHECKPOINT: object | None = None
-_PRODUCER_OUTPUT: object | None = None
 _PRODUCER_BUNDLE_STORE: object | None = None
 _INVESTIGATE_PROBE: object | None = None
 
@@ -147,21 +138,6 @@ def _load_memory_checkpoint():
         spec.loader.exec_module(module)
         _MEMORY_CHECKPOINT = module
     return _MEMORY_CHECKPOINT
-
-
-def _load_producer_output():
-    """Load the sibling producer composer without changing imports."""
-    global _PRODUCER_OUTPUT
-    if _PRODUCER_OUTPUT is None:
-        spec = importlib.util.spec_from_file_location(
-            "incident_producer_output", Path(__file__).with_name("producer_output.py")
-        )
-        if spec is None or spec.loader is None:
-            raise RuntimeError("PRODUCER_OUTPUT_UNAVAILABLE")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _PRODUCER_OUTPUT = module
-    return _PRODUCER_OUTPUT
 
 
 def _load_producer_bundle_store():
@@ -223,39 +199,6 @@ def _producer_bundle_store():
         }
 
     return store
-
-
-def _producer_memory_verify():
-    """Build the producer memory leg: append the delivery, then resume it.
-
-    The write payload and resume query arrive fully built by the composer
-    from the MCP delivery; this leg only supplies the bound Lakebase
-    connection factory. A store that cannot be built is reported as a
-    closed state, never as a fallback.
-    """
-    memory = _load_memory_checkpoint()
-
-    def verify(write_payload, resume_query):
-        try:
-            connect = _memory_connect()
-        except memory.StoreUnavailable:
-            return {"state": "STORE_UNAVAILABLE", "checkpoint_id": None}
-        written = memory.write_checkpoint(connect, write_payload)
-        if written.get("status") != "WRITTEN":
-            state = written.get("status")
-            return {
-                "state": state if isinstance(state, str) else "STORE_UNAVAILABLE",
-                "checkpoint_id": None,
-            }
-        resumed = memory.resume_checkpoint(connect, resume_query)
-        state = resumed.get("status")
-        checkpoint_id = resumed.get("checkpoint_id")
-        return {
-            "state": state if isinstance(state, str) else "STORE_UNAVAILABLE",
-            "checkpoint_id": checkpoint_id if isinstance(checkpoint_id, str) else None,
-        }
-
-    return verify
 
 
 def _memory_connect():
@@ -579,18 +522,9 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     resolve_case=lambda case_id: route.resolve_case_pin(
                         os.environ, case_id
                     ),
-                    bundle_store=_producer_bundle_store(),
-                ),
-            )
-        elif self.path == "/probe/producer-output":
-            producer = _load_producer_output()
-            route = _load_mcp_route()
-            self._send_json(
-                200,
-                producer.run_producer_output(
-                    os.environ,
-                    mcp_run=lambda env: route.run_mcp_probe({}, env=env),
-                    memory_verify=_producer_memory_verify(),
+                    require_deployment_pins=lambda env: route.require_deployment_pins(
+                        env
+                    ),
                     bundle_store=_producer_bundle_store(),
                 ),
             )

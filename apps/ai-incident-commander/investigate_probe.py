@@ -3,12 +3,13 @@
 One closed request body selects exactly one arm and, optionally, one
 approved case by ``case_id``, resolved from the deployment allowlist
 before any model or tool work; unapproved cases are rejected with no
-tool call. Without ``case_id`` the default approved case applies.
+tool call. Without ``case_id`` the default approved case applies. This
+candidate serves only the locked holdout case: resolution is mandatory,
+so a missing resolver, a non-holdout pin, or bad deployment config
+rejects before any model or tool work.
 
 - ``direct`` -- programmatic tool call only, no model step (the same closed
   call the MCP probe route makes);
-- ``preload`` -- the managed tool is discovered and its schema is sent to
-  the model before the first model step;
 - ``on-demand`` -- the first model step carries only the tool name, never
   its schema; discovery happens only after the model selects the tool
   through a provider ``tool_calls`` entry, and the second (final) model
@@ -50,10 +51,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 INVESTIGATE_MAX_TOKENS = 512
-# Step 2 (the post-tool answer in preload, the schema re-proposal in
-# on-demand) carries its own finite budget: the shared 512 baseline
-# truncated the observed step-2 answer, so step 2 defaults higher and is
-# deployment-configurable through the environment pin below.
+# Step 2 (the schema re-proposal in on-demand) carries its own finite
+# budget: the shared 512 baseline truncated the observed step-2 answer,
+# so step 2 defaults higher and is deployment-configurable through the
+# environment pin below.
 INVESTIGATE_STEP2_MAX_TOKENS = 2048
 STEP2_MAX_TOKENS_ENV = "APP_STEP2_MAX_TOKENS"
 MAX_TOOL_CALLS = 1
@@ -80,7 +81,10 @@ CLOSED_ARGUMENTS = {
     "p_evidence_type": "ALERT_EVENT",
     "p_service_id": "checkout-api",
 }
-MODES = frozenset({"direct", "preload", "on-demand"})
+# Candidate arms: ``direct`` and ``on-demand`` only, matching the locked
+# holdout provenance. Any other mode (including ``preload``) is rejected
+# by the closed body allowlist before case resolution or any leg.
+MODES = frozenset({"direct", "on-demand"})
 
 
 def _resolve_step2_max_tokens(env: Mapping[str, str]) -> int:
@@ -101,6 +105,7 @@ ValidateArguments = Callable[
     [object, Mapping[str, object] | None], dict[str, str]
 ]
 CaseResolver = Callable[[object], Mapping[str, object]]
+DeploymentPinGate = Callable[[Mapping[str, str]], object]
 BundleStore = Callable[[Mapping[str, object]], Mapping[str, object]]
 
 
@@ -145,14 +150,16 @@ def _digest(value: Mapping[str, object]) -> str:
 def _resolve_requested_case(
     resolve_case: CaseResolver | None, requested: object
 ) -> tuple[Mapping[str, object] | None, str | None]:
-    """Resolve the caller-named case; ``(None, None)`` means the default pin.
+    """Resolve the caller-named case through the deployment resolver.
 
-    Without an injected resolver no caller id is ever trusted, and with one
-    it must come back from the deployment allowlist. Closed ``CASE_`` reasons
-    from the resolver pass through; anything else fails closed.
+    Resolution is mandatory in this candidate: without an injected
+    resolver nothing is trusted, with or without a caller id. With a
+    resolver the pin must come back from the deployment allowlist and
+    carry the holdout split. Closed ``CASE_`` reasons from the resolver
+    pass through; anything else fails closed.
     """
     if resolve_case is None:
-        return (None, None) if requested is None else (None, "CASE_NOT_ALLOWLISTED")
+        return None, "CASE_NOT_ALLOWLISTED" if requested is not None else "CASE_CONFIG_INVALID"
     try:
         pin = resolve_case(requested)
     except Exception as error:
@@ -161,7 +168,17 @@ def _resolve_requested_case(
         return None, closed or "CASE_NOT_ALLOWLISTED"
     if not isinstance(pin, Mapping) or not pin:
         return None, "CASE_PIN_MISMATCH"
+    if pin.get("split") != "holdout":
+        return None, "CASE_NOT_ALLOWLISTED"
     return pin, None
+
+
+def _closed_pin_reason(error: Exception, fallback: str) -> str:
+    """Keep a closed pin/config reason; collapse anything else to fallback."""
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, str) and (reason == "PIN_MISMATCH" or reason.startswith("CASE_")):
+        return reason
+    return fallback
 
 
 def _validate_or_reason(
@@ -287,9 +304,9 @@ def _publish_claim(
     ):
         return not_published("MALFORMED_DELIVERY")
     pin = case_pin or {}
-    if pin.get("incident_id") not in (None, incident_id):
+    if pin.get("split") != "holdout" or pin.get("incident_id") != incident_id:
         return not_published("CASE_PIN_MISMATCH")
-    bundle_split = pin.get("split") if isinstance(pin.get("split"), str) and pin.get("split") else "dev"
+    bundle_split = "holdout"
     bundle_case_id = pin.get("case_id") if isinstance(pin.get("case_id"), str) and pin.get("case_id") else incident_id
 
     duration_ms = round((clock() - started_all) * 1000)
@@ -299,6 +316,7 @@ def _publish_claim(
         "mcp_run_id": leg.get("run_id") if isinstance(leg.get("run_id"), str) else None,
         "mcp_call_id": leg.get("mcp_call_id") if isinstance(leg.get("mcp_call_id"), str) else None,
         "mode": mode,
+        "tool_name": TOOL_NAME,
         "case_id": bundle_case_id,
         "split": bundle_split,
         "citation_id": citation_id,
@@ -380,13 +398,17 @@ def run_investigate(
     validate_arguments: ValidateArguments,
     clock: Callable[[], float] = time.monotonic,
     resolve_case: CaseResolver | None = None,
+    require_deployment_pins: DeploymentPinGate | None = None,
     bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
     """Run one bounded investigation arm and return a body-free summary.
 
     The optional ``case_id`` body field is resolved against the approved
-    allowlist before any model or tool work; an unapproved or malformed id
-    rejects the request with zero tool calls and nothing published.
+    allowlist, and the deployment pin gate (allowlist config plus the
+    function/execution-mode env pins) is checked, before any model or
+    tool work; an unapproved or malformed id, a missing gate, or a pin
+    mismatch rejects the request with zero model steps, zero tool calls
+    and nothing published.
     """
     started_all = clock()
     run_id = "run_" + uuid.uuid4().hex
@@ -441,6 +463,12 @@ def run_investigate(
     case_pin, case_reason = _resolve_requested_case(resolve_case, body.get("case_id"))
     if case_reason is not None:
         return finish({"reason": case_reason})
+    if require_deployment_pins is None:
+        return finish({"reason": "CASE_CONFIG_INVALID"})
+    try:
+        require_deployment_pins(env)
+    except Exception as error:
+        return finish({"reason": _closed_pin_reason(error, "CASE_CONFIG_INVALID")})
     if case_pin is not None:
         pins = dict(base["pins"])
         pins["case_id"] = case_pin.get("case_id", "")
@@ -487,24 +515,14 @@ def run_investigate(
     if not model.available():
         return finish({"status": "FAILED_MODEL", "reason": "MODEL_NOT_CONFIGURED"})
 
-    phases: dict[str, object] = {}
-    tools: list[dict[str, object]]
-    if mode == "preload":
-        discover_started = clock()
-        try:
-            discovered = discover_tool()
-        except Exception:
-            return finish({"status": "FAILED_DISCOVERY", "reason": "DISCOVERY_FAILED", "phases": phases})
-        phases["description_phase"] = "before_first_model_step"
-        phases["discovery_ms"] = round((clock() - discover_started) * 1000)
-        phases["discovered_tool_name"] = _tool_last_name(discovered.get("tool_name"))
-        if phases["discovered_tool_name"] != TOOL_NAME:
-            return finish({"status": "REJECTED", "reason": "DISCOVERY_REJECTED", "phases": phases})
-        tools = [_full_schema(discovered.get("argument_names"))]
-    else:  # on-demand: name only; schema discovery waits for tool selection
-        phases["description_phase"] = "after_tool_selection"
-        phases["tools_sent_step1"] = "name_only_no_schema"
-        tools = [_name_only_schema()]
+    # Only ``on-demand`` reaches here (``direct`` returned above and the
+    # closed body allowlist rejects every other mode): name only at step
+    # 1; schema discovery waits for tool selection.
+    phases: dict[str, object] = {
+        "description_phase": "after_tool_selection",
+        "tools_sent_step1": "name_only_no_schema",
+    }
+    tools: list[dict[str, object]] = [_name_only_schema()]
 
     messages: list[dict[str, object]] = [{"role": "user", "content": QUESTION}]
     status, reply, latency_ms = model.call(messages, tools=tools)
@@ -535,9 +553,14 @@ def run_investigate(
         discover_started = clock()
         try:
             discovered = discover_tool()
-        except Exception:
+        except Exception as error:
             return finish(
-                {"status": "FAILED_DISCOVERY", "reason": "DISCOVERY_FAILED", "phases": phases, "model_steps": steps}
+                {
+                    "status": "FAILED_DISCOVERY",
+                    "reason": _closed_pin_reason(error, "DISCOVERY_FAILED"),
+                    "phases": phases,
+                    "model_steps": steps,
+                }
             )
         phases["discovery_ms"] = round((clock() - discover_started) * 1000)
         phases["discovered_tool_name"] = _tool_last_name(discovered.get("tool_name"))
@@ -652,54 +675,6 @@ def run_investigate(
             }
         )
 
-    # Second step sees only the body's published projection (ids/hashes),
-    # never provider content from the tool leg beyond that projection.
-    messages.append(call["message"])
-    messages.append(
-        {
-            "role": "tool",
-            "tool_call_id": call.get("id", ""),
-            "content": json.dumps({"citation_granted": leg["citation_granted"], "result_ref_id": leg.get("result_ref_id")}),
-        }
-    )
-    status2, reply2, latency2 = model.call(messages, max_tokens=step2_max_tokens)
-    steps.append(_step_record(2, reply2, latency2, None))
-    http_ok = 200 <= status2 < 300
-    truncated = http_ok and steps[-1]["finish_reason"] == "length"
-    completed = http_ok and not truncated
-    extra = {
-        "status": "COMPLETED" if completed else "FAILED_MODEL_STEP2",
-        "reason": (
-            "NONE"
-            if completed
-            else "OUTPUT_TRUNCATED"
-            if truncated
-            else "MODEL_HTTP_ERROR"
-        ),
-        "phases": phases,
-        "model_steps": steps,
-        "tool_calls": 1,
-        "tool_leg_ms": tool_leg_ms,
-        "mcp": leg,
-        "citation_granted": leg["citation_granted"],
-        "result_ref_sha256": _digest({"ref": leg.get("result_ref_id")}),
-    }
-    if completed:
-        # A truncated or failed step-2 answer is not a completed arm, so
-        # nothing is published for it (the default NOT_ATTEMPTED stands).
-        extra["claim_publish"] = _publish_claim(
-            leg=leg,
-            mode=mode,
-            run_id=run_id,
-            env=env,
-            step2_max_tokens=step2_max_tokens,
-            started_all=started_all,
-            started_at_utc=str(base["observed_at"]),
-            clock=clock,
-            case_pin=case_pin,
-            bundle_store=bundle_store,
-        )
-    return finish(extra)
 
 
 def run_investigate_request(
@@ -711,6 +686,7 @@ def run_investigate_request(
     mcp_run: McpRun,
     validate_arguments: ValidateArguments,
     resolve_case: CaseResolver | None = None,
+    require_deployment_pins: DeploymentPinGate | None = None,
     bundle_store: BundleStore | None = None,
 ) -> dict[str, object]:
     """HTTP entry point: the closed body allowlist is enforced inside."""
@@ -722,5 +698,6 @@ def run_investigate_request(
         mcp_run=mcp_run,
         validate_arguments=validate_arguments,
         resolve_case=resolve_case,
+        require_deployment_pins=require_deployment_pins,
         bundle_store=bundle_store,
     )

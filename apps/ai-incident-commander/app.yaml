@@ -18,18 +18,20 @@ env:
     value: "hy4-flash"
   - name: APP_STEP2_MAX_TOKENS
     value: "2048"
-  # Approved-case allowlist for /probe/investigate: a caller may name a case
-  # only by case_id; the full pin tuple (incident, environment, service,
-  # evidence type, batch, cutoff, window) comes from this configuration and
-  # is enforced on the returned row by the managed route. This deployment
-  # approves exactly one dev case -- the slice the pinned v1 function can
-  # serve. Adding a holdout entry requires the separate holdout gate.
+  # Approved-case allowlist for every tool-calling route: a caller may name
+  # a case only by case_id; the full pin tuple (incident, environment,
+  # service, evidence type, batch, cutoff, window) comes from this
+  # configuration and is enforced on the returned row by the managed
+  # route. This candidate approves exactly one case -- the locked holdout
+  # slice the pinned v2 function serves. Missing, malformed or different
+  # configuration (including the former dev case) fails closed before any
+  # model or tool work; there is no built-in fallback case.
   - name: APP_CASE_ALLOWLIST_JSON
-    value: '[{"case_id":"incident-5241db878f60ca5dc457b525","split":"dev","incident_id":"incident-5241db878f60ca5dc457b525","environment_id":"synthetic-production","service_id":"checkout-api","evidence_type":"ALERT_EVENT","batch_id":"batch-53eee30947ff7e5efef6a515","diagnostic_cutoff_utc":"2030-04-15T14:20:00Z","window_start_utc":"2030-04-15T13:45:00Z","window_end_utc":"2030-04-15T14:30:00Z","default":true}]'
+    value: '[{"case_id":"incident-b516f1abb361d29196c56f57","split":"holdout","incident_id":"incident-b516f1abb361d29196c56f57","environment_id":"synthetic-production","service_id":"checkout-api","evidence_type":"ALERT_EVENT","batch_id":"batch-aeed29fa8bfe485b047bf8c8","diagnostic_cutoff_utc":"2030-04-15T14:20:00Z","window_start_utc":"2030-04-15T13:45:00Z","window_end_utc":"2030-04-15T14:30:00Z","default":true}]'
   - name: APP_TRACE_SINK_ID
     value: "mlflow-experiment:3151670112221752"
   - name: APP_MCP_FUNCTION_ID
-    value: "ai_incident_commander.gold_layer.read_incident_timeline_v1"
+    value: "ai_incident_commander.gold_layer.read_incident_timeline_v2"
   - name: APP_MCP_EXECUTION_MODE
     value: "DEFINER"
   - name: MODEL_API_KEY

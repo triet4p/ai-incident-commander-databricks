@@ -3,7 +3,7 @@
 This is a *client* of Databricks' managed Unity Catalog functions MCP
 endpoint. The server-side DDL already fixes incident, environment, service,
 evidence type, batch, cutoff and window; this module only forwards the two
-closed v1 arguments after validating them against the same pins. No SQL, URL,
+closed v2 arguments after validating them against the same pins. No SQL, URL,
 table name, cursor or scope field crosses this boundary, and a rejected input
 never produces a source reference or a citation.
 
@@ -28,10 +28,12 @@ from typing import Any
 
 CATALOG = "ai_incident_commander"
 SCHEMA = "gold_layer"
-FUNCTION_NAME = "read_incident_timeline_v1"
+FUNCTION_NAME = "read_incident_timeline_v2"
 FUNCTION_FQN = f"{CATALOG}.{SCHEMA}.{FUNCTION_NAME}"
-MCP_CONNECTION_NAME = "gold-timeline-v1"
+MCP_CONNECTION_NAME = "gold-timeline-v2"
 EXECUTION_MODE = "DEFINER"
+MCP_FUNCTION_ENV = "APP_MCP_FUNCTION_ID"
+MCP_EXECUTION_MODE_ENV = "APP_MCP_EXECUTION_MODE"
 
 # Dedicated negative-probe principal: a pre-existing service principal that
 # has catalog/schema access but lacks EXECUTE on the pinned function. Only
@@ -48,7 +50,7 @@ PERMISSION_DENIED_TOKEN = "PERMISSION_DENIED"
 # injection surface, so it is rejected before any URL is built.
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 
-# The only two arguments accepted by the pinned v1 function. A missing value
+# The only two arguments accepted by the pinned v2 function. A missing value
 # is allowed because the function supplies the same pinned default itself.
 CLOSED_ARGUMENTS = {
     "p_evidence_type": "ALERT_EVENT",
@@ -59,10 +61,10 @@ CLOSED_ARGUMENTS = {
 # (returned row). Values mirror the deployed function contract, not a local
 # dataset. A caller cannot widen or move any of them.
 PINNED_SLICE = {
-    "incident_id": "incident-5241db878f60ca5dc457b525",
+    "incident_id": "incident-b516f1abb361d29196c56f57",
     "environment_id": "synthetic-production",
     "diagnostic_cutoff_utc": "2030-04-15T14:20:00Z",
-    "source_batch_id": "batch-53eee30947ff7e5efef6a515",
+    "source_batch_id": "batch-aeed29fa8bfe485b047bf8c8",
     "evidence_type": "ALERT_EVENT",
     "service_id": "checkout-api",
     "event_time_start_utc": "2030-04-15T13:45:00Z",
@@ -142,14 +144,13 @@ def expected_server_url(env: Mapping[str, str]) -> str:
 
 # Approved-case allowlist, supplied by deployment configuration and never by
 # a caller. A request may name a case only by ``case_id``; the whole pin
-# tuple (incident, environment, service, evidence type, batch, cutoff and
-# window) then comes from this configuration and is re-enforced on the
-# returned row. Only the ``dev`` split is approved in this snapshot: a
-# holdout entry may be added later only under the separate holdout gate.
-# Without the env config the allowlist is exactly the built-in default pin
-# below, so deployments predating the config keep their behaviour.
+# tuple then comes from this configuration and is re-enforced on the
+# returned row. This candidate approves exactly one tuple: the locked
+# holdout case the v2 function serves. Missing/malformed config, any other
+# tuple (including the former dev case) and any non-holdout split fail
+# closed before model/tool work, so no route can fall back to another slice.
 CASE_ALLOWLIST_ENV = "APP_CASE_ALLOWLIST_JSON"
-APPROVED_CASE_SPLITS = ("dev",)
+APPROVED_CASE_SPLITS = ("holdout",)
 _CASE_PIN_REQUIRED = frozenset(
     {
         "case_id",
@@ -168,11 +169,11 @@ _CASE_PIN_FIELDS = _CASE_PIN_REQUIRED | {"default"}
 _CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
-def _default_case_pin() -> dict[str, object]:
-    """The single built-in allowlist entry: the case the v1 function serves."""
+def _expected_case_pin() -> dict[str, object]:
+    """The only allowlist entry this candidate serves: the v2 holdout case."""
     return {
         "case_id": PINNED_SLICE["incident_id"],
-        "split": "dev",
+        "split": "holdout",
         "incident_id": PINNED_SLICE["incident_id"],
         "environment_id": PINNED_SLICE["environment_id"],
         "service_id": PINNED_SLICE["service_id"],
@@ -212,7 +213,7 @@ def case_allowlist(env: Mapping[str, str]) -> list[dict[str, object]]:
     """
     raw = env.get(CASE_ALLOWLIST_ENV)
     if raw is None or raw == "":
-        return [_default_case_pin()]
+        raise RouteRejected("CASE_CONFIG_INVALID")
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError) as error:
@@ -253,6 +254,8 @@ def case_allowlist(env: Mapping[str, str]) -> list[dict[str, object]]:
         entries.append(entry)
     if defaults != 1:
         raise RouteRejected("CASE_CONFIG_INVALID")
+    if entries != [_expected_case_pin()]:
+        raise RouteRejected("CASE_CONFIG_INVALID")
     return entries
 
 
@@ -280,10 +283,32 @@ def resolve_case_pin(
     return pin
 
 
+def require_deployment_pins(
+    env: Mapping[str, str],
+    case_pin: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Resolve the one approved pin and require exact deployment pins.
+
+    Every tool-calling path (discovery included) goes through here before
+    any client exists. A supplied pin differing from the resolved pin is
+    a mismatch, never a silent override.
+    """
+    resolved = resolve_case_pin(
+        env, None if case_pin is None else case_pin.get("case_id")
+    )
+    if case_pin is not None and dict(case_pin) != resolved:
+        raise RouteRejected("CASE_PIN_MISMATCH")
+    if env.get(MCP_FUNCTION_ENV) != FUNCTION_FQN:
+        raise RouteRejected("PIN_MISMATCH")
+    if env.get(MCP_EXECUTION_MODE_ENV) != EXECUTION_MODE:
+        raise RouteRejected("PIN_MISMATCH")
+    return resolved
+
+
 def validate_arguments(
     value: object, case_pin: Mapping[str, object] | None = None
 ) -> dict[str, str]:
-    """Accept only the two closed v1 arguments with their pinned values.
+    """Accept only the two closed v2 arguments with their pinned values.
 
     With a case pin, the expected service and evidence type come from that
     pin; without one, the built-in default case pins apply unchanged.
@@ -322,8 +347,8 @@ def _module_available(name: str) -> bool:
 
 def route_assertion(env: Mapping[str, str]) -> dict[str, object]:
     """Body-free statement of the route and slice from the running process."""
-    pinned_fqn = env.get("APP_MCP_FUNCTION_ID", FUNCTION_FQN)
-    mode = env.get("APP_MCP_EXECUTION_MODE", EXECUTION_MODE)
+    pinned_fqn = env.get(MCP_FUNCTION_ENV, "")
+    mode = env.get(MCP_EXECUTION_MODE_ENV, "")
     try:
         url = expected_server_url(env)
     except RouteRejected as error:
@@ -340,7 +365,7 @@ def route_assertion(env: Mapping[str, str]) -> dict[str, object]:
             "reason": error.reason,
             "function_fqn": FUNCTION_FQN,
         }
-    status = "OK" if pinned_fqn == FUNCTION_FQN else "PIN_MISMATCH"
+    status = "OK" if (pinned_fqn, mode) == (FUNCTION_FQN, EXECUTION_MODE) else "PIN_MISMATCH"
     return {
         "status": status,
         "observed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -580,9 +605,8 @@ def discover_tool(
     client_factory: Callable[[Sequence[Any]], Any] = _default_client,
 ) -> dict[str, object]:
     """Discover the pinned tool only (no call); used to time description phases."""
+    require_deployment_pins(env)
     url = expected_server_url(env)
-    if env.get("APP_MCP_FUNCTION_ID", FUNCTION_FQN) != FUNCTION_FQN:
-        raise RouteRejected("PIN_MISMATCH")
     workspace_client = workspace_client_factory()
     server = server_factory(
         catalog=CATALOG,
@@ -631,20 +655,15 @@ def run_mcp_probe(
 ) -> dict[str, object]:
     """Discover, call and project one pinned Gold row under the App runtime.
 
-    A resolved case pin narrows the closed arguments and replaces the
-    default slice for row validation; an incoherent pin is rejected before
-    any discovery or call.
+    The case pin is resolved against the deployment allowlist here, on
+    every path; any incoherent pin is rejected before discovery or call.
     """
     run_id = run_id_factory()
     try:
-        slice_map: Mapping[str, object] = (
-            PINNED_SLICE if case_pin is None else _pin_slice(case_pin)
-        )
-        validated = validate_arguments(arguments, case_pin)
+        resolved_pin = require_deployment_pins(env, case_pin)
+        slice_map: Mapping[str, object] = _pin_slice(resolved_pin)
+        validated = validate_arguments(arguments, resolved_pin)
         url = expected_server_url(env)
-        pinned_fqn = env.get("APP_MCP_FUNCTION_ID", FUNCTION_FQN)
-        if pinned_fqn != FUNCTION_FQN:
-            raise RouteRejected("PIN_MISMATCH")
     except RouteRejected as error:
         return _rejection(run_id, error)
 
@@ -698,7 +717,7 @@ def run_mcp_probe(
         "citation_id": "cite_" + reference["ref_id"][4:],
         "ref_id": reference["ref_id"],
         "function_fqn": FUNCTION_FQN,
-        "slice_sha256": _digest(PINNED_SLICE),
+        "slice_sha256": _digest(slice_map),
     }
     trace = {
         "kind": "MCP_PROBE",

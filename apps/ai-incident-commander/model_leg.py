@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 MODEL_ROUTE_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
 USER_AGENT = "ai-incident-commander/1.0"
 MODEL_TIMEOUT_S = 60.0
-TOOL_NAME = "read_incident_timeline_v1"
+TOOL_NAME = "read_incident_timeline_v2"
 # Step-1 output baseline. The investigation module passes larger budgets
 # explicitly for step 2; this default is only the step-1 floor.
 DEFAULT_MAX_TOKENS = 512

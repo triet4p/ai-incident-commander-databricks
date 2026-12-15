@@ -1,9 +1,9 @@
 """Local contracts for the app's bounded investigate arms.
 
 Fake transport, discovery and tool legs only: these tests prove the closed
-body allowlist, the description-timing difference between preload and
-on-demand, fail-closed argument handling, and that no provider content
-leaves the module. They never touch a network or a credential.
+body allowlist, the on-demand description timing, fail-closed argument
+handling, and that no provider content leaves the module. They never
+touch a network or a credential.
 """
 
 from __future__ import annotations
@@ -33,15 +33,33 @@ ENV = {
     "APP_MODEL_ADAPTER_CONFIG_ID": "opencode-go-t14",
     "DATABRICKS_HOST": "https://workspace.invalid",
     "APP_MCP_FUNCTION_ID": route.FUNCTION_FQN,
+    "APP_MCP_EXECUTION_MODE": "DEFINER",
+    route.CASE_ALLOWLIST_ENV: json.dumps(
+        [
+            {
+                "case_id": route.PINNED_SLICE["incident_id"],
+                "split": "holdout",
+                "incident_id": route.PINNED_SLICE["incident_id"],
+                "environment_id": "synthetic-production",
+                "service_id": "checkout-api",
+                "evidence_type": "ALERT_EVENT",
+                "batch_id": route.PINNED_SLICE["source_batch_id"],
+                "diagnostic_cutoff_utc": route.PINNED_SLICE["diagnostic_cutoff_utc"],
+                "window_start_utc": route.PINNED_SLICE["event_time_start_utc"],
+                "window_end_utc": route.PINNED_SLICE["event_time_end_exclusive_utc"],
+                "default": True,
+            }
+        ]
+    ),
 }
 SECRET_TEXT = "PROVIDER_SECRET_MUST_NOT_LEAK"
 CLOSED = {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
 # Inline fake delivery mirroring the pinned-slice identifiers the producer
 # tests use; no project data is read here.
-INCIDENT_ID = "incident-5241db878f60ca5dc457b525"
+INCIDENT_ID = "incident-b516f1abb361d29196c56f57"
 EVIDENCE_ID = "alert-event-7833dcfaab20766eff32d196"
 PAYLOAD_SHA = "1c8e6950a19eb39ccbb743ba36eaf068c1ed392b9dfb3fc63dff32872e80323f"
-SOURCE_POINTER = "ai_incident_commander.gold_layer.incident_timeline@batch-53eee30947ff7e5efef6a515"
+SOURCE_POINTER = "ai_incident_commander.gold_layer.incident_timeline@batch-aeed29fa8bfe485b047bf8c8"
 
 
 def tool_call_body(arguments: object, *, name: str = inv.TOOL_NAME) -> dict:
@@ -129,7 +147,7 @@ class Harness:
             "evidence_id": EVIDENCE_ID,
             "environment_id": "synthetic-production",
             "service_id": "checkout-api",
-            "source_batch_id": "batch-53eee30947ff7e5efef6a515",
+            "source_batch_id": "batch-aeed29fa8bfe485b047bf8c8",
             "payload_sha256": PAYLOAD_SHA,
             "diagnostic_cutoff_utc": "2030-04-15T14:20:00Z",
             "observation": SECRET_TEXT,
@@ -161,6 +179,7 @@ class Harness:
             validate_arguments=route.validate_arguments,
             resolve_case=resolve_case
             or (lambda case_id=None: route.resolve_case_pin(ENV, case_id)),
+            require_deployment_pins=lambda env: route.require_deployment_pins(env),
             bundle_store=bundle_store,
         )
 
@@ -212,19 +231,14 @@ def test_direct_arm_calls_tool_programmatically_without_model():
     assert harness.order == ["mcp"] and harness.mcp_args == [{}]
 
 
-def test_preload_discovers_and_shares_schema_before_first_model_step():
+def test_preload_mode_is_not_a_candidate_arm():
     harness = Harness([tool_call_body(CLOSED), answer_body()])
     result = harness.run({"mode": "preload"})
-    assert result["status"] == "COMPLETED"
-    assert harness.order == ["discover", "model", "mcp", "model"]
-    first = harness.payloads[0]
-    schema = first["tools"][0]["function"]["parameters"]
-    assert schema["required"] == sorted(CLOSED)
-    assert schema["properties"]["p_service_id"]["enum"] == ["checkout-api"]
-    assert result["phases"]["description_phase"] == "before_first_model_step"
-    assert result["model_steps"][0]["proposed_arguments"] == CLOSED
-    assert result["citation_granted"] is True
-    assert harness.mcp_args == [CLOSED]
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "MODE_INVALID"
+    assert result["tool_calls"] == 0
+    assert harness.order == []
+    assert harness.payloads == []
 
 
 def test_on_demand_discovers_after_selection_and_reproposes_from_schema():
@@ -294,26 +308,19 @@ def test_no_tool_call_never_discovers_in_on_demand_and_grants_nothing():
     assert result["mcp"] is None
 
 
-def test_out_of_contract_proposal_fails_closed_before_tool_leg():
-    harness = Harness([tool_call_body({"p_service_id": "other-service"})])
-    result = harness.run({"mode": "preload"})
-    assert result["status"] == "REJECTED"
-    assert result["reason"] == "ARGS_OUT_OF_CONTRACT"
-    assert "mcp" not in harness.order
-    assert result["citation_granted"] is False
-
-
 def test_unpinned_tool_name_is_rejected():
     harness = Harness([tool_call_body(CLOSED, name="some_other_tool")])
-    result = harness.run({"mode": "preload"})
+    result = harness.run({"mode": "on-demand"})
     assert result["status"] == "REJECTED"
     assert result["reason"] == "TOOL_NOT_PINNED"
     assert "mcp" not in harness.order
 
 
 def test_mcp_rejection_grants_no_citation():
-    harness = Harness([tool_call_body(CLOSED)], mcp_status="REJECTED")
-    result = harness.run({"mode": "preload"})
+    harness = Harness(
+        [tool_call_body(CLOSED), tool_call_body(CLOSED)], mcp_status="REJECTED"
+    )
+    result = harness.run({"mode": "on-demand"})
     assert result["status"] == "FAILED_MCP"
     assert result["citation_granted"] is False
     assert result["mcp"]["citation_id"] is None
@@ -322,14 +329,14 @@ def test_mcp_rejection_grants_no_citation():
 def test_missing_model_pin_fails_closed_before_any_leg():
     harness = Harness([])
     env = {**ENV, "MODEL_API_KEY": ""}
-    result = harness.run({"mode": "preload"}, env=env)
+    result = harness.run({"mode": "on-demand"}, env=env)
     assert result["status"] == "FAILED_MODEL"
     assert harness.order == []
 
 
 def test_provider_content_never_leaves_the_summary():
-    harness = Harness([tool_call_body(CLOSED), answer_body()])
-    result = harness.run({"mode": "preload"})
+    harness = Harness([tool_call_body(CLOSED), tool_call_body(CLOSED)])
+    result = harness.run({"mode": "on-demand"})
     assert SECRET_TEXT not in json.dumps(result)
     assert result["model_steps"][0]["usage"] == {
         "input_tokens": 11,
@@ -348,14 +355,7 @@ def test_step2_budget_resolves_from_env_with_baseline_floor():
 
 
 def test_step2_budget_applies_to_second_call_only_and_is_pinned_in_summary():
-    harness = Harness([tool_call_body(CLOSED), answer_body()])
-    result = harness.run({"mode": "preload"})
-    assert harness.payloads[0]["max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
-    assert harness.payloads[1]["max_tokens"] == inv.INVESTIGATE_STEP2_MAX_TOKENS
     assert inv.INVESTIGATE_STEP2_MAX_TOKENS > inv.INVESTIGATE_MAX_TOKENS
-    assert result["pins"]["step1_max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
-    assert result["pins"]["step2_max_tokens"] == inv.INVESTIGATE_STEP2_MAX_TOKENS
-
     on_demand = Harness([tool_call_body({}), tool_call_body(CLOSED)])
     result_od = on_demand.run(
         {"mode": "on-demand"}, env={**ENV, inv.STEP2_MAX_TOKENS_ENV: "4096"}
@@ -363,53 +363,6 @@ def test_step2_budget_applies_to_second_call_only_and_is_pinned_in_summary():
     assert on_demand.payloads[0]["max_tokens"] == inv.INVESTIGATE_MAX_TOKENS
     assert on_demand.payloads[1]["max_tokens"] == 4096
     assert result_od["pins"]["step2_max_tokens"] == 4096
-
-
-class _CapEnforcingHarness(Harness):
-    """Fake provider whose step-2 answer needs `needed` tokens to finish."""
-
-    def __init__(self, needed: int) -> None:
-        super().__init__([tool_call_body(CLOSED)])
-        self.needed = needed
-        self.step = 0
-
-    def transport(self, url, body, headers, timeout):
-        self.order.append("model")
-        payload = json.loads(body)
-        self.payloads.append(payload)
-        self.step += 1
-        if self.step == 1:
-            return 200, self.replies.pop(0)
-        finish = "length" if payload["max_tokens"] < self.needed else "stop"
-        used = min(self.needed, payload["max_tokens"])
-        return 200, {
-            "choices": [{"finish_reason": finish, "message": {"content": SECRET_TEXT}}],
-            "usage": {
-                "prompt_tokens": 21,
-                "completion_tokens": used,
-                "total_tokens": 21 + used,
-            },
-        }
-
-
-def test_step2_no_longer_truncates_at_the_observed_answer_length():
-    # The observed step-2 answer hit the old 512 ceiling exactly
-    # (finish_reason=length at 512 output tokens); simulate an answer
-    # needing 900 tokens under a provider that honours the requested cap.
-    harness = _CapEnforcingHarness(needed=900)
-    result = harness.run({"mode": "preload"})
-    assert result["status"] == "COMPLETED"
-    assert result["model_steps"][1]["finish_reason"] == "stop"
-    assert harness.payloads[1]["max_tokens"] >= 900
-
-
-def test_step2_at_the_old_baseline_still_truncates_and_is_not_completed():
-    harness = _CapEnforcingHarness(needed=900)
-    env = {**ENV, inv.STEP2_MAX_TOKENS_ENV: str(inv.INVESTIGATE_MAX_TOKENS)}
-    result = harness.run({"mode": "preload"}, env=env)
-    assert result["status"] == "FAILED_MODEL_STEP2"
-    assert result["reason"] == "OUTPUT_TRUNCATED"
-    assert result["model_steps"][1]["finish_reason"] == "length"
 
 
 class _CapEnforcingOnDemandHarness(Harness):
@@ -463,11 +416,11 @@ def _assert_published_claim(result, store: FakeBundleStore, mode: str) -> None:
     assert len(store.bundles) == 1
     bundle = store.bundles[0]
     assert bundle["schema"] == "answer-producer-output/v1"
-    assert bundle["split"] == "dev"
+    assert bundle["split"] == "holdout"
     case = bundle["cases"][0]
     assert case["status"] == "PUBLISHED"
     assert case["case_id"] == INCIDENT_ID
-    assert case["split"] == "dev"
+    assert case["split"] == "holdout"
     assert case["claims"] == [
         {
             "claim_id": f"claim_{EVIDENCE_ID}",
@@ -483,7 +436,9 @@ def _assert_published_claim(result, store: FakeBundleStore, mode: str) -> None:
     assert pins["mcp_call_id"] == "call_fake_mcp"
     assert pins["mode"] == mode
     assert pins["incident_id"] == INCIDENT_ID
+    assert pins["tool_name"] == route.FUNCTION_NAME == inv.TOOL_NAME
     trace = case["trace_event"]
+    assert trace["tool_name"] == route.FUNCTION_NAME
     assert trace["run_id"] == result["run_id"]
     assert trace["mcp_call_id"] == "call_fake_mcp"
     assert trace["citation_id"] == "cite_fake123"
@@ -501,12 +456,6 @@ def test_each_completed_arm_publishes_claim_from_its_own_delivery():
     assert direct["status"] == "OK"
     _assert_published_claim(direct, direct_store, "direct")
 
-    preload_store = FakeBundleStore()
-    preload_harness = Harness([tool_call_body(CLOSED), answer_body()])
-    preload = preload_harness.run({"mode": "preload"}, bundle_store=preload_store)
-    assert preload["status"] == "COMPLETED"
-    _assert_published_claim(preload, preload_store, "preload")
-
     on_demand_store = FakeBundleStore()
     on_demand_harness = Harness([tool_call_body({}), tool_call_body(CLOSED)])
     on_demand = on_demand_harness.run({"mode": "on-demand"}, bundle_store=on_demand_store)
@@ -516,10 +465,9 @@ def test_each_completed_arm_publishes_claim_from_its_own_delivery():
     # Each arm's bundle is keyed to its own run, never a shared summary.
     runs = {
         direct_store.bundles[0]["cases"][0]["pins"]["run_id"],
-        preload_store.bundles[0]["cases"][0]["pins"]["run_id"],
         on_demand_store.bundles[0]["cases"][0]["pins"]["run_id"],
     }
-    assert len(runs) == 3
+    assert len(runs) == 2
 
 
 def test_completed_arm_without_store_publishes_nothing():
@@ -542,8 +490,10 @@ def test_malformed_delivery_publishes_nothing_and_skips_store():
 
 def test_mcp_rejection_publishes_nothing():
     store = FakeBundleStore()
-    harness = Harness([tool_call_body(CLOSED)], mcp_status="REJECTED")
-    result = harness.run({"mode": "preload"}, bundle_store=store)
+    harness = Harness(
+        [tool_call_body(CLOSED), tool_call_body(CLOSED)], mcp_status="REJECTED"
+    )
+    result = harness.run({"mode": "on-demand"}, bundle_store=store)
     assert result["status"] == "FAILED_MCP"
     assert result["claim_publish"]["reason"] == "NOT_ATTEMPTED"
     assert store.bundles == []
@@ -551,9 +501,9 @@ def test_mcp_rejection_publishes_nothing():
 
 def test_truncated_step2_publishes_nothing():
     store = FakeBundleStore()
-    harness = _CapEnforcingHarness(needed=900)
+    harness = _CapEnforcingOnDemandHarness(needed=900)
     env = {**ENV, inv.STEP2_MAX_TOKENS_ENV: str(inv.INVESTIGATE_MAX_TOKENS)}
-    result = harness.run({"mode": "preload"}, env=env, bundle_store=store)
+    result = harness.run({"mode": "on-demand"}, env=env, bundle_store=store)
     assert result["status"] == "FAILED_MODEL_STEP2"
     assert result["claim_publish"]["reason"] == "NOT_ATTEMPTED"
     assert store.bundles == []
@@ -601,7 +551,7 @@ def _other_case_resolver(case_id=None):
 
 
 def test_case_outside_allowlist_is_rejected_before_any_leg():
-    for mode in ("direct", "preload", "on-demand"):
+    for mode in ("direct", "on-demand"):
         store = FakeBundleStore()
         harness = Harness([answer_body()])
         result = harness.run(
@@ -643,18 +593,18 @@ def test_allowlisted_case_id_drives_pin_and_published_bundle():
     assert harness.mcp_pins[0]["case_id"] == OTHER_INCIDENT_ID
     assert harness.mcp_pins[0]["service_id"] == "payments-api"
     assert result["pins"]["case_id"] == OTHER_INCIDENT_ID
-    assert result["pins"]["split"] == "dev"
+    assert result["pins"]["split"] == "holdout"
     assert result["pins"]["closed_arguments"] == {
         "p_evidence_type": "ALERT_EVENT",
         "p_service_id": "payments-api",
     }
     assert result["claim_publish"]["status"] == "PUBLISHED"
     bundle = store.bundles[0]
-    assert bundle["split"] == "dev"
+    assert bundle["split"] == "holdout"
     case = bundle["cases"][0]
     assert case["case_id"] == OTHER_INCIDENT_ID
     assert case["trace_event"]["case_id"] == OTHER_INCIDENT_ID
-    assert case["trace_event"]["split"] == "dev"
+    assert case["trace_event"]["split"] == "holdout"
 
 
 def test_delivery_for_another_incident_publishes_nothing():
@@ -674,5 +624,83 @@ def test_delivery_for_another_incident_publishes_nothing():
 def test_default_case_pin_is_reported_when_no_case_id_given():
     result = Harness([]).run({"mode": "direct"})
     assert result["pins"]["case_id"] == INCIDENT_ID
-    assert result["pins"]["split"] == "dev"
+    assert result["pins"]["split"] == "holdout"
     assert result["pins"]["closed_arguments"] == CLOSED
+
+
+def test_missing_case_resolver_is_rejected_before_any_leg():
+    for body in ({"mode": "direct"}, {"mode": "on-demand"}):
+        store = FakeBundleStore()
+        harness = Harness([tool_call_body(CLOSED), tool_call_body(CLOSED)])
+        result = inv.run_investigate(
+            ENV,
+            body,
+            model_transport=harness.transport,
+            discover_tool=harness.discover,
+            mcp_run=harness.mcp_run,
+            validate_arguments=route.validate_arguments,
+            bundle_store=store,
+        )
+        assert result["status"] == "REJECTED"
+        assert result["reason"] == "CASE_CONFIG_INVALID"
+        assert result["tool_calls"] == 0
+        assert harness.order == []
+        assert store.bundles == []
+
+
+def test_wrong_deployment_pins_reject_investigate_before_model():
+    bad_envs = [
+        {
+            **ENV,
+            "APP_MCP_FUNCTION_ID": "ai_incident_commander.gold_layer.read_incident_timeline_v1",
+        },
+        {**ENV, "APP_MCP_EXECUTION_MODE": "INVOKER"},
+        {k: v for k, v in ENV.items() if k != "APP_MCP_FUNCTION_ID"},
+    ]
+    for env in bad_envs:
+        for mode in ("direct", "on-demand"):
+            store = FakeBundleStore()
+            harness = Harness([tool_call_body(CLOSED), tool_call_body(CLOSED)])
+            result = harness.run({"mode": mode}, env=env, bundle_store=store)
+            assert result["status"] == "REJECTED"
+            assert result["reason"] == "PIN_MISMATCH"
+            assert result["tool_calls"] == 0
+            assert result["model_steps"] == []
+            assert harness.order == []
+            assert harness.payloads == []
+            assert store.bundles == []
+
+
+def test_discovery_pin_reason_is_preserved_not_collapsed():
+    def failing_discover():
+        raise route.RouteRejected("PIN_MISMATCH")
+
+    harness = Harness([tool_call_body(CLOSED)])
+    result = inv.run_investigate(
+        ENV,
+        {"mode": "on-demand"},
+        model_transport=harness.transport,
+        discover_tool=failing_discover,
+        mcp_run=harness.mcp_run,
+        validate_arguments=route.validate_arguments,
+        resolve_case=lambda case_id=None: route.resolve_case_pin(ENV, case_id),
+        require_deployment_pins=lambda env: route.require_deployment_pins(env),
+    )
+    assert result["status"] == "FAILED_DISCOVERY"
+    assert result["reason"] == "PIN_MISMATCH"
+    assert "mcp" not in harness.order
+
+
+def test_dev_split_pin_from_resolver_is_rejected_before_any_leg():
+    def dev_resolver(case_id=None):
+        return {**route.resolve_case_pin(ENV, case_id), "split": "dev"}
+
+    store = FakeBundleStore()
+    harness = Harness([])
+    result = harness.run(
+        {"mode": "direct"}, bundle_store=store, resolve_case=dev_resolver
+    )
+    assert result["status"] == "REJECTED"
+    assert result["reason"] == "CASE_NOT_ALLOWLISTED"
+    assert harness.order == []
+    assert store.bundles == []

@@ -23,10 +23,29 @@ _spec = importlib.util.spec_from_file_location("incident_mcp_route_test", _MODUL
 route = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route)
 
+def _holdout_entry(**overrides: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "case_id": route.PINNED_SLICE["incident_id"],
+        "split": "holdout",
+        "incident_id": route.PINNED_SLICE["incident_id"],
+        "environment_id": "synthetic-production",
+        "service_id": "checkout-api",
+        "evidence_type": "ALERT_EVENT",
+        "batch_id": route.PINNED_SLICE["source_batch_id"],
+        "diagnostic_cutoff_utc": route.PINNED_SLICE["diagnostic_cutoff_utc"],
+        "window_start_utc": route.PINNED_SLICE["event_time_start_utc"],
+        "window_end_utc": route.PINNED_SLICE["event_time_end_exclusive_utc"],
+        "default": True,
+    }
+    entry.update(overrides)
+    return entry
+
+
 ENV = {
     "DATABRICKS_HOST": "https://workspace.invalid",
     "APP_MCP_FUNCTION_ID": route.FUNCTION_FQN,
     "APP_MCP_EXECUTION_MODE": "DEFINER",
+    route.CASE_ALLOWLIST_ENV: json.dumps([_holdout_entry()]),
 }
 
 
@@ -153,7 +172,7 @@ def test_route_assertion_uses_pinned_fqn_and_function_endpoint() -> None:
     assert assertion["function_fqn"] == route.FUNCTION_FQN
     assert assertion["mcp_server_url"] == (
         "https://workspace.invalid/api/2.0/mcp/functions/"
-        "ai_incident_commander/gold_layer/read_incident_timeline_v1"
+        "ai_incident_commander/gold_layer/read_incident_timeline_v2"
     )
     assert assertion["execution_mode"] == "DEFINER"
     assert assertion["closed_arguments"] == route.CLOSED_ARGUMENTS
@@ -174,17 +193,17 @@ def test_route_assertion_uses_pinned_fqn_and_function_endpoint() -> None:
         (
             "dbc-test.cloud.databricks.com",
             "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
-            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+            "ai_incident_commander/gold_layer/read_incident_timeline_v2",
         ),
         (
             "https://dbc-test.cloud.databricks.com",
             "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
-            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+            "ai_incident_commander/gold_layer/read_incident_timeline_v2",
         ),
         (
             "https://dbc-test.cloud.databricks.com/",
             "https://dbc-test.cloud.databricks.com/api/2.0/mcp/functions/"
-            "ai_incident_commander/gold_layer/read_incident_timeline_v1",
+            "ai_incident_commander/gold_layer/read_incident_timeline_v2",
         ),
     ],
 )
@@ -604,7 +623,7 @@ OTHER_CASE_ID = "incident-0123456789abcdef01234567"
 def _case_entry(**overrides: object) -> dict[str, object]:
     entry: dict[str, object] = {
         "case_id": route.PINNED_SLICE["incident_id"],
-        "split": "dev",
+        "split": "holdout",
         "incident_id": route.PINNED_SLICE["incident_id"],
         "environment_id": "synthetic-production",
         "service_id": "checkout-api",
@@ -623,37 +642,32 @@ def _case_env(*entries: dict[str, object]) -> dict[str, str]:
     return {**ENV, route.CASE_ALLOWLIST_ENV: json.dumps(list(entries))}
 
 
-def test_default_case_pin_without_config_is_the_pinned_dev_case() -> None:
+def test_default_case_pin_is_the_pinned_holdout_case() -> None:
     pin = route.resolve_case_pin(ENV)
     assert pin["case_id"] == route.PINNED_SLICE["incident_id"]
-    assert pin["split"] == "dev"
+    assert pin["split"] == "holdout"
     assert pin["service_id"] == "checkout-api"
     assert "default" not in pin
     assert route.resolve_case_pin(ENV, pin["case_id"]) == pin
 
 
-def test_case_resolution_from_config_and_unknown_ids() -> None:
-    other = _case_entry(
-        case_id=OTHER_CASE_ID,
-        incident_id=OTHER_CASE_ID,
-        service_id="payments-api",
-        batch_id="batch-other0123456789abcdef",
-        default=False,
-    )
-    env = _case_env(_case_entry(), other)
-    assert route.resolve_case_pin(env)["case_id"] == route.PINNED_SLICE["incident_id"]
-    resolved = route.resolve_case_pin(env, OTHER_CASE_ID)
-    assert resolved["service_id"] == "payments-api"
-    assert resolved["batch_id"] == "batch-other0123456789abcdef"
-    assertion = route.route_assertion(env)
+def test_case_resolution_rejects_unknown_and_former_dev_ids() -> None:
+    assertion = route.route_assertion(ENV)
     assert assertion["default_case_id"] == route.PINNED_SLICE["incident_id"]
-    assert {case["case_id"] for case in assertion["cases"]} == {
-        route.PINNED_SLICE["incident_id"],
-        OTHER_CASE_ID,
-    }
-    for bad in ("incident-unknown", "", "bad id", 123, ["x"]):
+    assert [case["case_id"] for case in assertion["cases"]] == [
+        route.PINNED_SLICE["incident_id"]
+    ]
+    assert assertion["cases"][0]["split"] == "holdout"
+    for bad in (
+        "incident-5241db878f60ca5dc457b525",
+        "incident-unknown",
+        "",
+        "bad id",
+        123,
+        ["x"],
+    ):
         with pytest.raises(route.RouteRejected) as raised:
-            route.resolve_case_pin(env, bad)
+            route.resolve_case_pin(ENV, bad)
         assert raised.value.reason == "CASE_NOT_ALLOWLISTED"
 
 
@@ -665,7 +679,19 @@ def test_case_resolution_from_config_and_unknown_ids() -> None:
         "[]",
         json.dumps([{k: v for k, v in _case_entry().items() if k != "batch_id"}]),
         json.dumps([{**_case_entry(), "labels": []}]),
-        json.dumps([_case_entry(split="holdout")]),
+        json.dumps([_case_entry(split="dev")]),
+        json.dumps(
+            [
+                _case_entry(
+                    case_id="incident-5241db878f60ca5dc457b525",
+                    incident_id="incident-5241db878f60ca5dc457b525",
+                    split="dev",
+                    batch_id="batch-53eee30947ff7e5efef6a515",
+                )
+            ]
+        ),
+        json.dumps([_case_entry(batch_id="batch-other0123456789abcdef")]),
+        json.dumps([_case_entry(), _case_entry(case_id=OTHER_CASE_ID, incident_id=OTHER_CASE_ID, default=False)]),
         json.dumps([_case_entry(incident_id=OTHER_CASE_ID)]),
         json.dumps(
             [
@@ -711,10 +737,21 @@ def test_validate_arguments_uses_the_resolved_case_pin() -> None:
     assert raised.value.reason == "CASE_PIN_MISMATCH"
 
 
-def test_probe_with_case_pin_accepts_matching_row_and_rejects_default_row() -> None:
+def test_probe_with_resolved_case_pin_accepts_matching_row() -> None:
     pin = route.resolve_case_pin(ENV)
+    response, tool, _, _ = probe(case_pin=pin)
+    assert response["status"] == "OK"
+    assert response["result"]["source_batch_id"] == route.PINNED_SLICE["source_batch_id"]
+    assert response["route"]["function_fqn"] == route.FUNCTION_FQN
+    assert response["trace_event"]["tool"] == route.FUNCTION_NAME
+    assert tool.calls == [
+        {"p_evidence_type": "ALERT_EVENT", "p_service_id": "checkout-api"}
+    ]
+
+
+def test_probe_with_moved_case_pin_is_rejected_before_the_tool() -> None:
     pin = {
-        **pin,
+        **route.resolve_case_pin(ENV),
         "batch_id": "batch-other0123456789abcdef",
         "diagnostic_cutoff_utc": "2030-04-15T14:25:00Z",
     }
@@ -722,11 +759,54 @@ def test_probe_with_case_pin_accepts_matching_row_and_rejects_default_row() -> N
         source_batch_id="batch-other0123456789abcdef",
         diagnostic_cutoff_utc="2030-04-15T14:25:00Z",
     )
-    response, _, _, _ = probe(rows=[matching], case_pin=pin)
-    assert response["status"] == "OK"
-    assert response["result"]["source_batch_id"] == "batch-other0123456789abcdef"
-
-    response, _, _, _ = probe(case_pin=pin)
-    assert response["reason"] == "SLICE_MISMATCH"
+    response, tool, _, server_kwargs = probe(rows=[matching], case_pin=pin)
+    assert response["status"] == "REJECTED"
+    assert response["reason"] == "CASE_PIN_MISMATCH"
     assert response["reference"] is None
     assert response["citation"] is None
+    assert tool.calls == []
+    assert server_kwargs == {}
+
+
+def test_missing_or_wrong_deployment_env_fails_before_discovery_and_tool() -> None:
+    bad_envs = [
+        ({k: v for k, v in ENV.items() if k != route.CASE_ALLOWLIST_ENV}, "CASE_CONFIG_INVALID"),
+        ({**ENV, route.CASE_ALLOWLIST_ENV: ""}, "CASE_CONFIG_INVALID"),
+        (
+            _case_env(
+                _case_entry(
+                    case_id="incident-5241db878f60ca5dc457b525",
+                    incident_id="incident-5241db878f60ca5dc457b525",
+                    split="dev",
+                    batch_id="batch-53eee30947ff7e5efef6a515",
+                )
+            ),
+            "CASE_CONFIG_INVALID",
+        ),
+        ({k: v for k, v in ENV.items() if k != "APP_MCP_FUNCTION_ID"}, "PIN_MISMATCH"),
+        ({**ENV, "APP_MCP_FUNCTION_ID": "ai_incident_commander.gold_layer.read_incident_timeline_v1"}, "PIN_MISMATCH"),
+        ({k: v for k, v in ENV.items() if k != "APP_MCP_EXECUTION_MODE"}, "PIN_MISMATCH"),
+        ({**ENV, "APP_MCP_EXECUTION_MODE": "INVOKER"}, "PIN_MISMATCH"),
+    ]
+    for env, reason in bad_envs:
+        response, tool, _, server_kwargs = probe(env=env)
+        assert response["status"] == "REJECTED"
+        assert response["reason"] == reason
+        assert response["reference"] is None
+        assert response["citation"] is None
+        assert tool.calls == []
+        assert server_kwargs == {}
+
+    factory_calls: list[object] = []
+
+    def workspace_factory() -> object:
+        factory_calls.append(object())
+        return object()
+
+    with pytest.raises(route.RouteRejected) as raised:
+        route.discover_tool(
+            {k: v for k, v in ENV.items() if k != route.CASE_ALLOWLIST_ENV},
+            workspace_client_factory=workspace_factory,
+        )
+    assert raised.value.reason == "CASE_CONFIG_INVALID"
+    assert factory_calls == []
